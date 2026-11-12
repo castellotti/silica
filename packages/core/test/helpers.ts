@@ -7,3 +7,6 @@ export function expectError(result: Validation<unknown>, path: string, text: str
   if (result.ok) return;
   expect(result.errors).toContainEqual({ path, message: expect.stringContaining(text) });
 }
+
+/** Joins lines into a markdown document. */
+export const md = (...lines: string[]): string => lines.join("\n");

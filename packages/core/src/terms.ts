@@ -186,9 +186,9 @@ function classify(kind: TermKind, text: string): Term | undefined {
       return { kind, text, caseSensitive: false };
     }
     case "quantity":
-    case "number":
-      if (kind === "number" && text.replace(/\D/g, "").length < 2) return undefined;
       return { kind, text, caseSensitive: false };
+    case "number":
+      return text.replace(/\D/g, "").length < 2 ? undefined : { kind, text, caseSensitive: false };
     case "identifier": {
       if (/^(?:[A-Za-z]\.)+[A-Za-z]$/.test(text)) return undefined; // e.g, i.e
       const sensitive = /[_.$]/.test(text) || /[a-z][A-Z]|[A-Z]{2,}[a-z]/.test(text);

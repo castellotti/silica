@@ -7,8 +7,8 @@ import {
   stripFootnotes,
 } from "@silica/core";
 import { describe, expect, it } from "vitest";
+import { md } from "./helpers.ts";
 
-const md = (...lines: string[]) => lines.join("\n");
 const headings = (blocks: MdBlocks) => blocks.headings.map((h) => [h.level, h.text]);
 
 describe("headings", () => {

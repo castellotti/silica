@@ -2,7 +2,7 @@
 // commit message, PR body and log line before it is written. Any violation aborts the operation.
 
 import type { Attribution } from "./config.ts";
-import { join } from "./validate/kit.ts";
+import { isPlainObject, join } from "./validate/kit.ts";
 
 /** Structured records Silica persists or emits. */
 export type RecordKind = "gap" | "counter" | "cache" | "ledger" | "change" | "log";
@@ -121,11 +121,6 @@ const POLICY: Readonly<Record<RecordKind, { scanned: boolean; dateOnly: boolean 
 
 /** A time of day anywhere in a string (`10:30`, `2026-11-11T10:30`, `2026-11-11 10:30:00`). */
 const TIME_OF_DAY = /\d{1,2}:\d{2}/;
-
-function isPlainObject(v: object): boolean {
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
 
 export function checkRecordPrivacy(
   record: unknown,

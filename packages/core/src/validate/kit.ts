@@ -58,6 +58,13 @@ export function join(path: string, ...keys: Array<string | number>): string {
 
 export type Obj = Record<string, unknown>;
 
+/** An object whose prototype is `Object.prototype` or null (not an array, Map, Date or class instance). */
+export function isPlainObject(v: unknown): v is Obj {
+  if (typeof v !== "object" || v === null) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
 function isObj(v: unknown): v is Obj {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }

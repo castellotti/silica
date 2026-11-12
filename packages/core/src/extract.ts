@@ -3,6 +3,7 @@
 
 import { codeBlocksIn, findSection, linesText, scanMarkdown } from "./markdown.ts";
 import type { Extract } from "./model.ts";
+import { isPlainObject } from "./validate/kit.ts";
 import { isRegexFlags, MAX_REGEX_PATTERN } from "./validate/model.ts";
 
 /** Largest source text any extractor accepts, in UTF-8 bytes. */
@@ -41,7 +42,7 @@ function fail(code: ExtractFailureCode, message: string): ExtractResult {
   return { ok: false, code, message };
 }
 
-/** UTF-8 length of a string without allocating; stops counting once over `limit`. */
+/** Whether the UTF-8 length of `text` exceeds `limit`, without allocating; stops once over. */
 function utf8LengthOver(text: string, limit: number): boolean {
   if (text.length > limit) return true; // every UTF-16 unit is at least one byte
   if (text.length * 3 <= limit) return false; // every UTF-16 unit is at most three bytes
@@ -87,7 +88,7 @@ function run(spec: Extract, text: string, options: ExtractOptions): ExtractResul
     case "md-codeblock": {
       const blocks = scanMarkdown(text);
       const section = findSection(blocks, spec.heading);
-      if (!section) return fail("not-found", `no heading ${JSON.stringify(spec.heading)}`);
+      if (!section) return fail("not-found", `no heading ${describeHeading(spec)}`);
       const block = codeBlocksIn(blocks, section)[spec.index];
       if (!block) {
         return fail(
@@ -201,12 +202,6 @@ function jsonPointer(pointer: string, text: string, options: ExtractOptions): Ex
   const value = canonicalValue(node);
   if (value === undefined) return fail("invalid-input", "pointer target is not plain JSON data");
   return { ok: true, value };
-}
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  if (typeof v !== "object" || v === null) return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
 }
 
 /**

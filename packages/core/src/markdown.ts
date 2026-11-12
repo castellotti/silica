@@ -272,7 +272,7 @@ export function findSection(
   );
   if (index === -1) return undefined;
   const found = blocks.headings[index] as MdHeading;
-  const next = blocks.headings.slice(index + 1).find((h) => h.level <= found.level);
+  const next = blocks.headings.find((h, k) => k > index && h.level <= found.level);
   return { start: found.bodyStart, end: next?.line ?? blocks.lines.length, heading: found };
 }
 

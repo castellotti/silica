@@ -3,8 +3,8 @@
 // the limitation stays visible: if one starts passing, update the probe.
 import { checkTerms, type Extract, extract, normalise, stripFootnotes } from "@silica/core";
 import { describe, expect, it } from "vitest";
+import { md } from "../helpers.ts";
 
-const md = (...lines: string[]) => lines.join("\n");
 const options = { allowRegex: true };
 
 const source = md(
@@ -66,7 +66,7 @@ describe("extraction notices drift", () => {
 
   it("text moved out from between anchors", () => {
     const spec: Extract = { kind: "text-between", start: "## Deploy", end: "deploy.example.com" };
-    const moved = source.replace("Push to main; the pipeline deploys to ", "") + "\nPush to main.";
+    const moved = `${source.replace("Push to main; the pipeline deploys to ", "")}\nPush to main.`;
     expect(value(spec, moved)).not.toBe(value(spec, source));
   });
 

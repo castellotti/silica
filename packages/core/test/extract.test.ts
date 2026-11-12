@@ -8,8 +8,8 @@ import {
   parseJsonPointer,
 } from "@silica/core";
 import { describe, expect, it } from "vitest";
+import { md } from "./helpers.ts";
 
-const md = (...lines: string[]) => lines.join("\n");
 const options: ExtractOptions = { allowRegex: true };
 
 const readme = md(

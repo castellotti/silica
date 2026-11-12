@@ -8,8 +8,9 @@ docs/planning/
 # OS
 .DS_Store
 
-# Local agent worktrees and settings
-.claude/
+# Local agent worktrees and personal settings
+.claude/worktrees/
+.claude/settings.local.json
 
 # Build and test output
 node_modules/

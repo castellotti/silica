@@ -1,13 +1,12 @@
+import { defaultServerConditions } from "vite";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  resolve: {
-    // Resolve workspace packages to their TypeScript sources, so tests never need a build.
-    conditions: ["@silica/source"],
-  },
   ssr: {
     resolve: {
-      conditions: ["@silica/source"],
+      // Resolve workspace packages to their TypeScript sources, so tests never need a build.
+      // Vite replaces (does not merge) this list, so keep its defaults after ours.
+      conditions: ["@silica/source", ...defaultServerConditions],
     },
   },
   test: {

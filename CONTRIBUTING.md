@@ -15,7 +15,7 @@ npm run check
 ## Repository layout
 
 ```
-packages/<name>/        one npm workspace per package, published as @silica/<name>
+packages/<name>/        one npm workspace per package, named @silica/<name>
   src/                  TypeScript sources (ESM)
   test/                 Vitest tests (*.test.ts)
 scripts/                repository maintenance scripts, run directly with Node
@@ -23,19 +23,23 @@ scripts/                repository maintenance scripts, run directly with Node
 ```
 
 Dependencies between packages point one way: integrations depend on adapters, adapters depend on
-`@silica/core`, and `@silica/core` depends on nothing and performs no I/O of its own.
+`@silica/core`, and `@silica/core` depends on nothing and performs no I/O of its own. Its build configuration has no
+Node.js types, so an accidental `node:*` import or Node global in core fails `npm run typecheck`.
+
+All packages are marked `private` while the project is pre-alpha; nothing is published yet.
 
 ## Scripts
 
-| Script                  | What it does                                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `npm run check`         | Lint, typecheck and test. **This is the merge gate.**                                                        |
-| `npm run lint`          | Biome lint and format check.                                                                                 |
-| `npm run format`        | Apply Biome formatting and safe fixes.                                                                       |
-| `npm run typecheck`     | Type-check every package, including tests, without emitting.                                                 |
-| `npm test`              | Run the Vitest suite once (`npm run test:watch` to watch).                                                   |
-| `npm run build`         | Compile packages to `dist/` with TypeScript project references.                                              |
-| `npm run hooks:install` | Opt in to a git pre-push hook that runs `npm run check`. Remove it with `npm run hooks:install -- --remove`. |
+| Script                  | What it does                                                                                                                                                                            |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`         | Lint, typecheck and test. **This is the merge gate.**                                                                                                                                   |
+| `npm run lint`          | Biome lint and format check.                                                                                                                                                            |
+| `npm run format`        | Apply Biome formatting and safe fixes.                                                                                                                                                  |
+| `npm run typecheck`     | Type-check every package, including tests, without emitting.                                                                                                                            |
+| `npm test`              | Run the Vitest suite once (`npm run test:watch` to watch).                                                                                                                              |
+| `npm run build`         | Compile packages to `dist/` with TypeScript project references.                                                                                                                         |
+| `npm run clean`         | Remove build output.                                                                                                                                                                    |
+| `npm run hooks:install` | Opt in to a git pre-push hook that runs `npm run check`. Remove it with `npm run hooks:install -- --remove`. The hook checks your working tree as it is, including uncommitted changes. |
 
 ## TypeScript conventions
 

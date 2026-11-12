@@ -4,7 +4,9 @@
   "compilerOptions": {
     "composite": true,
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    // Core performs no I/O: no Node globals or `node:*` modules.
+    "types": []
   },
   "include": ["src"]
 }

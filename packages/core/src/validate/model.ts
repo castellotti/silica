@@ -20,6 +20,7 @@ import {
   datetime,
   describe,
   enumOf,
+  hasControlChar,
   intIn,
   isOneOf,
   join,
@@ -80,6 +81,10 @@ function isCredentialName(name: string): boolean {
 export function checkLocation(ctx: Ctx, v: unknown, path: string): string | undefined {
   const s = str(ctx, v, path);
   if (s === undefined) return undefined;
+  // URL parsers drop tabs and newlines, so `.\t.` would become `..` after any lexical check.
+  if (hasControlChar(s)) {
+    return ctx.error(path, "must not contain spaces or control characters");
+  }
   const userinfo = URL_USERINFO.exec(s);
   if (userinfo) {
     const scheme = (userinfo[1] as string).toLowerCase();
@@ -303,12 +308,17 @@ export function checkExtract(ctx: Ctx, v: unknown, path: string): Extract | unde
 export function checkPin(ctx: Ctx, v: unknown, path: string): Pin | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  knownKeys(ctx, o, path, ["sha256", "rev", "at"]);
-  const sha256 = req(ctx, o, "sha256", path, matching(SHA256_HEX, "64 lowercase hex characters"));
+  knownKeys(ctx, o, path, ["sha256", "rev", "at", "fact"]);
+  const hex = matching(SHA256_HEX, "64 lowercase hex characters");
+  const sha256 = req(ctx, o, "sha256", path, hex);
   const rev = opt(ctx, o, "rev", path, str);
   const at = req(ctx, o, "at", path, datetime);
-  if (sha256 === undefined || at === undefined || !rev.ok) return undefined;
-  return rev.value === undefined ? { sha256, at } : { sha256, rev: rev.value, at };
+  const fact = opt(ctx, o, "fact", path, hex);
+  if (sha256 === undefined || at === undefined || !rev.ok || !fact.ok) return undefined;
+  const pin: Pin = { sha256, at };
+  if (rev.value !== undefined) pin.rev = rev.value;
+  if (fact.value !== undefined) pin.fact = fact.value;
+  return pin;
 }
 
 export function checkAttest(ctx: Ctx, v: unknown, path: string): Attest | undefined {

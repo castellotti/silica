@@ -3,12 +3,13 @@
 
 import { isSourcePermitted } from "./allow.ts";
 import type { AllowRule, StoreConfig } from "./config.ts";
-import { type ExtractOptions, extract } from "./extract.ts";
+import { canonicalValue, type ExtractOptions, extract } from "./extract.ts";
+import { sha256Hex } from "./hash.ts";
 import { stripFootnotes } from "./markdown.ts";
 import type { Fact, Level, Problem, SourceRecipe, Verdict } from "./model.ts";
 import { VERIFIED_LEVELS } from "./model.ts";
 import { contentHash, normalise } from "./normalise.ts";
-import type { Clock, Deadline, Fetcher, FetchFailure, StateStore } from "./ports.ts";
+import type { CachedVerdict, Clock, Deadline, Fetcher, FetchFailure, StateStore } from "./ports.ts";
 import { checkTerms, TERM_CHECK_CAVEAT } from "./terms.ts";
 import { validateVerdict } from "./validate/model.ts";
 
@@ -32,13 +33,58 @@ export interface VerifyDeps {
   parseYaml?: (text: string) => unknown;
 }
 
-/** Problems that are not cached: they may clear on the next call. */
-const TRANSIENT: ReadonlySet<Problem> = new Set(["source-unreachable", "deadline"]);
+/**
+ * Problems that are not cached: they may clear on the next call (a fetcher's `not-allowed` can
+ * come from a DNS answer; an extractor can fail on one bad response such as an error page).
+ */
+const TRANSIENT: ReadonlySet<Problem> = new Set([
+  "source-unreachable",
+  "deadline",
+  "source-not-allowed",
+  "extract-failed",
+]);
 
 /** Most missing terms named in a detail sentence. */
 const DETAIL_TERMS = 5;
 
 class DeadlineReached extends Error {}
+
+/**
+ * Fingerprint of what a fact claims and how it is checked: its value (footnotes stripped,
+ * normalised), source recipe, extractor and mode. Writers store it as `pin.fact` when they pin.
+ * Undefined if the fact holds something that is not plain data.
+ */
+export function factFingerprint(
+  fact: Pick<Fact, "value" | "source" | "extract" | "mode">,
+): string | undefined {
+  const text = canonicalValue({
+    value: fact.value === undefined ? null : normalise(stripFootnotes(fact.value)),
+    source: fact.source ?? null,
+    extract: fact.extract ?? null,
+    mode: fact.mode ?? null,
+  });
+  return text === undefined ? undefined : sha256Hex(text);
+}
+
+/** Fingerprint for the verdict cache: the fact, its pin and the provenance shown in verdicts. */
+function cacheFingerprint(fact: Fact): string | undefined {
+  const text = canonicalValue({
+    fact: factFingerprint(fact) ?? null,
+    pin: fact.pin ?? null,
+    sourceId: fact.sourceId ?? null,
+    sourceRef: fact.sourceRef ?? null,
+  });
+  return text === undefined ? undefined : sha256Hex(text);
+}
+
+interface Run {
+  fact: Fact;
+  deps: VerifyDeps;
+  deadline: Deadline;
+  checkedAt: string;
+  /** Throws {@link DeadlineReached} once the deadline has passed. */
+  step: () => void;
+}
 
 /**
  * Checks one fact against its source (C.4). Never throws. Fetchers get the deadline and should
@@ -87,7 +133,6 @@ async function ladder(
   deadline: Deadline,
   checkedAt: string,
 ): Promise<Verdict> {
-  const at = () => checkedAt;
   const step = () => {
     if (!(now(deps.clock).getTime() < deadline.expiresAt)) throw new DeadlineReached();
   };
@@ -97,7 +142,7 @@ async function ladder(
   if (fact.state !== "present" || fact.value === undefined) {
     const what = fact.state === "placeholder" ? "is a placeholder" : "does not exist";
     return unverified(
-      at(),
+      checkedAt,
       "not-covered",
       `This fact ${what} in the store, so there is nothing to check.`,
     );
@@ -108,7 +153,7 @@ async function ladder(
   // 1. No source recipe.
   if (!recipe) {
     return unverified(
-      at(),
+      checkedAt,
       "no-source",
       "This fact names no source recipe, so it cannot be checked.",
     );
@@ -119,7 +164,7 @@ async function ladder(
     const expires = fact.attest ? Date.parse(fact.attest.expires) : Number.NaN;
     if (Number.isFinite(expires) && now(deps.clock).getTime() < expires) {
       return verdict(
-        at(),
+        checkedAt,
         "attested",
         undefined,
         `A person attested this fact until ${fact.attest?.expires}; it was not checked against a source.`,
@@ -127,7 +172,7 @@ async function ladder(
       );
     }
     return unverified(
-      at(),
+      checkedAt,
       "expired",
       "The attestation for this fact has expired or is missing, and it was not checked against a source.",
       source,
@@ -135,7 +180,7 @@ async function ladder(
   }
   if (recipe.kind === "attested") {
     return unverified(
-      at(),
+      checkedAt,
       "no-source",
       "The source is attested, but the fact is not in attested mode, so it cannot be fetched.",
       source,
@@ -143,7 +188,7 @@ async function ladder(
   }
   if (fact.mode !== "derived" && fact.mode !== "pinned") {
     return unverified(
-      at(),
+      checkedAt,
       "no-source",
       "This fact has no verification mode, so it was not checked.",
       source,
@@ -153,7 +198,7 @@ async function ladder(
   // 3. Allowlist.
   if (!isSourcePermitted(recipe, deps.sources.allow, deps.egress)) {
     return unverified(
-      at(),
+      checkedAt,
       "source-not-allowed",
       "The source is not on the allowlist, so it was not fetched.",
       source,
@@ -161,31 +206,29 @@ async function ladder(
   }
 
   // 4. Cache.
-  const cached = await readCache(fact, recipe, deps);
+  const fingerprint = cacheFingerprint(fact);
+  const cached = await readCache(fact, recipe, deps, fingerprint);
   step();
   if (cached) return cached;
 
-  const result = await check(fact, fact.value, recipe, deps, deadline, at, step);
-  if (!(result.problem && TRANSIENT.has(result.problem))) {
-    await writeCache(fact, deps, result, checkedAt);
+  const result = await check({ fact, deps, deadline, checkedAt, step }, fact.value, recipe);
+  if (fingerprint !== undefined && !(result.problem && TRANSIENT.has(result.problem))) {
+    writeCache(fact, deps, { verdict: result, at: checkedAt, fact: fingerprint });
   }
   return result;
 }
 
 async function check(
-  fact: Fact,
+  run: Run,
   value: string,
   recipe: Exclude<SourceRecipe, { kind: "attested" }>,
-  deps: VerifyDeps,
-  deadline: Deadline,
-  at: () => string,
-  step: () => void,
 ): Promise<Verdict> {
+  const { fact, deps, deadline, checkedAt, step } = run;
   const fetcher = deps.fetchers[recipe.kind];
   const base = sourceOf(fact);
   if (!fetcher || fetcher.kind !== recipe.kind) {
     return unverified(
-      at(),
+      checkedAt,
       "source-unreachable",
       `No fetcher is available for ${recipe.kind} sources, so the source was not read.`,
       base,
@@ -193,7 +236,7 @@ async function check(
   }
   if (!fact.extract) {
     return unverified(
-      at(),
+      checkedAt,
       "extract-failed",
       "This fact names no extractor, so the source region is unknown.",
       base,
@@ -202,18 +245,23 @@ async function check(
   const ctx = { deadline };
   const stripped = stripFootnotes(value);
 
-  // 5. Probe: an unmoved revision means the source has not changed since the pin.
+  // The pin speaks for this fact only if the value, recipe, extractor and mode are those it was
+  // made for; otherwise an edit would pass as unchanged without its text being compared.
   const pin = fact.pin;
-  if (pin?.rev !== undefined) {
+  const pinHolds = pin?.fact !== undefined && pin.fact === factFingerprint(fact);
+
+  // 5. Probe: an unmoved revision means the source has not changed since the pin.
+  if (pin?.rev !== undefined && pinHolds) {
     const probed = await guard(() => fetcher.probe(recipe, ctx));
     step();
-    if (!probed.ok) return fetchFailed(probed, at(), base);
-    // A derived fact must also still hold the pinned text: a hand edit with an unmoved source
-    // must not pass as unchanged.
-    const valueIntact = fact.mode === "pinned" || contentHash(stripped) === pin.sha256;
-    if (probed.rev === pin.rev && valueIntact) {
+    // A failed probe falls through to a full fetch (some hosts refuse cheap requests), unless the
+    // fetcher refused the source or ran out of time.
+    if (!probed.ok && (probed.reason === "not-allowed" || probed.reason === "deadline")) {
+      return fetchFailed(probed, checkedAt, base);
+    }
+    if (probed.ok && probed.rev === pin.rev) {
       return verdict(
-        at(),
+        checkedAt,
         "unchanged",
         undefined,
         `The source has not changed since it was pinned at revision ${short(pin.rev)}; it was not re-read.`,
@@ -225,25 +273,26 @@ async function check(
   // 6. Fetch, extract, normalise, hash.
   const fetched = await guard(() => fetcher.fetch(recipe, ctx));
   step();
-  if (!fetched.ok) return fetchFailed(fetched, at(), base);
+  if (!fetched.ok) return fetchFailed(fetched, checkedAt, base);
   const source = withRev(base, fetched.rev);
   const options: ExtractOptions = { allowRegex: deps.sources.allowRegexExtractor };
   if (deps.parseYaml) options.parseYaml = deps.parseYaml;
   const extracted = extract(fact.extract, fetched.text, options);
   if (!extracted.ok) {
     return unverified(
-      at(),
+      checkedAt,
       "extract-failed",
       `The source region could not be extracted (${extracted.code}): ${extracted.message}.`,
       source,
     );
   }
   const region = normalise(extracted.value);
+  const claimed = normalise(stripped);
 
   if (fact.mode === "derived") {
-    if (normalise(stripped) === region) {
+    if (claimed === region) {
       return verdict(
-        at(),
+        checkedAt,
         "re-derived",
         undefined,
         "The fact matches the current source text exactly; whether the source itself is correct was not checked.",
@@ -251,7 +300,7 @@ async function check(
       );
     }
     const v = unverified(
-      at(),
+      checkedAt,
       "drifted",
       "The source text no longer matches this fact; the live value is attached.",
       source,
@@ -261,19 +310,19 @@ async function check(
   }
 
   // Pinned.
-  if (pin && contentHash(region) === pin.sha256) {
+  if (pin && pinHolds && contentHash(region) === pin.sha256) {
     return verdict(
-      at(),
+      checkedAt,
       "unchanged",
       undefined,
       "The source region is identical to the pinned copy although the revision moved; the wording of this fact was checked when it was pinned, not now.",
       source,
     );
   }
-  const terms = checkTerms(stripped, region);
+  const terms = checkTerms(claimed, region);
   if (terms.terms.length === 0) {
     return unverified(
-      at(),
+      checkedAt,
       "stale",
       "The source changed since this fact was pinned, and the fact has no checkable terms, so nothing was checked.",
       source,
@@ -281,7 +330,7 @@ async function check(
   }
   if (terms.truncated) {
     const v = unverified(
-      at(),
+      checkedAt,
       "stale",
       "The source changed since this fact was pinned, and the term check could not examine the whole fact, so it does not count.",
       source,
@@ -294,7 +343,7 @@ async function check(
     const more =
       terms.missing.length > DETAIL_TERMS ? ` and ${terms.missing.length - DETAIL_TERMS} more` : "";
     const v = unverified(
-      at(),
+      checkedAt,
       "stale",
       `The source changed since this fact was pinned, and ${terms.missing.length} of ${terms.terms.length} terms are missing from it: ${named}${more}.`,
       source,
@@ -303,7 +352,7 @@ async function check(
     return v;
   }
   return verdict(
-    at(),
+    checkedAt,
     "terms-present",
     "stale",
     `The source changed since this fact was pinned; all ${terms.terms.length} terms still occur in it, but ${TERM_CHECK_CAVEAT}.`,
@@ -317,13 +366,14 @@ async function readCache(
   fact: Fact,
   recipe: SourceRecipe & { kind: FetchedKind },
   deps: VerifyDeps,
+  fingerprint: string | undefined,
 ): Promise<Verdict | undefined> {
-  if (!deps.state) return undefined;
+  if (!deps.state || fingerprint === undefined) return undefined;
   const maxAge = deps.sources.maxAge[recipe.kind];
   if (!(maxAge > 0)) return undefined;
   try {
     const entry = await deps.state.getVerdict(deps.store, fact.key, deps.storeRevision);
-    if (!entry) return undefined;
+    if (!entry || entry.fact !== fingerprint) return undefined;
     const stored = Date.parse(entry.at);
     const age = now(deps.clock).getTime() - stored;
     // A future or unreadable timestamp is a miss, not a fresh entry.
@@ -336,10 +386,11 @@ async function readCache(
   }
 }
 
-async function writeCache(fact: Fact, deps: VerifyDeps, v: Verdict, at: string): Promise<void> {
+/** Stores a verdict without waiting: a slow or failing cache never delays or changes it. */
+function writeCache(fact: Fact, deps: VerifyDeps, entry: CachedVerdict): void {
   if (!deps.state) return;
   try {
-    await deps.state.putVerdict(deps.store, fact.key, deps.storeRevision, { verdict: v, at });
+    deps.state.putVerdict(deps.store, fact.key, deps.storeRevision, entry).catch(() => {});
   } catch {
     // A failed cache write leaves the verdict itself correct.
   }

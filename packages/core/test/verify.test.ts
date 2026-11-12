@@ -2,6 +2,7 @@ import {
   contentHash,
   type Deadline,
   type Fact,
+  factFingerprint,
   type Verdict,
   type VerifyDeps,
   validateVerdict,
@@ -49,7 +50,29 @@ beforeEach(() => {
   deadline = { expiresAt: clock.ms + 3_600_000 };
 });
 
+/**
+ * A fact pinned in its default form (derived, value REGION, md-section extractor) at rev-1, then
+ * changed by `over`. Overriding value, mode, source or extract therefore looks like an edit made
+ * after pinning; use {@link repin} for a fact pinned as it now is.
+ */
 function fact(over: Partial<Fact> = {}): Fact {
+  const base = defaults();
+  const pin = { ...base.pin, fact: factFingerprint(base) } as Fact["pin"];
+  return { ...base, pin, ...over } as Fact;
+}
+
+/** The fact re-pinned in its current form. */
+function repin(f: Fact): Fact {
+  return {
+    ...f,
+    pin: {
+      ...(f.pin ?? { sha256: "0".repeat(64), at: "2026-11-01T00:00:00Z" }),
+      fact: factFingerprint(f) as string,
+    },
+  };
+}
+
+function defaults(): Fact {
   return {
     key: "services/service-a#run-locally",
     concept: "services/service-a",
@@ -64,7 +87,6 @@ function fact(over: Partial<Fact> = {}): Fact {
     mode: "derived",
     extract: { kind: "md-section", heading: "Running locally" },
     pin: { sha256: contentHash(REGION), rev: "rev-1", at: "2026-11-01T00:00:00Z" },
-    ...over,
   };
 }
 
@@ -212,18 +234,30 @@ describe("4. cache", () => {
   });
 
   it("ignores an entry whose verdict breaks the invariants", async () => {
-    state.entries.set("main services/service-a#run-locally store-1", {
-      at: clock.now().toISOString(),
-      verdict: {
-        level: "unverified",
-        verified: true,
-        detail: "forged",
-        checkedAt: clock.now().toISOString(),
-        cached: false,
-      },
-    });
-    const v = await verify(fact({ value: "something else" }));
+    await verify(fact());
+    const [key, entry] = [...state.entries][0] ?? [];
+    if (!key || !entry) throw new Error("no entry");
+    state.entries.set(key, { ...entry, verdict: { ...entry.verdict, level: "unverified" } });
+    expect(await verify(fact())).toMatchObject({ level: "re-derived", cached: false });
+  });
+
+  it("ignores an entry made for another form of the fact at the same store revision", async () => {
+    await verify(fact());
+    // An uncommitted edit: the store revision is unchanged, the value is not.
+    const v = await verify(fact({ value: "Requires Node.js 20. Listens on port 8787." }));
     expect(v).toMatchObject({ problem: "drifted", cached: false });
+    await verify(fact());
+    expect(
+      await verify(fact({ extract: { kind: "md-section", heading: "Deploy" } })),
+    ).toMatchObject({ cached: false });
+  });
+
+  it("returns without waiting for a cache write", async () => {
+    deps.state = {
+      getVerdict: async () => undefined,
+      putVerdict: () => new Promise(() => {}),
+    };
+    expect(await verify(fact())).toMatchObject({ level: "re-derived" });
   });
 
   it("treats a failing cache as a miss and still answers", async () => {
@@ -236,6 +270,19 @@ describe("4. cache", () => {
       },
     };
     expect(await verify(fact())).toMatchObject({ level: "re-derived" });
+  });
+
+  it.each([
+    ["an extractor failure", { extract: { kind: "md-section", heading: "Missing" } }],
+    ["a fetcher refusal", {}],
+  ] as const)("does not cache %s", async (name, over) => {
+    if (name === "a fetcher refusal") {
+      fetcher.onFetch = async () => ({ ok: false, reason: "not-allowed", detail: "private" });
+    }
+    await verify(
+      repin(fact({ ...over, pin: { sha256: "0".repeat(64), at: "2026-11-01T00:00:00Z" } })),
+    );
+    expect(state.entries.size).toBe(0);
   });
 
   it("does not cache transient failures", async () => {
@@ -275,9 +322,34 @@ describe("5. probe", () => {
 
   it("a pinned fact with an unmoved revision is unchanged", async () => {
     fetcher.rev = "rev-1";
-    expect(await verify(fact({ mode: "pinned", value: "Uses port 8787." }))).toMatchObject({
+    expect(await verify(repin(fact({ mode: "pinned", value: "Uses port 8787." })))).toMatchObject({
       level: "unchanged",
     });
+    expect(fetcher.fetches).toBe(0);
+  });
+
+  it("a pinned fact edited by hand is re-checked even if the source has not moved", async () => {
+    fetcher.rev = "rev-1";
+    const pinned = repin(fact({ mode: "pinned", value: "Uses port 8787." }));
+    const v = await verify({ ...pinned, value: "Uses port 9999." });
+    expect(v).toMatchObject({ level: "unverified", problem: "stale", missingTerms: ["9999"] });
+  });
+
+  it("a changed extractor or source path is re-checked even if the revision has not moved", async () => {
+    fetcher.rev = "rev-1";
+    const v = await verify(fact({ extract: { kind: "md-section", heading: "Deploy" } }));
+    expect(v).toMatchObject({ problem: "drifted", liveValue: "Push to main." });
+    const moved = await verify(fact({ source: { kind: "git", repo: REPO, path: "OTHER.md" } }));
+    expect(moved.level).not.toBe("unchanged");
+    expect(fetcher.fetches).toBe(2);
+  });
+
+  it("a pin without a fact fingerprint never shortcuts", async () => {
+    fetcher.rev = "rev-1";
+    const f = fact();
+    const { fact: _f, ...bare } = f.pin ?? { sha256: "", at: "" };
+    expect(await verify({ ...f, pin: bare })).toMatchObject({ level: "re-derived" });
+    expect(fetcher.probes).toBe(0);
   });
 
   it("skips the probe without a pinned revision", async () => {
@@ -285,9 +357,18 @@ describe("5. probe", () => {
     expect(fetcher.probes).toBe(0);
   });
 
-  it("a probe failure is source-unreachable", async () => {
-    fetcher.onProbe = async () => ({ ok: false, reason: "unreachable", detail: "down" });
-    expect(await verify(fact())).toMatchObject({ problem: "source-unreachable" });
+  it("a failed probe falls through to a full fetch", async () => {
+    fetcher.onProbe = async () => ({ ok: false, reason: "unreachable", detail: "HEAD refused" });
+    expect(await verify(fact())).toMatchObject({ level: "re-derived" });
+    expect(fetcher.fetches).toBe(1);
+  });
+
+  it.each([
+    ["not-allowed", "source-not-allowed"],
+    ["deadline", "deadline"],
+  ] as const)("a probe refused as %s stops without a fetch", async (reason, problem) => {
+    fetcher.onProbe = async () => ({ ok: false, reason, detail: "x" });
+    expect(await verify(fact())).toMatchObject({ level: "unverified", problem });
     expect(fetcher.fetches).toBe(0);
   });
 });
@@ -315,9 +396,15 @@ describe("6. fetch, extract and compare", () => {
   });
 
   it("pinned, region identical though the revision moved: unchanged", async () => {
-    const v = await verify(fact({ mode: "pinned", value: "Node 22.19.0 on port 8787." }));
+    const v = await verify(repin(fact({ mode: "pinned", value: "Node 22.19.0 on port 8787." })));
     expect(v).toMatchObject({ level: "unchanged", verified: true });
     expect(fetcher.fetches).toBe(1);
+  });
+
+  it("pinned, region identical but the fact edited since: not unchanged", async () => {
+    const pinned = repin(fact({ mode: "pinned", value: "Node 22.19.0 on port 8787." }));
+    const v = await verify({ ...pinned, value: "Node 22.19.0 on port 9999." });
+    expect(v).toMatchObject({ level: "unverified", problem: "stale", missingTerms: ["9999"] });
   });
 
   describe("pinned, region changed", () => {
@@ -373,7 +460,11 @@ describe("6. fetch, extract and compare", () => {
   });
 
   it("a thrown fetcher error is unverified, never a verified level", async () => {
+    fetcher.rev = "rev-1"; // a probe that had answered would have given `unchanged`
     fetcher.onProbe = async () => {
+      throw new Error("boom");
+    };
+    fetcher.onFetch = async () => {
       throw new Error("boom");
     };
     expect(await verify(fact())).toMatchObject({
@@ -381,6 +472,7 @@ describe("6. fetch, extract and compare", () => {
       problem: "source-unreachable",
     });
     fetcher.onProbe = undefined;
+    fetcher.rev = "rev-2";
     fetcher.onFetch = async () => {
       throw new Error("boom");
     };

@@ -37,4 +37,4 @@ export {
   validateXSilica,
   XSILICA_VERSION,
 } from "./validate/model.ts";
-export { type FetchedKind, type VerifyDeps, verifyFact } from "./verify.ts";
+export { type FetchedKind, factFingerprint, type VerifyDeps, verifyFact } from "./verify.ts";

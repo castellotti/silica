@@ -5,6 +5,7 @@
 
 import type { AllowRule } from "./config.ts";
 import type { SourceRecipe } from "./model.ts";
+import { hasControlChar } from "./validate/kit.ts";
 
 /**
  * Whether a source is permitted: the store allowlist must allow it and, when the deployment sets
@@ -27,12 +28,13 @@ export function isAllowedBy(recipe: SourceRecipe, rules: readonly AllowRule[]): 
   switch (recipe.kind) {
     case "git": {
       const repo = parseGitRepo(recipe.repo);
+      const repoPort = repo?.defaultPort ?? "";
       const path = splitRelativePath(recipe.path);
       if (!repo || !path) return false;
       return rules.some(
         (r) =>
           r.kind === "git" &&
-          hostMatches(r.host, repo.host, repo.port) &&
+          hostMatches(r.host, repo.host, repo.port, repoPort) &&
           (r.repo === undefined || repoMatches(r.repo, repo.owner, repo.name)) &&
           (r.path === undefined || segmentsUnder(path, splitRelativePath(r.path))),
       );
@@ -43,7 +45,7 @@ export function isAllowedBy(recipe: SourceRecipe, rules: readonly AllowRule[]): 
       return rules.some(
         (r) =>
           r.kind === "http" &&
-          hostMatches(r.host, url.host, url.port) &&
+          hostMatches(r.host, url.host, url.port, "443") &&
           (r.path === undefined || urlPathUnder(url.path, r.path)),
       );
     }
@@ -66,6 +68,8 @@ export function isAllowedBy(recipe: SourceRecipe, rules: readonly AllowRule[]): 
 /** A lowercase DNS name: letters, digits and hyphens in dot-separated labels. No IP literals. */
 const HOST_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
 const PORT = /^[0-9]{1,5}$/;
+/** WHATWG URL parsers read a host whose last label is a number as an IPv4 address. */
+const NUMERIC_LABEL = /(?:^|\.)(?:0x[0-9a-f]*|[0-9]+)$/;
 const MAX_HOST = 253;
 
 /**
@@ -73,11 +77,16 @@ const MAX_HOST = 253;
  * `example.com` itself. A rule without a port matches only the default port; a rule with a port
  * matches only that port.
  */
-function hostMatches(ruleHost: string, host: string, port: string | undefined): boolean {
+function hostMatches(
+  ruleHost: string,
+  host: string,
+  port: string | undefined,
+  defaultPort: string,
+): boolean {
   const colon = ruleHost.lastIndexOf(":");
   const ruleName = colon === -1 ? ruleHost : ruleHost.slice(0, colon);
-  const rulePort = colon === -1 ? undefined : ruleHost.slice(colon + 1);
-  if (rulePort !== port) return false;
+  const rulePort = colon === -1 ? undefined : normalisePort(ruleHost.slice(colon + 1), defaultPort);
+  if (rulePort === null || rulePort !== port) return false;
   if (ruleName.startsWith("*.")) {
     const suffix = ruleName.slice(1); // ".example.com"
     return host.length > suffix.length && host.endsWith(suffix);
@@ -92,14 +101,18 @@ function parseAuthority(
 ): { host: string; port: string | undefined } | undefined {
   const colon = authority.indexOf(":");
   const host = (colon === -1 ? authority : authority.slice(0, colon)).toLowerCase();
-  let port = colon === -1 ? undefined : authority.slice(colon + 1);
-  if (host.length > MAX_HOST || !HOST_NAME.test(host)) return undefined;
-  if (port !== undefined) {
-    if (!PORT.test(port)) return undefined;
-    port = String(Number(port)); // drop leading zeros
-    if (port === defaultPort) port = undefined;
-  }
+  if (host.length > MAX_HOST || !HOST_NAME.test(host) || NUMERIC_LABEL.test(host)) return undefined;
+  const port = colon === -1 ? undefined : normalisePort(authority.slice(colon + 1), defaultPort);
+  if (port === null) return undefined;
   return { host, port };
+}
+
+/** A port without leading zeros, undefined for the default port, null if not 1–65535. */
+function normalisePort(text: string, defaultPort: string): string | undefined | null {
+  if (!PORT.test(text)) return null;
+  const n = Number(text);
+  if (n < 1 || n > 65535) return null;
+  return String(n) === defaultPort ? undefined : String(n);
 }
 
 // --- git ----------------------------------------------------------------------------------------
@@ -107,11 +120,14 @@ function parseAuthority(
 interface GitRepo {
   host: string;
   port: string | undefined;
+  /** 443 for https, 22 for ssh. */
+  defaultPort: string;
   owner: string;
   name: string;
 }
 
-const REPO_SEGMENT = /^[A-Za-z0-9_.-]{1,100}$/;
+/** No leading `-`: a fetcher passing the name to `git` must not see an option. */
+const REPO_SEGMENT = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/;
 const SCP_LIKE = /^(?:([A-Za-z0-9._-]+)@)?([^/:@]+):(?!\/)(.*)$/;
 
 /**
@@ -154,7 +170,7 @@ export function parseGitRepo(remote: string): GitRepo | undefined {
   const name = (segments[1] ?? "").replace(/\.git$/, "");
   if (!REPO_SEGMENT.test(owner) || !REPO_SEGMENT.test(name)) return undefined;
   if ([owner, name].some((s) => s === "." || s === "..")) return undefined;
-  return { ...parsed, owner, name };
+  return { ...parsed, defaultPort, owner, name };
 }
 
 /** `owner/name` glob: `*` matches any run of characters within one segment. Case-sensitive. */
@@ -203,10 +219,12 @@ function splitRelativePath(path: string): Segments | undefined {
 
 /**
  * Splits a file path into segments, dropping empty and `.` segments and a trailing `/`.
- * Undefined if it contains `..`, `\`, a NUL or a drive letter, or is empty.
+ * Undefined if it contains `..`, `\`, a control character or a drive letter, or is empty.
  */
 function splitFilePath(path: string): Segments | undefined {
-  if (path === "" || /[\\\0]/.test(path) || /^[A-Za-z]:/.test(path)) return undefined;
+  if (path === "" || /[\\]/.test(path) || hasControlChar(path, true) || /^[A-Za-z]:/.test(path)) {
+    return undefined;
+  }
   const absolute = path.startsWith("/");
   const segments = path.split("/").filter((s) => s !== "" && s !== ".");
   if (segments.includes("..")) return undefined;
@@ -226,7 +244,7 @@ export function parseHttpsUrl(
   url: string,
 ): { host: string; port: string | undefined; path: string } | undefined {
   const scheme = /^https:\/\//i.exec(url);
-  if (!scheme) return undefined;
+  if (!scheme || hasControlChar(url)) return undefined;
   const after = url.slice(scheme[0].length);
   const end = after.search(/[/?#]/);
   const authority = end === -1 ? after : after.slice(0, end);
@@ -243,10 +261,11 @@ const ENCODED_SEPARATOR = /%(?:2e|2f|5c)/i;
 
 /**
  * Whether a URL path lies under an allow-rule path prefix, by whole segments. Under a path rule,
- * URL paths with `\`, dot segments or encoded separators are refused.
+ * URL paths with `\`, `;` (path parameters: some servers resolve `..;` as `..`), dot segments or
+ * encoded separators are refused.
  */
 function urlPathUnder(path: string, prefix: string): boolean {
-  if (path.includes("\\") || ENCODED_SEPARATOR.test(path)) return false;
+  if (/[\\;]/.test(path) || ENCODED_SEPARATOR.test(path)) return false;
   const segments = path.split("/");
   if (segments.some((s) => s === "." || s === "..")) return false;
   const base = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;

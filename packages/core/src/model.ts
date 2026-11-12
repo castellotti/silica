@@ -47,6 +47,12 @@ export interface Pin {
   sha256: string;
   rev?: string;
   at: string;
+  /**
+   * Fingerprint of the fact when it was pinned (`factFingerprint`: value, source recipe,
+   * extractor, mode). The verifier answers `unchanged` without comparing text only while it
+   * still matches, so an edited value, recipe or extractor is re-checked.
+   */
+  fact?: string;
 }
 
 export interface Attest {

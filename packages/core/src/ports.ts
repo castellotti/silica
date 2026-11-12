@@ -104,6 +104,11 @@ export interface CachedVerdict {
   verdict: Verdict;
   /** ISO datetime the verdict was stored. */
   at: string;
+  /**
+   * Fingerprint of the fact and its pin when the verdict was made. An entry is used only while it
+   * matches, so a working-tree edit at the same store revision is re-checked.
+   */
+  fact: string;
 }
 
 export type GapStatus = "open" | "in-progress" | "resolved" | "abandoned";
@@ -136,6 +141,10 @@ export interface LedgerEntry {
 }
 
 /** Deployment-local state (not in git). See the state-file package for the JSON implementation. */
+/**
+ * Deployment-local state (not in git). Calls should return promptly: core has no timers, so the
+ * verifier cannot bound a hung `getVerdict` (it does not wait for `putVerdict`).
+ */
 export interface StateStore {
   getVerdict(
     store: string,

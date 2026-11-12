@@ -46,7 +46,7 @@ const exampleXSilica = {
       source: "readme",
       mode: "derived",
       extract: { kind: "md-section", heading: "Running locally" },
-      pin: { sha256: HEX, rev: "0123abc", at: "2026-11-11T12:00:00Z" },
+      pin: { sha256: HEX, rev: "0123abc", at: "2026-11-11T12:00:00Z", fact: HEX },
     },
     {
       id: "port",
@@ -197,6 +197,9 @@ describe("source recipe", () => {
     [{ kind: "git", path: "a.md" }, "source.repo", "is required"],
     [{ kind: "http", url: "docs.example.com/a" }, "source.url", "http(s) URL"],
     [{ kind: "http", url: "https://user:pw@docs.example.com/a" }, "source.url", "credentials"],
+    [{ kind: "http", url: "https://docs.example.com/a/.\t./b" }, "source.url", "control"],
+    [{ kind: "http", url: "https://docs.example.com/a b" }, "source.url", "spaces"],
+    [{ kind: "git", repo: "https://github.com/o/r\n", path: "a" }, "source.repo", "control"],
     [
       { kind: "git", repo: "https://ghp_abc@github.com/o/r", path: "a" },
       "source.repo",
@@ -343,6 +346,18 @@ describe("fact spec", () => {
       },
       "fact.pin.at",
       "datetime",
+    ],
+    [
+      {
+        id: "a",
+        at: { body: true },
+        source: "s",
+        mode: "pinned",
+        extract: { kind: "whole" },
+        pin: { sha256: HEX, at: "2026-01-01T12:00:00Z", fact: "abc" },
+      },
+      "fact.pin.fact",
+      "64 lowercase hex",
     ],
   ])("rejects case %#", (value, path, text) => {
     expectError(validateFactSpec(value), path, text);

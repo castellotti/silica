@@ -43,6 +43,10 @@ describe("git rules", () => {
     ["an IP literal", "https://[::1]/example-org/service-a"],
     ["a trailing dot host", "https://github.com./example-org/service-a"],
     ["a query", "https://github.com/example-org/service-a?x=1"],
+    ["a leading dash in the name", "git@github.com:example-org/-service-a"],
+    ["a leading dash in the owner", "https://github.com/-example-org/service-a"],
+    ["a tab", "https://github.com/example-org/serv\tice-a"],
+    ["port zero", "https://github.com:0/example-org/service-a"],
     ["a local path", "/srv/git/service-a"],
   ])("refuses %s", (_name, repo) => {
     expect(isAllowedBy(git(repo), rules)).toBe(false);
@@ -85,6 +89,7 @@ describe("git rules", () => {
     expect(parseGitRepo("git@github.com:example-org/service-a.git")).toEqual({
       host: "github.com",
       port: undefined,
+      defaultPort: "22",
       owner: "example-org",
       name: "service-a",
     });
@@ -125,6 +130,11 @@ describe("http rules", () => {
     ["a host suffix", "https://docs.example.com.evil.example/service-a"],
     ["no path", "https://docs.example.com"],
     ["a non-URL", "docs.example.com/service-a"],
+    ["a tab inside a dot segment", "https://docs.example.com/service-a/.\t./admin"],
+    ["newlines inside a dot segment", "https://docs.example.com/service-a/.\n./.\r./admin"],
+    ["a space", "https://docs.example.com/service-a/ ../admin"],
+    ["a path parameter after dots", "https://docs.example.com/service-a/..;/admin"],
+    ["a path parameter", "https://docs.example.com/service-a;x=1"],
   ])("refuses %s", (_name, url) => {
     expect(isAllowedBy(http(url), rules)).toBe(false);
   });
@@ -140,6 +150,51 @@ describe("http rules", () => {
     const r: AllowRule[] = [{ kind: "http", host: "docs.example.com" }];
     expect(isAllowedBy(http("https://docs.example.com"), r)).toBe(true);
     expect(isAllowedBy(http("https://docs.example.com/a%2Fb"), r)).toBe(true);
+  });
+
+  it.each([
+    ["IPv4", "https://127.0.0.1/x", "127.0.0.1"],
+    ["hex IPv4", "https://0x7f000001/x", "0x7f000001"],
+    ["a numeric last label", "https://a.123/x", "a.123"],
+  ])("refuses %s hosts even when a rule names them", (_name, url, host) => {
+    expect(parseHttpsUrl(url)).toBeUndefined();
+    expect(isAllowedBy(http(url), [{ kind: "http", host }])).toBe(false);
+  });
+
+  it.each([
+    ["port 0", "https://docs.example.com:0/x"],
+    ["port 65536", "https://docs.example.com:65536/x"],
+    ["port 99999", "https://docs.example.com:99999/x"],
+  ])("refuses %s", (_name, url) => {
+    expect(parseHttpsUrl(url)).toBeUndefined();
+  });
+
+  it("normalises rule ports like URL ports", () => {
+    expect(
+      isAllowedBy(http("https://docs.example.com/x"), [
+        { kind: "http", host: "docs.example.com:443" },
+      ]),
+    ).toBe(true);
+    expect(
+      isAllowedBy(http("https://docs.example.com:8443/x"), [
+        { kind: "http", host: "docs.example.com:08443" },
+      ]),
+    ).toBe(true);
+    expect(
+      isAllowedBy(http("https://docs.example.com/x"), [
+        { kind: "http", host: "docs.example.com:0" },
+      ]),
+    ).toBe(false);
+    expect(
+      isAllowedBy(git("git@github.com:example-org/service-a"), [
+        { kind: "git", host: "github.com:22" },
+      ]),
+    ).toBe(true);
+    expect(
+      isAllowedBy(git("https://github.com/example-org/service-a"), [
+        { kind: "git", host: "github.com:22" },
+      ]),
+    ).toBe(false);
   });
 
   it("parses URLs", () => {
@@ -164,6 +219,8 @@ describe("file rules", () => {
     expect(isAllowedBy(file("srv/sources/readme.md"), abs)).toBe(false);
     expect(isAllowedBy(file("C:/srv/sources/readme.md"), abs)).toBe(false);
     expect(isAllowedBy(file("/srv/sources\\..\\x"), abs)).toBe(false);
+    expect(isAllowedBy(file("/srv/sources/.\t./x"), abs)).toBe(false);
+    expect(isAllowedBy(file("/srv/sources/my notes.md"), abs)).toBe(true);
   });
 
   it("never matches through a rule with '..'", () => {

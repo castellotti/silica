@@ -58,6 +58,18 @@ export function join(path: string, ...keys: Array<string | number>): string {
 
 export type Obj = Record<string, unknown>;
 
+/**
+ * Whether `s` holds an ASCII control character (C0 or DEL) or, unless `allowSpace`, a space.
+ * URL parsers silently drop tabs and newlines, which can undo a lexical check.
+ */
+export function hasControlChar(s: string, allowSpace = false): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f || (c === 0x20 && !allowSpace)) return true;
+  }
+  return false;
+}
+
 /** An object whose prototype is `Object.prototype` or null (not an array, Map, Date or class instance). */
 export function isPlainObject(v: unknown): v is Obj {
   if (typeof v !== "object" || v === null) return false;

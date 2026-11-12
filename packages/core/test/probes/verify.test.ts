@@ -7,6 +7,7 @@ import {
   extract,
   type Fact,
   type FactMode,
+  factFingerprint,
   normalise,
   type Verdict,
   verifyFact,
@@ -44,16 +45,21 @@ function regionOf(spec: Extract, text = SOURCE): string {
   return normalise(r.value);
 }
 
-/** Verifies a fact pinned against SOURCE, after the source changed to `live`. */
+/**
+ * Verifies a fact pinned against SOURCE at rev-1, after the source changed to `live` (served at
+ * `rev`, rev-2 by default). `pinnedValue` is the value when it was pinned (default: `value`).
+ */
 async function check(
   mode: FactMode,
   spec: Extract,
   value: string,
   live: string,
   over: Partial<Fact> = {},
+  opts: { pinnedValue?: string; rev?: string } = {},
 ): Promise<Verdict> {
   const clock = new TestClock();
   const fetcher = new FakeFetcher("git", live);
+  if (opts.rev) fetcher.rev = opts.rev;
   const fact: Fact = {
     key: "services/service-a#probe",
     concept: "services/service-a",
@@ -69,6 +75,10 @@ async function check(
     pin: { sha256: contentHash(regionOf(spec)), rev: "rev-1", at: "2026-11-01T00:00:00Z" },
     ...over,
   };
+  if (fact.pin) {
+    const pinnedForm = { ...fact, value: opts.pinnedValue ?? value, extract: spec };
+    fact.pin = { ...fact.pin, fact: factFingerprint(pinnedForm) as string };
+  }
   return verifyFact(
     fact,
     {
@@ -166,8 +176,50 @@ describe("probes that must change the verdict", () => {
 
   it("a hand edit to a derived fact while the source is unchanged: drifted", async () => {
     const edited = regionOf(SECTION).replace("8787", "8080");
-    const v = await check("derived", SECTION, edited, SOURCE, {});
+    const v = await check(
+      "derived",
+      SECTION,
+      edited,
+      SOURCE,
+      {},
+      {
+        pinnedValue: regionOf(SECTION),
+        rev: "rev-1",
+      },
+    );
     expect(v).toMatchObject({ verified: false, problem: "drifted" });
+  });
+
+  it("a hand edit to a pinned fact while the source is unchanged: stale", async () => {
+    const edited = PARAPHRASE.replace("8787", "8080");
+    const v = await check(
+      "pinned",
+      SECTION,
+      edited,
+      SOURCE,
+      {},
+      {
+        pinnedValue: PARAPHRASE,
+        rev: "rev-1",
+      },
+    );
+    expect(v).toMatchObject({ verified: false, problem: "stale", missingTerms: ["8080"] });
+  });
+
+  it("an extractor pointed at another section while the source is unchanged: drifted", async () => {
+    const v = await check("derived", SECTION, regionOf(SECTION), SOURCE, {}, { rev: "rev-1" });
+    expect(v).toMatchObject({ level: "unchanged" }); // control: pinned as is
+    const moved = await check(
+      "derived",
+      SECTION,
+      regionOf(SECTION),
+      SOURCE,
+      { extract: DEPLOY },
+      {
+        rev: "rev-1",
+      },
+    );
+    expect(moved).toMatchObject({ verified: false, problem: "drifted" });
   });
 
   it("expired attestation: expired, no fetch", async () => {

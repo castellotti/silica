@@ -9,7 +9,7 @@ export type YamlResult = { ok: true; value: unknown } | { ok: false; message: st
 
 /**
  * Parses one YAML document (YAML 1.2 core schema) into plain data: objects, arrays, strings,
- * numbers, booleans and null. Timestamps stay strings, explicit tags such as `!!binary` or
+ * finite numbers, booleans and null (`.inf` and `.nan` become those strings). Timestamps stay strings, explicit tags such as `!!binary` or
  * `!!timestamp` are not resolved, merge keys (`<<`) are ordinary keys, and duplicate keys are an
  * error. A mapping key must be a scalar; it becomes its string form.
  */
@@ -63,6 +63,10 @@ function toPlain(v: unknown): YamlResult {
     return { ok: true, value: out };
   }
   if (v === null || typeof v === "string" || typeof v === "boolean") return { ok: true, value: v };
-  if (typeof v === "number") return { ok: true, value: v };
+  if (typeof v === "number") {
+    // JSON has no infinities or NaN: keep their YAML spelling, so every value has a canonical form.
+    if (Number.isFinite(v)) return { ok: true, value: v };
+    return { ok: true, value: Number.isNaN(v) ? ".nan" : v > 0 ? ".inf" : "-.inf" };
+  }
   return { ok: false, message: `unsupported YAML value (${typeof v})` };
 }

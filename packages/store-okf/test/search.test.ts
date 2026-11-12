@@ -54,6 +54,16 @@ describe("terms", () => {
   ])("stems %s → %s", (word, expected) => {
     expect(stem(word)).toBe(expected);
   });
+
+  it.each([
+    ["make", "makes", "making"],
+    ["rate", "rates", "rated"],
+    ["base", "based", "basing"],
+    ["use", "used", "using"],
+    ["deploy", "deployed", "deploying"],
+  ])("gives %s and its forms one stem", (...words) => {
+    expect(new Set(words.map(stem)).size).toBe(1);
+  });
 });
 
 describe("ranking", () => {

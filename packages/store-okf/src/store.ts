@@ -9,8 +9,16 @@ import type {
   StoreAdapter,
   StoreConfig,
 } from "@silica/core";
-import { type Bundle, type BundleLimits, DEFAULT_LIMITS, loadBundle } from "./bundle.ts";
-import { gitDirty, gitHead } from "./git.ts";
+import {
+  type Bundle,
+  type BundleLimits,
+  buildBundle,
+  DEFAULT_LIMITS,
+  isBundlePath,
+  readSnapshot,
+  type Snapshot,
+} from "./bundle.ts";
+import { blobId, gitHead, gitTree } from "./git.ts";
 import type { StoreIssue } from "./issues.ts";
 
 export interface OkfStoreOptions {
@@ -34,14 +42,14 @@ interface Loaded {
 }
 
 /**
- * Reads an OKF bundle as Silica facts. The bundle is read on first use and read again whenever
- * its revision changes. The revision is:
+ * Reads an OKF bundle as Silica facts. Every call reads the bundle's bytes again; it is parsed
+ * and indexed again only when they changed. The revision is:
  *
- * - the `HEAD` commit, when the bundle is inside a git work tree with no changes under it;
- * - `<HEAD commit>+<content hash>` when files under it differ from `HEAD`;
+ * - the `HEAD` commit, when the bundle is inside a git work tree and the files read are exactly
+ *   that commit's files (the bytes read are compared with the commit's blobs, so the revision
+ *   names the content served even if a commit or an edit lands during the read);
+ * - `<HEAD commit>+<content hash>` when they differ (edited, untracked or ignored files);
  * - `sha256:<content hash>` otherwise (not a git work tree, or git is not installed).
- *
- * Outside a clean git work tree every call reads the bundle again to find out whether it changed.
  */
 export class OkfStore implements StoreAdapter {
   readonly id: string;
@@ -103,17 +111,29 @@ export class OkfStore implements StoreAdapter {
   }
 
   async #refresh(): Promise<Loaded> {
-    const head = await gitHead(this.root);
-    const clean = head !== undefined && (await gitDirty(this.root)) === false;
-    if (clean && this.#loaded?.revision === head) return this.#loaded;
-    const bundle = await loadBundle(this.root, this.#limits);
-    const revision = clean
-      ? head
-      : head !== undefined
-        ? `${head}+${bundle.contentHash}`
-        : `sha256:${bundle.contentHash}`;
-    if (this.#loaded?.revision === revision) return this.#loaded;
+    const commit = (async () => {
+      const head = await gitHead(this.root);
+      return head === undefined ? undefined : { head, tree: await gitTree(this.root, head) };
+    })();
+    const [snapshot, git] = await Promise.all([readSnapshot(this.root, this.#limits), commit]);
+    const hash = snapshot.contentHash;
+    const revision =
+      git === undefined
+        ? `sha256:${hash}`
+        : git.tree !== undefined && matchesTree(snapshot, git.tree, git.head)
+          ? git.head
+          : `${git.head}+${hash}`;
+    const previous = this.#loaded;
+    if (previous?.revision === revision) return previous;
+    const bundle = previous?.bundle.contentHash === hash ? previous.bundle : buildBundle(snapshot);
     this.#loaded = { revision, bundle };
     return this.#loaded;
   }
+}
+
+/** Whether the snapshot holds exactly the commit's bundle files, byte for byte. */
+function matchesTree(snapshot: Snapshot, tree: Map<string, string>, commit: string): boolean {
+  const expected = [...tree].filter(([path]) => isBundlePath(path));
+  if (expected.length !== snapshot.files.length) return false;
+  return snapshot.files.every(({ file, bytes }) => tree.get(file) === blobId(bytes, commit));
 }

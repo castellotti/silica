@@ -214,6 +214,23 @@ describe("loci", () => {
     expect(f.inherited?.state).toBe("absent");
   });
 
+  it("keeps infinities and NaN in their YAML spelling", () => {
+    const { c } = parse(
+      concept(
+        [
+          "type: Service",
+          "limits: { max: .inf, min: -.inf, avg: .nan }",
+          "x-silica: { v: 1, facts: [{ id: limits, at: { field: limits } }] }",
+        ],
+        "Body.",
+      ),
+    );
+    expect(c.facts[0]).toMatchObject({
+      state: "present",
+      value: '{\n  "avg": ".nan",\n  "max": ".inf",\n  "min": "-.inf"\n}',
+    });
+  });
+
   it("serialises field values canonically", () => {
     const { facts: f } = facts(
       "{ id: empty, at: { field: empty } }",

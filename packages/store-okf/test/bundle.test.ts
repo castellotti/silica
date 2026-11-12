@@ -26,6 +26,17 @@ describe("walk", () => {
     expect(brief(bundle.issues)).toEqual([]);
   });
 
+  it("orders concepts by id, not by file name", async () => {
+    const bundle = await loadBundle(await tempBundle({ "a-b.md": SERVICE, "a.md": SERVICE }));
+    expect([...bundle.concepts.keys()]).toEqual(["a", "a-b"]);
+  });
+
+  it("reports markdown files whose extension is not lowercase", async () => {
+    const bundle = await loadBundle(await tempBundle({ "a.md": SERVICE, "B.MD": SERVICE }));
+    expect([...bundle.concepts.keys()]).toEqual(["a"]);
+    expect(brief(bundle.issues)).toEqual(["warning file B.MD"]);
+  });
+
   it("does not follow symbolic links", async () => {
     const outside = await tempBundle({
       "secret.md": concept(["type: Secret"], "outside the bundle"),

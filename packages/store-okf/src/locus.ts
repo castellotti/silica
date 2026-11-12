@@ -39,7 +39,10 @@ export function resolveLocus(
 ): ResolvedLocus {
   const value = locusValue(at, blocks, frontmatter);
   if (value === undefined) return { state: "absent" };
-  const state = normalise(stripFootnotes(value)) === PLACEHOLDER ? "placeholder" : "present";
+  // The full comparison scans the markdown; most values cannot hold the placeholder at all.
+  const placeholder =
+    value.includes(PLACEHOLDER) && normalise(stripFootnotes(value)) === PLACEHOLDER;
+  const state = placeholder ? "placeholder" : "present";
   return { state, value };
 }
 
@@ -52,8 +55,7 @@ function locusValue(
   if ("field" in at) {
     if (frontmatter === undefined || !Object.hasOwn(frontmatter, at.field)) return undefined;
     const v = frontmatter[at.field];
-    if (v === null) return "";
-    return canonicalValue(v) ?? String(v);
+    return v === null ? "" : canonicalValue(v);
   }
   if ("section" in at) {
     const range = findSection(blocks, at.section);

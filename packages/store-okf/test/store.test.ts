@@ -1,4 +1,5 @@
-import { rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { access, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChangeSet } from "@silica/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -60,6 +61,64 @@ describe("revision in git", () => {
     expect(await keys(store, "beta")).toEqual(["b#body"]);
   });
 
+  it("keeps the parsed bundle when a commit records the bytes already read", async () => {
+    const { root, store } = await repo();
+    await writeFile(join(root, "b.md"), B);
+    const before = await store.getFact("b#body");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "add b");
+    expect(await store.revision()).toBe(git(root, "rev-parse", "HEAD"));
+    expect(await store.getFact("b#body")).toBe(before);
+  });
+
+  it("ignores committed symbolic links, which it does not read either", async () => {
+    const root = await tempBundle({ "a.md": A });
+    await symlink("a.md", join(root, "link.md"));
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "init");
+    expect(await new OkfStore({ id: "s", root }).revision()).toBe(git(root, "rev-parse", "HEAD"));
+  });
+
+  it("counts gitignored files as changes", async () => {
+    const root = await tempBundle({ "a.md": A, ".gitignore": "drafts/\n" });
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "init");
+    const store = new OkfStore({ id: "s", root });
+    const head = git(root, "rev-parse", "HEAD");
+    expect(await store.revision()).toBe(head);
+    await mkdir(join(root, "drafts"));
+    await writeFile(join(root, "drafts/b.md"), B);
+    expect(await store.revision()).toMatch(new RegExp(`^${head}\\+[0-9a-f]{64}$`));
+    expect(await keys(store, "beta")).toEqual(["drafts/b#body"]);
+  });
+
+  it("compares the bytes read with HEAD, not with what the index claims", async () => {
+    const { root, store } = await repo();
+    const head = git(root, "rev-parse", "HEAD");
+    git(root, "update-index", "--assume-unchanged", "a.md");
+    await writeFile(join(root, "a.md"), B);
+    expect(git(root, "status", "--porcelain")).toBe("");
+    expect(await store.revision()).toMatch(new RegExp(`^${head}\\+`));
+    // Staged but not committed is not HEAD either.
+    git(root, "update-index", "--no-assume-unchanged", "a.md");
+    git(root, "add", "-A");
+    expect(await store.revision()).toMatch(new RegExp(`^${head}\\+`));
+  });
+
+  it("runs no command configured by the repository being read", async () => {
+    const { root, store } = await repo();
+    const marker = join(root, "..", `${root.split("/").at(-1)}-ran`);
+    git(root, "config", "core.fsmonitor", `touch ${marker}`);
+    git(root, "config", "filter.x.clean", `touch ${marker}`);
+    await writeFile(join(root, ".gitattributes"), "*.md filter=x\n");
+    await writeFile(join(root, "a.md"), A); // touched: git would re-check it
+    await store.revision();
+    await store.search("alpha", 5);
+    await expect(access(marker)).rejects.toThrow();
+  });
+
   it("reads a bundle in a subdirectory of a repository", async () => {
     const root = await tempBundle({ "README.md": "# repo", "kb/a.md": A });
     git(root, "init", "-q");
@@ -116,6 +175,29 @@ describe("adapter", () => {
     expect(results[1].map((h) => h.key)).toEqual(["b#body"]);
     expect(results[2]?.title).toBe("Alpha");
   });
+
+  it("parses again only when the bytes change", async () => {
+    const root = await tempBundle({ "a.md": A });
+    const store = new OkfStore({ id: "s", root });
+    const first = await store.getFact("a#body");
+    expect(await store.getFact("a#body")).toBe(first);
+    await writeFile(join(root, "a.md"), concept(["type: Service", "title: Alpha"], "Changed."));
+    const changed = await store.getFact("a#body");
+    expect(changed).not.toBe(first);
+    expect(changed?.value).toBe("\nChanged.\n");
+  });
+
+  it("does not hang on a FIFO", async () => {
+    const root = await tempBundle({ "a.md": A });
+    await mkdir(join(root, ".silica"));
+    execFileSync("mkfifo", [join(root, ".silica/config.yaml")]);
+    execFileSync("mkfifo", [join(root, "pipe.md")]);
+    const check = await new OkfStore({ id: "s", root }).check();
+    expect(check.errors.map((e) => `${e.rule} ${e.file}`)).toEqual([
+      "file .silica/config.yaml",
+      "file pipe.md",
+    ]);
+  }, 5_000);
 
   it("applies the configured limits", async () => {
     const root = await tempBundle({ "a.md": A, "b.md": B });

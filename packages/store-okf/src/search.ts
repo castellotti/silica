@@ -46,8 +46,9 @@ const VOWEL = /[aeiouy]/;
 
 /**
  * A light English stemmer: plural `-s`/`-es`/`-ies`, then `-ing`/`-ed` (undoubling a final
- * consonant), then a final `-e`. Only stems that keep a vowel are taken. Words with digits are
- * left as they are.
+ * consonant), then a final `-e`, so `make`, `makes` and `making` share a stem. A suffix is removed
+ * only if what remains has at least two letters and a vowel. Words with digits are left as they
+ * are.
  */
 export function stem(word: string): string {
   if (/\d/.test(word)) return word;
@@ -57,12 +58,12 @@ export function stem(word: string): string {
   else if (w.length > 3 && w.endsWith("s") && !/(?:ss|us|is)$/.test(w)) w = w.slice(0, -1);
   for (const suffix of ["ing", "ed"]) {
     const base = w.slice(0, -suffix.length);
-    if (w.endsWith(suffix) && base.length >= 3 && VOWEL.test(base)) {
+    if (w.endsWith(suffix) && base.length >= 2 && VOWEL.test(base)) {
       w = /([^aeiouylsz])\1$/.test(base) ? base.slice(0, -1) : base;
       break;
     }
   }
-  if (w.length > 4 && w.endsWith("e")) w = w.slice(0, -1);
+  if (w.length > 2 && w.endsWith("e") && VOWEL.test(w.slice(0, -1))) w = w.slice(0, -1);
   return w;
 }
 
@@ -89,27 +90,32 @@ export class SearchIndex {
 
   constructor(concepts: Iterable<Concept>) {
     for (const concept of concepts) {
-      const shared: Array<[string, number]> = [
+      // Concept-level fields are shared by every fact of the concept: tokenise them once.
+      const shared = weighted([
         [concept.title, WEIGHTS.title],
         [concept.aliases.join(" "), WEIGHTS.aliases],
         [concept.tags.join(" "), WEIGHTS.tags],
         [concept.description ?? "", WEIGHTS.description],
-      ];
+      ]);
       for (const alias of concept.aliases) {
         const phrase = terms(alias);
         if (phrase.length > 0) this.#aliases.push({ phrase, expansion: terms(concept.title) });
       }
       for (const fact of concept.facts) {
-        const fields: Array<[string, number]> = [...shared];
         const at = fact.at;
         const heading =
-          "section" in at ? at.section : "codeblock" in at ? at.codeblock.section : "";
-        fields.push([heading, WEIGHTS.heading]);
-        if ("field" in at) fields.push([at.field.replace(/[_-]/g, " "), WEIGHTS.heading]);
-        if (fact.value !== undefined) {
-          fields.push([normalise(stripFootnotes(fact.value)), WEIGHTS.value]);
-        }
-        this.#add(fact.key, fields);
+          "section" in at
+            ? at.section
+            : "codeblock" in at
+              ? at.codeblock.section
+              : "field" in at
+                ? at.field.replace(/[_-]/g, " ")
+                : "";
+        const own = weighted([
+          [heading, WEIGHTS.heading],
+          [fact.value === undefined ? "" : normalise(stripFootnotes(fact.value)), WEIGHTS.value],
+        ]);
+        this.#add(fact.key, shared, own);
       }
     }
     const total = this.#docs.reduce((sum, d) => sum + d.length, 0);
@@ -120,17 +126,11 @@ export class SearchIndex {
     return this.#docs.length;
   }
 
-  #add(key: FactKey, fields: Array<[string, number]>): void {
-    const tf = new Map<string, number>();
-    let length = 0;
-    for (const [text, weight] of fields) {
-      for (const t of terms(text)) {
-        tf.set(t, (tf.get(t) ?? 0) + weight);
-        length += weight;
-      }
-    }
+  #add(key: FactKey, shared: Weighted, own: Weighted): void {
+    const tf = new Map(shared.tf);
+    for (const [t, w] of own.tf) tf.set(t, (tf.get(t) ?? 0) + w);
     for (const t of tf.keys()) this.#df.set(t, (this.#df.get(t) ?? 0) + 1);
-    this.#docs.push({ key, tf, length });
+    this.#docs.push({ key, tf, length: shared.length + own.length });
   }
 
   /** Query terms with their weights: the caller's terms, plus alias expansions at a lower weight. */
@@ -170,6 +170,24 @@ export class SearchIndex {
     hits.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     return hits.slice(0, n);
   }
+}
+
+/** Weighted term frequencies and weighted length of some texts. */
+interface Weighted {
+  tf: Map<string, number>;
+  length: number;
+}
+
+function weighted(fields: Array<[text: string, weight: number]>): Weighted {
+  const tf = new Map<string, number>();
+  let length = 0;
+  for (const [text, weight] of fields) {
+    for (const t of terms(text)) {
+      tf.set(t, (tf.get(t) ?? 0) + weight);
+      length += weight;
+    }
+  }
+  return { tf, length };
 }
 
 function containsPhrase(words: string[], phrase: string[]): boolean {

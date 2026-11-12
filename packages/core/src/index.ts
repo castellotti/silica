@@ -1,6 +1,7 @@
 /** Name of this package, as published. */
 export const PACKAGE_NAME = "@silica/core";
 
+export * from "./allow.ts";
 export * from "./config.ts";
 export * from "./extract.ts";
 export * from "./fact-key.ts";
@@ -36,3 +37,4 @@ export {
   validateXSilica,
   XSILICA_VERSION,
 } from "./validate/model.ts";
+export { type FetchedKind, type VerifyDeps, verifyFact } from "./verify.ts";

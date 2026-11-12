@@ -22,6 +22,7 @@ export {
   type Issue,
   isDate,
   isDatetime,
+  isPlainObject,
   parseDuration,
   type Validation,
 } from "./validate/kit.ts";

@@ -10,8 +10,9 @@ store together with its source, as a reviewable change.
 
 ## Status
 
-**Pre-alpha.** Nothing here is usable yet. The repository currently contains only the project
-scaffold. Interfaces, file formats and package names will change without notice.
+**Pre-alpha.** Nothing here is usable yet. The repository contains the core library (fact model,
+extractors, verifier) and a reader for Open Knowledge Format stores; there is no command-line
+tool or server yet. Interfaces, file formats and package names will change without notice.
 
 ## Goals
 

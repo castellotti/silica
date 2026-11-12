@@ -1,0 +1,209 @@
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { loadBundle } from "../src/bundle.ts";
+import { brief, concept, md, tempBundle } from "./helpers.ts";
+
+const SERVICE = concept(["type: Service", "title: Service A"], "# Run", "", "npm start");
+
+describe("walk", () => {
+  it("reads markdown concepts, skipping dot-directories, non-markdown and reserved files", async () => {
+    const root = await tempBundle({
+      "a.md": SERVICE,
+      "sub/b.md": SERVICE,
+      "sub/deeper/c.md": SERVICE,
+      "sub/notes.txt": "not markdown",
+      "sub/README.markdown": "# not a concept",
+      ".git/x.md": "# hidden",
+      ".hidden.md": "# hidden",
+      "sub/.cache/y.md": "# hidden",
+      "index.md": md("# Index"),
+      "sub/log.md": md("# Directory Update Log", "", "## 2026-11-12", "* **Update**: x"),
+    });
+    const bundle = await loadBundle(root);
+    expect([...bundle.concepts.keys()]).toEqual(["a", "sub/b", "sub/deeper/c"]);
+    expect([...bundle.facts.keys()]).toEqual(["a#body", "sub/b#body", "sub/deeper/c#body"]);
+    expect(brief(bundle.issues)).toEqual([]);
+  });
+
+  it("does not follow symbolic links", async () => {
+    const outside = await tempBundle({
+      "secret.md": concept(["type: Secret"], "outside the bundle"),
+    });
+    const root = await tempBundle({ "a.md": SERVICE });
+    await symlink(join(outside, "secret.md"), join(root, "linked.md"));
+    await symlink(outside, join(root, "linked-dir"));
+    const bundle = await loadBundle(root);
+    expect([...bundle.concepts.keys()]).toEqual(["a"]);
+    expect(brief(bundle.issues)).toEqual(["warning file linked.md"]);
+  });
+
+  it("refuses a linked .silica directory and falls back to the default config", async () => {
+    const outside = await tempBundle({
+      "config.yaml": "sources: { allow: [{ kind: http, host: docs.example.com }] }\n",
+    });
+    const root = await tempBundle({ "a.md": SERVICE });
+    await symlink(outside, join(root, ".silica"));
+    const bundle = await loadBundle(root);
+    expect(bundle.config.sources.allow).toEqual([]);
+    expect(brief(bundle.issues)).toEqual(["error store-config .silica"]);
+  });
+
+  it("refuses a linked config file", async () => {
+    const outside = await tempBundle({
+      "config.yaml": "sources: { allow: [{ kind: http, host: docs.example.com }] }\n",
+    });
+    const root = await tempBundle({ "a.md": SERVICE });
+    await mkdir(join(root, ".silica"));
+    await symlink(join(outside, "config.yaml"), join(root, ".silica/config.yaml"));
+    const bundle = await loadBundle(root);
+    expect(bundle.config.sources.allow).toEqual([]);
+    expect(brief(bundle.issues)).toEqual(["error file .silica/config.yaml"]);
+  });
+
+  it("reports unreadable files and keeps reading the rest", async () => {
+    const root = await tempBundle({
+      "a.md": SERVICE,
+      "big.md": `${SERVICE}${"x".repeat(200)}`,
+      "latin1.md": new Uint8Array([0x2d, 0x2d, 0x2d, 0x0a, 0xe9, 0x0a]),
+      "odd#name.md": SERVICE,
+    });
+    const bundle = await loadBundle(root, { maxFiles: 100, maxDepth: 8, maxFileBytes: 150 });
+    expect([...bundle.concepts.keys()]).toEqual(["a"]);
+    expect(brief(bundle.issues)).toEqual([
+      "error file big.md",
+      "error file latin1.md",
+      "error concept-id odd#name.md",
+    ]);
+  });
+
+  it("caps the number of files and the directory depth", async () => {
+    const root = await tempBundle({
+      "a.md": SERVICE,
+      "b.md": SERVICE,
+      "c.md": SERVICE,
+      "d1/d2/d3/deep.md": SERVICE,
+    });
+    const bundle = await loadBundle(root, { maxFiles: 2, maxDepth: 2, maxFileBytes: 10_000 });
+    expect([...bundle.concepts.keys()]).toEqual(["a", "b"]);
+    expect(brief(bundle.issues)).toEqual(["error file d1/d2/d3", "error file "]);
+  });
+
+  it("hashes paths and contents of everything it reads", async () => {
+    const files = { "a.md": SERVICE, ".silica/config.yaml": "format: okf\n" };
+    const one = await loadBundle(await tempBundle(files));
+    const same = await loadBundle(await tempBundle(files));
+    const renamed = await loadBundle(
+      await tempBundle({ "b.md": SERVICE, ".silica/config.yaml": "format: okf\n" }),
+    );
+    const edited = await loadBundle(await tempBundle({ ...files, "a.md": `${SERVICE}more\n` }));
+    const config = await loadBundle(
+      await tempBundle({ ...files, ".silica/config.yaml": "format: okf\n\n" }),
+    );
+    const ignored = await loadBundle(await tempBundle({ ...files, "notes.txt": "x" }));
+    expect(same.contentHash).toBe(one.contentHash);
+    expect(ignored.contentHash).toBe(one.contentHash);
+    for (const other of [renamed, edited, config])
+      expect(other.contentHash).not.toBe(one.contentHash);
+  });
+});
+
+describe("store config", () => {
+  it("applies defaults when there is no config", async () => {
+    const bundle = await loadBundle(await tempBundle({ "a.md": SERVICE }));
+    expect(bundle.config).toMatchObject({ format: "okf", role: "store", sources: { allow: [] } });
+    expect(bundle.issues).toEqual([]);
+  });
+
+  it("reads the config", async () => {
+    const bundle = await loadBundle(
+      await tempBundle({
+        "a.md": SERVICE,
+        ".silica/config.yaml": "sources: { allow: [{ kind: http, host: docs.example.com }] }\n",
+      }),
+    );
+    expect(bundle.config.sources.allow).toEqual([{ kind: "http", host: "docs.example.com" }]);
+  });
+
+  it.each([
+    ["invalid YAML", "sources: [\n", "error store-config .silica/config.yaml"],
+    ["an invalid value", "format: notion\n", "error store-config .silica/config.yaml format"],
+  ])("reports %s and falls back to the defaults", async (_, text, issue) => {
+    const bundle = await loadBundle(
+      await tempBundle({
+        "a.md": SERVICE,
+        ".silica/config.yaml": `sources: { allow: [{ kind: http, host: docs.example.com }] }\n${text}`,
+      }),
+    );
+    expect(bundle.config.sources.allow).toEqual([]);
+    expect(brief(bundle.issues)).toEqual([issue]);
+  });
+});
+
+describe("reserved files", () => {
+  async function issuesOf(files: Record<string, string>) {
+    return brief((await loadBundle(await tempBundle(files))).issues);
+  }
+
+  it("accepts okf_version in the root index only", async () => {
+    expect(
+      await issuesOf({ "index.md": md("---", 'okf_version: "0.2"', "---", "# Items") }),
+    ).toEqual([]);
+    expect(await issuesOf({ "index.md": md("---", "type: Index", "---", "# Items") })).toEqual([
+      "error okf-index index.md type",
+    ]);
+    expect(
+      await issuesOf({ "sub/index.md": md("---", 'okf_version: "0.2"', "---", "# Items") }),
+    ).toEqual(["error okf-index sub/index.md"]);
+    expect(await issuesOf({ "index.md": md("---", "- a", "---") })).toEqual([
+      "error okf-index index.md",
+    ]);
+    expect(await issuesOf({ "index.md": md("---", "a: [", "---") })).toEqual([
+      "error okf-index index.md",
+    ]);
+  });
+
+  it("requires ISO dates in log headings and tolerates log frontmatter", async () => {
+    const log = (...lines: string[]) => ({
+      "sub/log.md": md("# Directory Update Log", "", ...lines),
+    });
+    expect(await issuesOf(log("## 2026-11-12", "* **Update**: x"))).toEqual([]);
+    expect(await issuesOf(log("## 12 November 2026", "## 2026-02-30", "### Details"))).toEqual([
+      "error okf-log sub/log.md line 3",
+      "error okf-log sub/log.md line 4",
+    ]);
+    expect(
+      await issuesOf({
+        "log.md": md("---", "type: Log", "---", "# Directory Update Log", "## 2026-11-12"),
+      }),
+    ).toEqual(["warning okf-log log.md"]);
+  });
+
+  it("never serves a reserved file as a concept", async () => {
+    const bundle = await loadBundle(
+      await tempBundle({
+        "log.md": concept(["type: Log"], "## 2026-11-12"),
+        "index.md": md("# Index"),
+      }),
+    );
+    expect(bundle.concepts.size).toBe(0);
+  });
+});
+
+describe("directory errors", () => {
+  it("reports a directory it cannot read", async () => {
+    const root = await tempBundle({ "a.md": SERVICE });
+    await mkdir(join(root, "locked"));
+    await writeFile(join(root, "locked/b.md"), SERVICE);
+    const { chmod } = await import("node:fs/promises");
+    await chmod(join(root, "locked"), 0o000);
+    try {
+      const bundle = await loadBundle(root);
+      if (process.getuid?.() === 0) return; // root reads anything
+      expect([...bundle.concepts.keys()]).toEqual(["a"]);
+      expect(brief(bundle.issues)).toEqual(["error file locked"]);
+    } finally {
+      await chmod(join(root, "locked"), 0o755);
+    }
+  });
+});

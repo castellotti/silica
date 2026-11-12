@@ -18,6 +18,7 @@ npm run check
 packages/<name>/        one npm workspace per package, named @silica/<name>
   src/                  TypeScript sources (ESM)
   test/                 Vitest tests (*.test.ts)
+fixtures/               test data shared by packages; kept byte-exact (Biome skips it)
 scripts/                repository maintenance scripts, run directly with Node
 .github/                optional CI workflow and the pull request template
 ```

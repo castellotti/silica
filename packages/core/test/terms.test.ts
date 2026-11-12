@@ -1,4 +1,11 @@
-import { checkTerms, extractTerms, MAX_TERM_LENGTH, MAX_TERMS, type TermKind } from "@silica/core";
+import {
+  checkTerms,
+  extractTerms,
+  MAX_TERM_INPUT,
+  MAX_TERM_LENGTH,
+  MAX_TERMS,
+  type TermKind,
+} from "@silica/core";
 import { describe, expect, it } from "vitest";
 
 const kinds = (value: string) => extractTerms(value).map((t) => [t.kind, t.text, t.caseSensitive]);
@@ -128,11 +135,77 @@ describe("checkTerms", () => {
   });
 
   it("reports no terms when there is nothing checkable", () => {
-    expect(checkTerms("run it locally", "anything")).toEqual({ terms: [], found: [], missing: [] });
+    expect(checkTerms("run it locally", "anything")).toEqual({
+      terms: [],
+      found: [],
+      missing: [],
+      truncated: false,
+    });
   });
 
   it("treats terms with regex metacharacters literally", () => {
     expect(checkTerms("Run `a.*b (c)`", "a.*b (c)").missing).toEqual([]);
     expect(checkTerms("Run `a.*b (c)`", "aXXb (c)").missing).toEqual(["a.*b (c)"]);
+  });
+
+  it.each([
+    ["a name around a claimed number", "Requires Node 18 LTS"],
+    ["a name around a reference", "See RFC 6901 Section 4"],
+    ["a name around code", "Microsoft `foo` Windows"],
+    ["an approximate quantity", "latency is ~5 ms"],
+    ["a negative quantity", "keep it at -5 °C"],
+    ["a grouped number", "costs 1,000 dollars"],
+    ["a price", "costs $1,500"],
+    ["a timestamp", "ran at 2024-01-15T10:00Z"],
+  ])("passes %s against the same text", (_name, value) => {
+    expect(checkTerms(value, value).missing).toEqual([]);
+  });
+
+  it("does not invent names across claimed text", () => {
+    const names = extractTerms("Requires Node 18 LTS; Microsoft `foo` Windows")
+      .filter((t) => t.kind === "name")
+      .map((t) => t.text);
+    expect(names).toEqual(["Requires Node"]);
+  });
+
+  it("keeps grouped numbers, timestamps and times whole", () => {
+    expect(kinds("1,000 and $1,500 at 2024-01-15T10:00:30+02:00 or 09:30")).toEqual([
+      ["number", "1,000", false],
+      ["number", "1,500", false],
+      ["number", "2024-01-15T10:00:30+02:00", false],
+      ["number", "09:30", false],
+    ]);
+  });
+
+  it("matches grouped numbers with or without separators, but not as part of a larger one", () => {
+    expect(checkTerms("costs 1,000", "costs 1000").missing).toEqual([]);
+    expect(checkTerms("costs 21000", "costs 21,000").missing).toEqual([]);
+    expect(checkTerms("costs 1,000", "costs 21,000").missing).toEqual(["1,000"]);
+    expect(checkTerms("costs 1,000", "costs 1,000,000").missing).toEqual(["1,000"]);
+    expect(checkTerms("ports 8787", "ports 8787,9090").missing).toEqual([]);
+  });
+
+  it("notices a changed timestamp and a changed sign", () => {
+    expect(checkTerms("at 2024-01-15T10:00", "at 2024-01-15T11:00").missing).toEqual([
+      "2024-01-15T10:00",
+    ]);
+    expect(checkTerms("at ~5 ms", "at -5 ms").missing).toEqual(["5 ms"]);
+    expect(checkTerms("at -5 ms", "at 5 ms").missing).toEqual(["-5 ms"]);
+  });
+
+  it("flags values it could not fully examine", () => {
+    const longRun = "x".repeat(MAX_TERM_LENGTH + 1);
+    expect(checkTerms(longRun, longRun)).toEqual({
+      terms: [],
+      found: [],
+      missing: [],
+      truncated: true,
+    });
+    const longCode = `\`${"ab ".repeat(MAX_TERM_LENGTH)}\``; // long term made of short runs
+    expect(checkTerms(longCode, longCode).truncated).toBe(true);
+    const many = Array.from({ length: MAX_TERMS + 1 }, (_, i) => `${i + 100}`).join(" ");
+    expect(checkTerms(many, many).truncated).toBe(true);
+    expect(checkTerms("x ".repeat(MAX_TERM_INPUT), "").truncated).toBe(true);
+    expect(checkTerms("port 8787", "port 8787").truncated).toBe(false);
   });
 });

@@ -139,6 +139,6 @@ describe("term check: known misses", () => {
 
   it("plain words carry no terms", () => {
     const result = checkTerms("Caching is enabled by default.", "Caching is disabled by default.");
-    expect(result).toEqual({ terms: [], found: [], missing: [] }); // known miss: nothing to check
+    expect(result).toEqual({ terms: [], found: [], missing: [], truncated: false }); // known miss: nothing to check
   });
 });

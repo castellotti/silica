@@ -290,6 +290,13 @@ describe("extractors: failures", () => {
       "flags",
     ],
     [
+      "regex duplicate flag",
+      { kind: "regex", pattern: "a", flags: "ii" },
+      "a",
+      "invalid-spec",
+      "at most once",
+    ],
+    [
       "regex pattern too long",
       { kind: "regex", pattern: "a".repeat(513) },
       "a",
@@ -376,6 +383,11 @@ describe("canonicalValue", () => {
     [{ b: 1, a: { d: 2, c: 3 } }, '{\n  "a": {\n    "c": 3,\n    "d": 2\n  },\n  "b": 1\n}'],
     [[], "[]"],
     [{}, "{}"],
+    [
+      { 10: 1, 9: 2, b: 3, a: [{}, []] },
+      '{\n  "10": 1,\n  "9": 2,\n  "a": [\n    {},\n    []\n  ],\n  "b": 3\n}',
+    ],
+    [{ 'k"\n': "v\n" }, '{\n  "k\\"\\n": "v\\n"\n}'],
   ])("serialises %j", (value, text) => {
     expect(canonicalValue(value)).toBe(text);
   });
@@ -393,6 +405,8 @@ describe("canonicalValue", () => {
     ["a bigint", 1n],
     ["a function", () => 1],
     ["a nested undefined", { a: undefined }],
+    // biome-ignore lint/suspicious/noSparseArray: a sparse array is the case under test
+    ["a sparse array", [1, , 2]],
   ])("rejects %s", (_name, value) => {
     expect(canonicalValue(value)).toBeUndefined();
   });

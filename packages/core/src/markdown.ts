@@ -30,13 +30,15 @@ export interface MdFootnoteDef {
 }
 
 export interface MdBlocks {
-  /** The input split into lines (CRLF, CR and LF all end a line). */
+  /** The input split into lines (CRLF, CR and LF all end a line), without a leading BOM. */
   lines: string[];
   /** First line after a leading YAML frontmatter block, or 0. */
   start: number;
   headings: MdHeading[];
   codeBlocks: MdCodeBlock[];
   footnoteDefs: MdFootnoteDef[];
+  /** Indented code blocks outside list items; blank lines between code lines are left out. */
+  indentedCode: LineRange[];
 }
 
 /** A range of lines, `start` inclusive and `end` exclusive. */
@@ -45,12 +47,13 @@ export interface LineRange {
   end: number;
 }
 
-const OPEN_FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
-const ATX_CLOSING = /(?:^|[ \t]+)#+[ \t]*$/;
+// The `s` flag lets `.` match U+2028 and U+2029, which do not end a line here; without it a line
+// containing one would make these anchored patterns backtrack quadratically.
+const OPEN_FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/s;
+const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/s;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-const LIST_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+const LIST_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)/;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const FOOTNOTE_DEF = /^ {0,3}\[\^([^\]\s]+)\]:/;
 const BLANK = /^[ \t]*$/;
@@ -92,6 +95,24 @@ function closingFence(lines: string[], open: number, marker: string): number {
   return lines.length;
 }
 
+/** Heading text without an ATX closing sequence (`## Title ##`). Linear: no regex backtracking. */
+function stripAtxClosing(text: string): string {
+  const trimmed = text.trimEnd();
+  let j = trimmed.length;
+  while (j > 0 && trimmed[j - 1] === "#") j--;
+  if (j === 0) return "";
+  const before = trimmed[j - 1];
+  return j < trimmed.length && (before === " " || before === "\t") ? trimmed.slice(0, j) : trimmed;
+}
+
+/** Column where a list item's content starts (CommonMark: the marker plus 1–4 spaces). */
+function listContentIndent(line: string, marker: string): number {
+  const rest = line.slice(marker.length);
+  if (BLANK.test(rest)) return marker.length + 1;
+  const spaces = indentWidth(rest);
+  return marker.length + (spaces > 4 ? 1 : spaces);
+}
+
 function frontmatterEnd(lines: string[]): number {
   if (lines[0]?.trimEnd() !== "---") return 0;
   for (let j = 1; j < lines.length; j++) {
@@ -102,94 +123,138 @@ function frontmatterEnd(lines: string[]): number {
 }
 
 /**
- * Scans markdown into blocks. Follows CommonMark for ATX and setext headings, fenced code and
- * thematic breaks, with two deliberate simplifications: fences are recognised at any indentation
- * (so code inside list items is found), and headings inside block quotes or list items are not
- * section headings. A leading YAML frontmatter block is skipped. Linear in the input size.
+ * Scans markdown into blocks. Follows CommonMark for ATX and setext headings, fenced and indented
+ * code and thematic breaks, with simplifications: list items and block quotes are not parsed into
+ * blocks of their own, so nothing inside them is a section heading (including a setext underline
+ * after a lazy continuation line), but fences inside list items are found. A leading byte order
+ * mark and YAML frontmatter block are skipped. Linear in the input size.
  */
 export function scanMarkdown(text: string): MdBlocks {
-  const lines = splitLines(text);
+  const lines = splitLines(text.startsWith("\uFEFF") ? text.slice(1) : text);
   const start = frontmatterEnd(lines);
   const headings: MdHeading[] = [];
   const codeBlocks: MdCodeBlock[] = [];
   const footnoteDefs: MdFootnoteDef[] = [];
-  let paragraph = -1; // first line of the open paragraph, or -1
+  const indentedCode: LineRange[] = [];
+  let paragraph = -1; // first line of the open top-level paragraph, or -1
+  let lazy = false; // the previous line was in a list item or block quote: text continues it
+  let listIndent = -1; // content column of the open list item, or -1
+  const closeBlocks = () => {
+    paragraph = -1;
+    lazy = false;
+    listIndent = -1;
+  };
 
   let i = start;
   while (i < lines.length) {
     const line = lines[i] as string;
 
-    const fence = OPEN_FENCE.exec(line);
-    // A backtick fence's info string may not contain a backtick (that is an inline code span).
-    if (fence && !(fence[2]?.startsWith("`") && fence[3]?.includes("`"))) {
-      const indent = indentWidth(line);
-      const marker = fence[2] as string;
-      const close = closingFence(lines, i, marker);
-      const content = lines.slice(i + 1, close).map((l) => dedent(l, indent));
-      const end = Math.min(close + 1, lines.length);
-      codeBlocks.push({ line: i, end, info: (fence[3] ?? "").trim(), content: content.join("\n") });
-      paragraph = -1;
-      i = end;
-      continue;
-    }
-
     if (BLANK.test(line)) {
       paragraph = -1;
+      lazy = false; // a list stays open across blank lines; its indented content follows
       i++;
       continue;
     }
 
-    if (indentWidth(line) <= 3) {
-      const atx = ATX.exec(line);
-      if (atx) {
-        const raw = (atx[2] ?? "").replace(ATX_CLOSING, "");
-        headings.push({ level: atx[1]?.length ?? 1, text: raw.trim(), line: i, bodyStart: i + 1 });
-        paragraph = -1;
-        i++;
-        continue;
-      }
-      const setext = SETEXT.exec(line);
-      if (setext && paragraph !== -1) {
-        const text = lines
-          .slice(paragraph, i)
-          .map((l) => l.trim())
-          .join(" ");
-        const level = setext[1]?.startsWith("=") ? 1 : 2;
-        headings.push({ level, text, line: paragraph, bodyStart: i + 1 });
-        paragraph = -1;
-        i++;
-        continue;
-      }
-      const def = FOOTNOTE_DEF.exec(line);
-      if (def) {
-        let end = i + 1;
-        // Continuation lines are indented; blank lines inside are kept if indented text follows.
-        for (let j = i + 1; j < lines.length; j++) {
-          const next = lines[j] as string;
-          if (BLANK.test(next)) continue;
-          if (indentWidth(next) < 4) break;
-          end = j + 1;
-        }
-        footnoteDefs.push({ label: def[1] as string, line: i, end });
-        paragraph = -1;
-        i = end;
-        continue;
-      }
-      if (THEMATIC_BREAK.test(line) || LIST_ITEM.test(line) || BLOCK_QUOTE.test(line)) {
-        paragraph = -1;
-        i++;
-        continue;
-      }
-    } else if (paragraph === -1) {
-      i++; // indented code
+    const indent = indentWidth(line);
+    const inList = listIndent !== -1 && indent >= listIndent;
+    const relative = inList ? indent - listIndent : indent;
+
+    const fence = relative <= 3 ? OPEN_FENCE.exec(line) : null;
+    // A backtick fence's info string may not contain a backtick (that is an inline code span).
+    if (fence && !(fence[1]?.startsWith("`") && fence[2]?.includes("`"))) {
+      const close = closingFence(lines, i, fence[1] as string);
+      const content = lines.slice(i + 1, close).map((l) => dedent(l, indent));
+      const end = Math.min(close + 1, lines.length);
+      codeBlocks.push({ line: i, end, info: (fence[2] ?? "").trim(), content: content.join("\n") });
+      const keepList = inList ? listIndent : -1;
+      closeBlocks();
+      listIndent = keepList;
+      i = end;
       continue;
     }
 
-    if (paragraph === -1) paragraph = i;
+    if (inList) {
+      lazy = true; // list item content, not a top-level block
+      i++;
+      continue;
+    }
+
+    if (indent >= 4) {
+      if (paragraph === -1 && !lazy) {
+        const last = indentedCode.at(-1);
+        if (last && last.end === i) last.end = i + 1;
+        else indentedCode.push({ start: i, end: i + 1 });
+      }
+      i++; // indented code, or a continuation line
+      continue;
+    }
+
+    const atx = ATX.exec(line);
+    if (atx) {
+      const level = atx[1]?.length ?? 1;
+      const title = stripAtxClosing(atx[2] ?? "").trim();
+      headings.push({ level, text: title, line: i, bodyStart: i + 1 });
+      closeBlocks();
+      i++;
+      continue;
+    }
+    const setext = SETEXT.exec(line);
+    if (setext && paragraph !== -1) {
+      const title = lines
+        .slice(paragraph, i)
+        .map((l) => l.trim())
+        .join(" ");
+      const level = setext[1]?.startsWith("=") ? 1 : 2;
+      headings.push({ level, text: title, line: paragraph, bodyStart: i + 1 });
+      closeBlocks();
+      i++;
+      continue;
+    }
+    const def = FOOTNOTE_DEF.exec(line);
+    if (def) {
+      let end = i + 1;
+      // Continuation lines are indented; blank lines inside are kept if indented text follows.
+      for (let j = i + 1; j < lines.length; j++) {
+        const next = lines[j] as string;
+        if (BLANK.test(next)) continue;
+        if (indentWidth(next) < 4) break;
+        end = j + 1;
+      }
+      footnoteDefs.push({ label: def[1] as string, line: i, end });
+      closeBlocks();
+      i = end;
+      continue;
+    }
+    if (THEMATIC_BREAK.test(line)) {
+      closeBlocks();
+      i++;
+      continue;
+    }
+    const item = LIST_ITEM.exec(line);
+    if (item) {
+      closeBlocks();
+      lazy = true;
+      listIndent = listContentIndent(line, item[0]);
+      i++;
+      continue;
+    }
+    if (BLOCK_QUOTE.test(line)) {
+      closeBlocks();
+      lazy = true;
+      i++;
+      continue;
+    }
+
+    // Paragraph text; right after a list item or block quote line it continues that block.
+    if (!lazy) {
+      listIndent = -1;
+      if (paragraph === -1) paragraph = i;
+    }
     i++;
   }
 
-  return { lines, start, headings, codeBlocks, footnoteDefs };
+  return { lines, start, headings, codeBlocks, footnoteDefs, indentedCode };
 }
 
 /**
@@ -220,15 +285,16 @@ export function codeBlocksIn(blocks: MdBlocks, range: LineRange): MdCodeBlock[] 
   return blocks.codeBlocks.filter((b) => b.line >= range.start && b.line < range.end);
 }
 
-const FOOTNOTE_REF = /^[ \t]*\[\^[^\]\s]+\](?!:)/;
+// Sticky and tried only at `[`, so the scan stays linear; labels are capped in length.
+const FOOTNOTE_REF = /\[\^[^\]\s]{1,256}\](?!:)/y;
 
 /** Removes footnote references (with any spaces before them) outside inline code spans. */
 function stripRefs(line: string): string {
-  let out = "";
+  const out: string[] = []; // single characters, and whole code spans
   let i = 0;
   const unclosed = new Set<number>(); // backtick run lengths with no closing run further on
   while (i < line.length) {
-    const ch = line[i];
+    const ch = line[i] as string;
     if (ch === "`") {
       let j = i;
       while (line[j] === "`") j++;
@@ -247,27 +313,28 @@ function stripRefs(line: string): string {
         if (close === -1) unclosed.add(run);
       }
       const to = close === -1 ? j : close;
-      out += line.slice(i, to);
+      out.push(line.slice(i, to));
       i = to;
       continue;
     }
-    if (ch === " " || ch === "\t" || ch === "[") {
-      const ref = FOOTNOTE_REF.exec(line.slice(i, i + 256));
-      if (ref) {
-        i += ref[0].length;
+    if (ch === "[") {
+      FOOTNOTE_REF.lastIndex = i;
+      if (FOOTNOTE_REF.test(line)) {
+        while (out.at(-1) === " " || out.at(-1) === "\t") out.pop();
+        i = FOOTNOTE_REF.lastIndex;
         continue;
       }
     }
-    out += ch;
+    out.push(ch);
     i++;
   }
-  return out;
+  return out.join("");
 }
 
 /**
  * Removes footnote definitions (with their continuation lines) and footnote references
- * (`[^id]`, with any spaces before them) outside code. Text inside fenced code blocks and inline
- * code spans is kept.
+ * (`[^id]`, with any spaces before them) outside code. Text inside fenced and indented code
+ * blocks and inline code spans is kept.
  */
 export function stripFootnotes(text: string): string {
   const blocks = scanMarkdown(text);
@@ -278,6 +345,9 @@ export function stripFootnotes(text: string): string {
   const inCode = new Set<number>();
   for (const block of blocks.codeBlocks) {
     for (let j = block.line; j < block.end; j++) inCode.add(j);
+  }
+  for (const range of blocks.indentedCode) {
+    for (let j = range.start; j < range.end; j++) inCode.add(j);
   }
   const out: string[] = [];
   blocks.lines.forEach((line, j) => {

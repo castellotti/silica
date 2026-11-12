@@ -3,7 +3,7 @@
 
 import { codeBlocksIn, findSection, linesText, scanMarkdown } from "./markdown.ts";
 import type { Extract } from "./model.ts";
-import { MAX_REGEX_PATTERN } from "./validate/model.ts";
+import { isRegexFlags, MAX_REGEX_PATTERN } from "./validate/model.ts";
 
 /** Largest source text any extractor accepts, in UTF-8 bytes. */
 export const MAX_EXTRACT_INPUT = 10 * 1024 * 1024;
@@ -22,7 +22,12 @@ export type ExtractResult =
   | { ok: false; code: ExtractFailureCode; message: string };
 
 export interface ExtractOptions {
-  /** The store's `sources.allowRegexExtractor`. The regex extractor fails unless this is true. */
+  /**
+   * The store's `sources.allowRegexExtractor`. The regex extractor fails unless this is true.
+   * Core cannot time out a regular expression; only size caps bound it, so a pattern with
+   * catastrophic backtracking can still block. Enable only for trusted patterns; the runtime
+   * should run regex extraction where it can be stopped (a worker with a timeout).
+   */
   allowRegex: boolean;
   /**
    * Parses YAML for `json-pointer` when the input is not JSON. Core has no YAML parser; the
@@ -125,7 +130,9 @@ function regex(
     return fail("invalid-spec", `pattern is longer than ${MAX_REGEX_PATTERN} characters`);
   }
   const flags = spec.flags ?? "";
-  if (!/^[imsu]*$/.test(flags)) return fail("invalid-spec", "flags may contain only i, m, s, u");
+  if (!isRegexFlags(flags)) {
+    return fail("invalid-spec", "flags may contain only i, m, s, u, each at most once");
+  }
   if (utf8LengthOver(text, MAX_REGEX_INPUT)) {
     return fail("too-large", `source text is larger than ${MAX_REGEX_INPUT} bytes`);
   }
@@ -204,31 +211,46 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 /**
  * Canonical text of a JSON value: a string is itself; `null`, booleans and finite numbers are
- * their JSON text; arrays and objects are JSON with object keys sorted and two-space indentation.
- * Returns undefined for anything that is not plain JSON data (Date, Map, NaN, undefined, cycles…).
+ * their JSON text; arrays and objects are JSON with object keys sorted by UTF-16 code units (all
+ * keys, including integer-like ones) and two-space indentation. Returns undefined for anything
+ * that is not plain JSON data (Date, Map, NaN, undefined, cycles…).
  */
 export function canonicalValue(value: unknown): string | undefined {
   if (typeof value === "string") return value;
-  const sorted = sortKeys(value, new Set());
-  return sorted === INVALID ? undefined : JSON.stringify(sorted, null, 2);
+  return canonicalJson(value, new Set(), "");
 }
 
-const INVALID = Symbol("invalid");
-
-function sortKeys(value: unknown, seen: Set<object>): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") return Number.isFinite(value) ? value : INVALID;
-  if (typeof value !== "object" || seen.has(value)) return INVALID;
-  seen.add(value);
-  let out: unknown = INVALID;
+function canonicalJson(value: unknown, seen: Set<object>, indent: string): string | undefined {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : undefined;
+  if (typeof value !== "object" || seen.has(value)) return undefined;
+  // Built by hand: Object.fromEntries + JSON.stringify would put integer-like keys first.
+  let items: [string, unknown][];
+  let open: string;
+  let close: string;
   if (Array.isArray(value)) {
-    const items = value.map((v) => sortKeys(v, seen));
-    if (!items.includes(INVALID)) out = items;
+    items = Array.from(value, (v): [string, unknown] => ["", v]);
+    [open, close] = ["[", "]"];
   } else if (isPlainObject(value)) {
-    const entries: [string, unknown][] = [];
-    for (const key of Object.keys(value).sort()) entries.push([key, sortKeys(value[key], seen)]);
-    if (!entries.some(([, v]) => v === INVALID)) out = Object.fromEntries(entries);
+    items = Object.keys(value)
+      .sort()
+      .map((k) => [`${JSON.stringify(k)}: `, value[k]]);
+    [open, close] = ["{", "}"];
+  } else {
+    return undefined;
+  }
+  if (items.length === 0) return open + close;
+  seen.add(value);
+  const inner = `${indent}  `;
+  const parts: string[] = [];
+  for (const [prefix, v] of items) {
+    const text = canonicalJson(v, seen, inner);
+    if (text === undefined) break;
+    parts.push(inner + prefix + text);
   }
   seen.delete(value);
-  return out;
+  if (parts.length !== items.length) return undefined;
+  return `${open}\n${parts.join(",\n")}\n${indent}${close}`;
 }

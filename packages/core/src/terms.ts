@@ -24,6 +24,11 @@ export interface TermCheck {
   terms: Term[];
   found: string[];
   missing: string[];
+  /**
+   * True if part of the value was not examined: it was longer than MAX_TERM_INPUT, had more than
+   * MAX_TERMS terms, or had runs without whitespace longer than MAX_TERM_LENGTH.
+   */
+  truncated: boolean;
 }
 
 /** Fact values longer than this are checked on their first part only. */
@@ -142,15 +147,23 @@ const PATTERNS: [TermKind, RegExp][] = [
   ["code", /`([^`\n]+)`/g],
   ["url", /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi],
   ["path", /(?:~|\.{1,2})?\/[\w@.+-]+(?:\/[\w@.+-]+)*\/?|\b[\w@.+-]+(?:\/[\w@.+-]+)+\/?/g],
-  ["quantity", new RegExp(`(?<![\\w.])\\d+(?:[.,]\\d+)*\\s?(?:${UNITS})(?![\\w°%])`, "giu")],
+  ["quantity", new RegExp(`(?<![\\w.-])-?\\d+(?:[.,]\\d+)*\\s?(?:${UNITS})(?![\\w°%])`, "giu")],
   ["version", /\bv?\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?\b/g],
   ["hostname", /\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\b/g],
-  ["identifier", /(?<![\w$])[A-Za-z_$][\w$]*(?:[.-][A-Za-z0-9_$]+)*/g],
-  ["number", /(?<![\w.-])(?:\d{4}-\d{2}-\d{2}|\d+(?:\.\d+)?)(?![\w.-]*\w)/g],
+  ["identifier", /(?<![\w$])(?:[A-Za-z_]|\$(?=[A-Za-z_]))[\w$]*(?:[.-][A-Za-z0-9_$]+)*/g],
+  // Timestamps, dates, times and grouped numbers are whole terms, never split into pieces.
+  [
+    "number",
+    /(?<![\w.-])(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?![\w.-]*\w)/g,
+  ],
   ["name", /\b[A-Z][\w'&]*(?:[ \t]+[A-Z][\w'&]*)+/g],
 ];
 
 const LONG_RUN = new RegExp(`\\S{${MAX_TERM_LENGTH + 1},}`, "g");
+
+// Claimed text is replaced with this, not with spaces, so a later pattern (a multi-word name)
+// cannot join the words on either side of it into a term the value never states.
+const CLAIMED = "\0";
 
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 
@@ -193,9 +206,17 @@ function classify(kind: TermKind, text: string): Term | undefined {
 
 /** Extracts the checkable terms of a fact value, in order of first appearance, without repeats. */
 export function extractTerms(value: string): Term[] {
+  return collectTerms(value).terms;
+}
+
+function collectTerms(value: string): { terms: Term[]; truncated: boolean } {
+  let truncated = value.length > MAX_TERM_INPUT;
   // No term is longer than MAX_TERM_LENGTH, so longer runs without whitespace are blanked first.
   // This also bounds regex backtracking: every pattern then works on short tokens.
-  let rest = value.slice(0, MAX_TERM_INPUT).replace(LONG_RUN, (run) => " ".repeat(run.length));
+  let rest = value.slice(0, MAX_TERM_INPUT).replace(LONG_RUN, (run) => {
+    truncated = true;
+    return CLAIMED.repeat(run.length);
+  });
   const found: { at: number; term: Term }[] = [];
   for (const [kind, pattern] of PATTERNS) {
     rest = rest.replace(pattern, (match: string, ...args: unknown[]) => {
@@ -203,12 +224,13 @@ export function extractTerms(value: string): Term[] {
       const at = args[args.length - 2] as number;
       let text = kind === "code" ? (groups[0] as string).trim() : match;
       if (kind !== "code") text = text.replace(TRAILING_PUNCTUATION, "");
+      if (text.length > MAX_TERM_LENGTH) truncated = true;
       if (text === "" || text.length > MAX_TERM_LENGTH) return match;
       const term = classify(kind, text);
       if (!term) return match;
       found.push({ at, term });
       // Blank out the claimed text so later kinds do not match inside it; keep offsets stable.
-      return " ".repeat(match.length);
+      return CLAIMED.repeat(match.length);
     });
   }
   found.sort((a, b) => a.at - b.at);
@@ -217,11 +239,14 @@ export function extractTerms(value: string): Term[] {
   for (const { term } of found) {
     const id = `${term.caseSensitive ? "s" : "i"}:${term.caseSensitive ? term.text : term.text.toLowerCase()}`;
     if (seen.has(id)) continue;
+    if (terms.length === MAX_TERMS) {
+      truncated = true;
+      break;
+    }
     seen.add(id);
     terms.push(term);
-    if (terms.length === MAX_TERMS) break;
   }
-  return terms;
+  return { terms, truncated };
 }
 
 function escapeRegExp(text: string): string {
@@ -235,22 +260,40 @@ function escapeRegExp(text: string): string {
  */
 function termPattern(term: Term): RegExp {
   const words = (text: string) => text.split(/\s+/).map(escapeRegExp).join("\\s+");
-  const quantity = term.kind === "quantity" ? /^([\d.,]+)\s*(.*)$/.exec(term.text) : null;
-  // A number may be written with or without a space before its unit.
-  const body = quantity
-    ? `${words(quantity[1] ?? "")}\\s*${words(quantity[2] ?? "")}`
-    : words(term.text);
+  const quantity = term.kind === "quantity" ? /^(-?[\d.,]+)\s*(.*)$/.exec(term.text) : null;
+  let body: string;
+  if (quantity) {
+    // A number may be written with or without a space before its unit.
+    body = `${words(quantity[1] ?? "")}\\s*${words(quantity[2] ?? "")}`;
+  } else if (term.kind === "number" && /^\d{1,3}(?:,?\d{3})+$/.test(term.text)) {
+    body = thousands(term.text.replaceAll(",", "")); // 1,000 and 1000 are the same number
+  } else {
+    body = words(term.text);
+  }
+  // A number or quantity may follow `~` (about 5 ms), but may not be one group of a larger
+  // grouped number (1,000 in 21,000). Other terms may not follow `~` (`~/a` is not `/a`).
+  const numeric = term.kind === "number" || term.kind === "quantity";
+  const before = numeric ? "(?<![\\w.-]|(?<!\\d)\\d{1,3},)" : "(?<![\\w./~-])";
+  const after = numeric ? "(?![\\w~]|[./-][\\w]|,\\d{3}(?!\\d))" : "(?![\\w~]|[./-][\\w])";
   const flags = term.caseSensitive ? "u" : "iu";
-  return new RegExp(`(?<![\\w./~-])${body}(?![\\w~]|[./-][\\w])`, flags);
+  return new RegExp(`${before}${body}${after}`, flags);
+}
+
+/** Digits with an optional comma before every group of three from the right. */
+function thousands(digits: string): string {
+  const head = digits.length % 3 || 3;
+  const groups = [digits.slice(0, head)];
+  for (let i = head; i < digits.length; i += 3) groups.push(digits.slice(i, i + 3));
+  return groups.join(",?");
 }
 
 /** Checks that every term of `value` occurs in `region`. */
 export function checkTerms(value: string, region: string): TermCheck {
-  const terms = extractTerms(value);
+  const { terms, truncated } = collectTerms(value);
   const found: string[] = [];
   const missing: string[] = [];
   for (const term of terms) {
     (termPattern(term).test(region) ? found : missing).push(term.text);
   }
-  return { terms, found, missing };
+  return { terms, found, missing, truncated };
 }

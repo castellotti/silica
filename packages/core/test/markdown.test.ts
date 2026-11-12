@@ -57,6 +57,9 @@ describe("headings", () => {
     ["after a list item", md("- item", "---")],
     ["after a block quote", md("> quote", "---")],
     ["with spaces inside the underline", md("para", "- - -")],
+    ["after a lazy list continuation", md("- item", "bar", "---")],
+    ["after a lazy quote continuation", md("> quote", "bar", "===")],
+    ["inside a list item after a blank line", md("- item", "", "  bar", "  ---")],
   ])("does not make a setext heading %s", (_name, text) => {
     expect(scanMarkdown(text).headings).toEqual([]);
   });
@@ -70,6 +73,28 @@ describe("headings", () => {
     const blocks = scanMarkdown(md("---", "title: x", "---", "", "# Body"));
     expect(blocks.start).toBe(3);
     expect(headings(blocks)).toEqual([[1, "Body"]]);
+  });
+
+  it("finds a paragraph and heading after a list ends", () => {
+    expect(headings(scanMarkdown(md("- item", "", "Next", "----", "  # After")))).toEqual([
+      [2, "Next"],
+      [1, "After"],
+    ]);
+    expect(headings(scanMarkdown(md("- item", "", "  # in list")))).toEqual([]);
+  });
+
+  it("skips a leading byte order mark", () => {
+    expect(headings(scanMarkdown("\uFEFF# Title"))).toEqual([[1, "Title"]]);
+    expect(scanMarkdown("\uFEFF---\ntitle: x\n---\n# Body").start).toBe(3);
+  });
+
+  it("stays fast on adversarial heading and fence lines", () => {
+    const started = performance.now();
+    scanMarkdown(`# a${" ".repeat(200_000)}x`);
+    scanMarkdown(`#${" ".repeat(100_000)}\u2028`);
+    scanMarkdown(`${"`".repeat(200_000)}\u2028`);
+    scanMarkdown(`## ${"# ".repeat(100_000)}x`);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it("treats CRLF and CR as line ends", () => {
@@ -153,6 +178,21 @@ describe("fenced code blocks", () => {
     expect(blocks.codeBlocks[0]?.content).toBe("npm i\n  -g x");
   });
 
+  it("finds fences in list items after a blank line", () => {
+    const blocks = scanMarkdown(md("- Install:", "", "  ```sh", "  npm i", "  ```", "", "# After"));
+    expect(blocks.codeBlocks[0]?.content).toBe("npm i");
+    expect(headings(blocks)).toEqual([[1, "After"]]);
+  });
+
+  it.each([
+    ["in indented code", md("    ```", "", "## Usage", "body")],
+    ["in a paragraph continuation", md("para", "    ```", "", "## Usage", "body")],
+  ])("does not open a fence indented four spaces %s", (_name, text) => {
+    const blocks = scanMarkdown(text);
+    expect(blocks.codeBlocks).toEqual([]);
+    expect(headings(blocks)).toEqual([[2, "Usage"]]);
+  });
+
   it("lists the blocks that open inside a section", () => {
     const blocks = scanMarkdown(
       md("# A", "```", "a0", "```", "## A.1", "```", "a1", "```", "# B", "```", "b0", "```"),
@@ -194,5 +234,17 @@ describe("footnotes", () => {
 
   it("keeps an unclosed backtick run as text and still strips later references", () => {
     expect(stripFootnotes("a ``b[^x] c")).toBe("a ``b c");
+  });
+
+  it("keeps indented code", () => {
+    const text = md("text", "", "    x = arr[^1] here", "", "para [^1] end");
+    expect(stripFootnotes(text)).toBe(md("text", "", "    x = arr[^1] here", "", "para end"));
+  });
+
+  it("stays fast on long lines of spaces and brackets", () => {
+    const started = performance.now();
+    stripFootnotes(`[^a] ${" ".repeat(500_000)}`);
+    stripFootnotes(`x[^a]${"[^".repeat(250_000)}`);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

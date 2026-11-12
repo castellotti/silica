@@ -1,0 +1,189 @@
+// Interfaces that adapters implement. Core performs no I/O itself; everything outside goes
+// through these ports, injected by the runtime.
+
+import type { AllowRule } from "./config.ts";
+import type {
+  ChangeSet,
+  Extract,
+  Fact,
+  FactKey,
+  FileEdit,
+  SourceKind,
+  SourceRecipe,
+  StoreUpdateStatus,
+  Verdict,
+} from "./model.ts";
+
+export interface Clock {
+  now(): Date;
+}
+
+/** An absolute point in time (epoch milliseconds) by which work must finish. */
+export interface Deadline {
+  readonly expiresAt: number;
+}
+
+export interface FactHit {
+  key: FactKey;
+  score: number;
+}
+
+export interface StoreAdapter {
+  readonly id: string;
+  /** Ranked and deterministic. */
+  search(query: string, limit: number): Promise<FactHit[]>;
+  getFact(key: FactKey): Promise<Fact | undefined>;
+  listFacts(filter?: { concept?: string }): AsyncIterable<Fact>;
+  /** The store's commit id (or a content hash for non-git directories). */
+  revision(): Promise<string>;
+  /** Pure edit computation; no git. */
+  applyChange(change: ChangeSet): Promise<FileEdit[]>;
+}
+
+export interface FetchCtx {
+  deadline: Deadline;
+}
+
+export type FetchFailureReason =
+  | "not-allowed"
+  | "unreachable"
+  | "not-found"
+  | "too-large"
+  | "unsupported-media-type"
+  | "deadline";
+
+export interface FetchFailure {
+  ok: false;
+  reason: FetchFailureReason;
+  detail: string;
+}
+
+export interface Probed {
+  ok: true;
+  rev: string;
+}
+
+export interface Fetched {
+  ok: true;
+  rev: string;
+  text: string;
+  mediaType: string;
+}
+
+export interface Fetcher {
+  readonly kind: Exclude<SourceKind, "attested">;
+  /** Cheap revision check. */
+  probe(src: SourceRecipe, ctx: FetchCtx): Promise<Probed | FetchFailure>;
+  fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure>;
+}
+
+export interface WriteRequest {
+  store: string;
+  change: ChangeSet;
+  edits: FileEdit[];
+  branch: string;
+  commitMessage: string;
+  title: string;
+  body: string;
+}
+
+export interface WriteOutcome {
+  status: StoreUpdateStatus | "failed";
+  url?: string;
+  branch?: string;
+  detail: string;
+}
+
+export interface Writer {
+  readonly kind: "local-git" | "github" | "gitlab" | "recipe" | "disabled";
+  /** Idempotent. */
+  propose(req: WriteRequest): Promise<WriteOutcome>;
+}
+
+export interface CachedVerdict {
+  verdict: Verdict;
+  /** ISO datetime the verdict was stored. */
+  at: string;
+  /**
+   * Fingerprint of the fact and its pin when the verdict was made. An entry is used only while it
+   * matches, so a working-tree edit at the same store revision is re-checked.
+   */
+  fact: string;
+}
+
+export type GapStatus = "open" | "in-progress" | "resolved" | "abandoned";
+
+/** A recorded gap. Content-free: normalised terms, dates without time, a count. */
+export interface GapRecord {
+  id: string;
+  store: string;
+  terms: string[];
+  concept?: string;
+  firstSeen: string;
+  lastSeen: string;
+  count: number;
+  status: GapStatus;
+}
+
+export interface CounterDelta {
+  fact?: { store: string; key: FactKey; lookups?: number; verified?: number; failed?: number };
+  deployment?: { lookups?: number; notCovered?: number; researchNeeded?: number; submits?: number };
+}
+
+export interface LedgerEntry {
+  store: string;
+  key: FactKey;
+  valueHash: string;
+  status: WriteOutcome["status"];
+  url?: string;
+  /** ISO datetime after which a failed attempt may be retried. */
+  expires: string;
+}
+
+/**
+ * Deployment-local state (not in git). See the state-file package for the JSON implementation.
+ * Calls should return promptly: core has no timers, so the verifier cannot bound a hung
+ * `getVerdict` (it does not wait for `putVerdict`).
+ */
+export interface StateStore {
+  getVerdict(
+    store: string,
+    key: FactKey,
+    storeRevision: string,
+  ): Promise<CachedVerdict | undefined>;
+  putVerdict(
+    store: string,
+    key: FactKey,
+    storeRevision: string,
+    entry: CachedVerdict,
+  ): Promise<void>;
+  count(delta: CounterDelta, day: string): Promise<void>;
+  recordGap(
+    gap: { store: string; terms: string[]; concept?: string },
+    day: string,
+  ): Promise<GapRecord>;
+  listGaps(filter?: { store?: string; status?: GapStatus }): Promise<GapRecord[]>;
+  setGapStatus(id: string, status: GapStatus): Promise<void>;
+  getLedger(store: string, key: FactKey, valueHash: string): Promise<LedgerEntry | undefined>;
+  putLedger(entry: LedgerEntry): Promise<void>;
+}
+
+export interface ResearchBrief {
+  store: string;
+  gapId: string;
+  terms: string[];
+  /** Titles of nearby concepts, for orientation. */
+  nearby: string[];
+  allowedSources: AllowRule[];
+  directive: string;
+}
+
+export interface Finding {
+  value: string;
+  source: SourceRecipe;
+  extract?: Extract;
+}
+
+export interface Researcher {
+  research(brief: ResearchBrief, deadline: Deadline): Promise<Finding[]>;
+}

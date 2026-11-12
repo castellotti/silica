@@ -1,0 +1,40 @@
+/** Name of this package, as published. */
+export const PACKAGE_NAME = "@silica/core";
+
+export * from "./allow.ts";
+export * from "./config.ts";
+export * from "./extract.ts";
+export * from "./fact-key.ts";
+export { sha256, sha256Hex, utf8Encode } from "./hash.ts";
+export * from "./markdown.ts";
+export * from "./model.ts";
+export { contentHash, normalise } from "./normalise.ts";
+export type * from "./ports.ts";
+export * from "./privacy.ts";
+export * from "./terms.ts";
+export {
+  DEFAULT_DEADLINE_MS,
+  DEFAULT_MAX_AGE,
+  validateDeploymentConfig,
+  validateStoreConfig,
+} from "./validate/config.ts";
+export {
+  type Issue,
+  isDate,
+  isDatetime,
+  parseDuration,
+  type Validation,
+} from "./validate/kit.ts";
+export {
+  isLevel,
+  isProblem,
+  MAX_REGEX_PATTERN,
+  validateExtract,
+  validateFactSpec,
+  validateLocus,
+  validateSourceRecipe,
+  validateVerdict,
+  validateXSilica,
+  XSILICA_VERSION,
+} from "./validate/model.ts";
+export { type FetchedKind, factFingerprint, type VerifyDeps, verifyFact } from "./verify.ts";

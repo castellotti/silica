@@ -1,0 +1,294 @@
+import { parseDuration, validateDeploymentConfig, validateStoreConfig } from "@silica/core";
+import { describe, expect, it } from "vitest";
+import { expectError } from "./helpers.ts";
+
+describe("durations", () => {
+  it.each([
+    ["0s", 0],
+    ["250ms", 250],
+    ["30s", 30_000],
+    ["5m", 300_000],
+    ["1h", 3_600_000],
+    ["2d", 172_800_000],
+  ])("parses %s", (text, ms) => {
+    expect(parseDuration(text)).toBe(ms);
+  });
+
+  it.each(["", "5", "5 m", "-1s", "1.5m", "1w", "m5"])("rejects %j", (text) => {
+    expect(parseDuration(text)).toBeUndefined();
+  });
+});
+
+describe("store config", () => {
+  const defaults = {
+    format: "okf",
+    role: "store",
+    sources: {
+      allow: [],
+      maxAge: { file: 0, git: 300_000, http: 900_000 },
+      allowRegexExtractor: false,
+      allowAttestedSubmissions: false,
+    },
+    write: { attribution: "none", automerge: "derived-only", gate: "manual" },
+    research: { inline: true },
+  };
+
+  it("applies privacy-preserving defaults to an empty file", () => {
+    expect(validateStoreConfig(null)).toEqual({ ok: true, value: defaults, warnings: [] });
+    expect(validateStoreConfig({})).toEqual({ ok: true, value: defaults, warnings: [] });
+  });
+
+  it("reads the documented example", () => {
+    const result = validateStoreConfig({
+      format: "okf",
+      role: "store",
+      title: "Example knowledge store",
+      sources: {
+        allow: [
+          { kind: "git", host: "github.com", repo: "example-org/*" },
+          { kind: "http", host: "docs.example.com" },
+        ],
+        maxAge: { file: "0s", git: "5m", http: "15m" },
+        allowRegexExtractor: false,
+        allowAttestedSubmissions: false,
+      },
+      write: {
+        mode: "bot",
+        attribution: "none",
+        confirm: "never",
+        automerge: "derived-only",
+        gate: "manual",
+      },
+      research: { inline: true },
+    });
+    expect(result).toEqual({
+      ok: true,
+      warnings: [],
+      value: {
+        ...defaults,
+        title: "Example knowledge store",
+        sources: {
+          ...defaults.sources,
+          allow: [
+            { kind: "git", host: "github.com", repo: "example-org/*" },
+            { kind: "http", host: "docs.example.com" },
+          ],
+        },
+        write: { ...defaults.write, mode: "bot", confirm: "never" },
+      },
+    });
+  });
+
+  it("accepts a directory store", () => {
+    const result = validateStoreConfig({ role: "directory" });
+    expect(result.ok && result.value.role).toBe("directory");
+  });
+
+  it.each([
+    [{ format: "notion" }, "format", "must be one of"],
+    [{ role: "index" }, "role", "must be one of"],
+    [{ sources: { maxAge: { git: "five minutes" } } }, "sources.maxAge.git", "duration"],
+    [{ sources: { allow: [{ kind: "git" }] } }, "sources.allow[0].host", "is required"],
+    [
+      { sources: { allow: [{ kind: "http", host: "https://docs.example.com" }] } },
+      "sources.allow[0].host",
+      "host name",
+    ],
+    [
+      { sources: { allow: [{ kind: "http", host: "docs.example.com", path: "docs" }] } },
+      "sources.allow[0].path",
+      "starting with '/'",
+    ],
+    ...[
+      "127.0.0.1",
+      "0x7f000001",
+      "a.123",
+      "docs.example.com:0",
+      "docs.example.com:65536",
+      "Docs.Example.com",
+      "*.*.example.com",
+    ].map((h): [object, string, string] => [
+      { sources: { allow: [{ kind: "http", host: h }] } },
+      "sources.allow[0].host",
+      "host name",
+    ]),
+    [
+      { sources: { allow: [{ kind: "git", host: "github.com", repo: "org" }] } },
+      "sources.allow[0].repo",
+      "owner/name",
+    ],
+    [
+      { sources: { allow: [{ kind: "http", host: "a.example.com", repo: "x/y" }] } },
+      "sources.allow[0].repo",
+      "unknown key",
+    ],
+    [{ sources: { allowRegexExtractor: "yes" } }, "sources.allowRegexExtractor", "true or false"],
+    [{ write: { mode: "push" } }, "write.mode", "must be one of"],
+    [{ write: { attribution: "full" } }, "write.attribution", "must be one of"],
+    [{ write: { gate: "auto" } }, "write.gate", "must be one of"],
+    [{ research: { inline: 1 } }, "research.inline", "true or false"],
+  ])("rejects %j", (value, path, text) => {
+    expectError(validateStoreConfig(value), path, text);
+  });
+
+  // A misspelled key must not silently fall back to a default (e.g. `mod: disabled` → writes on).
+  it.each([
+    [{ write: { mod: "disabled" } }, "write.mod"],
+    [{ sources: { alow: [] } }, "sources.alow"],
+    [{ future: true }, "future"],
+  ])("rejects unknown key in %j", (value, path) => {
+    expectError(validateStoreConfig(value), path, "unknown key");
+  });
+
+  it.each([
+    [
+      { sources: { allow: [{ kind: "git", host: "github.com", path: "../x" }] } },
+      "sources.allow[0].path",
+      "'..'",
+    ],
+    [
+      { sources: { allow: [{ kind: "git", host: "github.com", path: "/docs" }] } },
+      "sources.allow[0].path",
+      "relative",
+    ],
+    [
+      { sources: { allow: [{ kind: "http", host: "a.example.com", path: "/a/../b" }] } },
+      "sources.allow[0].path",
+      "'..'",
+    ],
+  ])("rejects unsafe allow-rule path %j", (value, path, text) => {
+    expectError(validateStoreConfig(value), path, text);
+  });
+});
+
+describe("deployment config", () => {
+  const example = {
+    stores: [
+      {
+        id: "main",
+        path: "/data/stores/main",
+        remote: "https://github.com/example-org/knowledge.git",
+        branch: "main",
+        refresh: "60s",
+      },
+    ],
+    directories: [
+      { remote: "https://github.com/example-org/silica-directory.git", branch: "main" },
+    ],
+    state: "/data/state",
+    server: {
+      bind: "127.0.0.1",
+      port: 8787,
+      tokens: [{ label: "team-x", env: "SILICA_TOKEN_TEAM_X" }],
+    },
+    egress: {
+      allow: [
+        { kind: "git", host: "github.com" },
+        { kind: "http", host: "docs.example.com" },
+      ],
+    },
+    credentials: { github: { tokenEnv: "SILICA_GITHUB_TOKEN" } },
+    research: { adapter: "none" },
+    deadlineMs: 200000,
+  };
+
+  it("reads the documented example", () => {
+    const result = validateDeploymentConfig(example);
+    expect(result).toEqual({
+      ok: true,
+      warnings: [],
+      value: {
+        ...example,
+        stores: [{ ...example.stores[0], refresh: 60_000 }],
+        directories: [{ ...example.directories[0], autoClone: false }],
+      },
+    });
+  });
+
+  it("applies defaults", () => {
+    expect(validateDeploymentConfig({})).toEqual({
+      ok: true,
+      warnings: [],
+      value: {
+        stores: [],
+        directories: [],
+        server: { bind: "127.0.0.1", port: 8787, tokens: [] },
+        credentials: {},
+        research: { adapter: "none" },
+        deadlineMs: 200_000,
+      },
+    });
+  });
+
+  it("accepts GitHub App credentials", () => {
+    const github = {
+      app: { idEnv: "APP_ID", keyEnv: "APP_KEY", installationEnv: "APP_INSTALLATION" },
+    };
+    const result = validateDeploymentConfig({ credentials: { github } });
+    expect(result.ok && result.value.credentials.github).toEqual(github);
+  });
+
+  it.each([
+    [{ stores: [{ id: "a" }] }, "stores[0]", "needs a path or a remote"],
+    [{ stores: [{ id: "Main", path: "/x" }] }, "stores[0].id", "lowercase"],
+    [
+      {
+        stores: [
+          { id: "a", path: "/x" },
+          { id: "a", path: "/y" },
+        ],
+      },
+      "stores[1].id",
+      "duplicate store id",
+    ],
+    [
+      { stores: [{ id: "a", remote: "https://user:pw@github.com/o/r.git" }] },
+      "stores[0].remote",
+      "credentials",
+    ],
+    [{ directories: [{ branch: "main" }] }, "directories[0].remote", "is required"],
+    [{ server: { port: 70000 } }, "server.port", "at most 65535"],
+    [
+      { server: { tokens: [{ label: "x", token: "s3cret" }] } },
+      "server.tokens[0].token",
+      "must not be written in the config",
+    ],
+    [
+      { server: { tokens: [{ label: "x", env: "lower" }] } },
+      "server.tokens[0].env",
+      "environment variable",
+    ],
+    [
+      {
+        server: {
+          tokens: [
+            { label: "x", env: "A" },
+            { label: "x", env: "B" },
+          ],
+        },
+      },
+      "server.tokens[1].label",
+      "duplicate",
+    ],
+    [{ credentials: { github: { tokenEnv: "A", app: {} } } }, "credentials.github", "exactly one"],
+    [{ credentials: { github: { token: "ghp_x" } } }, "credentials.github.token", "unknown key"],
+    [{ research: { adapter: "gpt" } }, "research.adapter", "must be one of"],
+    [{ deadlineMs: 10 }, "deadlineMs", "at least 1000"],
+    [{ egress: { allow: [{ kind: "ftp" }] } }, "egress.allow[0].kind", "must be one of"],
+    // Misspelled security keys fail closed instead of meaning "no bound" / "ignored".
+    [{ egres: { allow: [] } }, "egres", "unknown key"],
+    [{ credentials: { gitlab: { token: "glpat-x" } } }, "credentials.gitlab", "unknown key"],
+    [
+      { server: { tokens: [{ label: "x", env: "A", note: 1 }] } },
+      "server.tokens[0].note",
+      "unknown key",
+    ],
+    [
+      { stores: [{ id: "a", remote: "ssh://ghp_abc123@github.com/o/r.git" }] },
+      "stores[0].remote",
+      "credentials",
+    ],
+  ])("rejects %j", (value, path, text) => {
+    expectError(validateDeploymentConfig(value), path, text);
+  });
+});

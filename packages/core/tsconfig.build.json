@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../../tsconfig.build-base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    // Core performs no I/O: no Node globals or `node:*` modules.
+    "types": []
+  },
+  "include": ["src"]
+}

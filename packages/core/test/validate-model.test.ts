@@ -175,7 +175,6 @@ describe("locus", () => {
     [{ codeblock: { section: "B", index: -1 } }, "at.codeblock.index", "at least 0"],
     [{ codeblock: { section: "B", index: 1.5 } }, "at.codeblock.index", "integer"],
     [{ codeblock: { section: "B" } }, "at.codeblock.index", "is required"],
-    [{ codeblock: { section: "B", index: 0, extra: 1 } }, "at.codeblock.extra", "unknown key"],
   ])("rejects %j", (value, path, text) => {
     expectError(validateLocus(value), path, text);
   });

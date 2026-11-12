@@ -11,8 +11,7 @@ export function conceptIdProblem(id: string): string | undefined {
   if (id.length === 0) return "is empty";
   if (id.includes("#")) return "contains '#'";
   if (id.includes("\\")) return "contains a backslash";
-  for (const ch of id)
-    if (ch.charCodeAt(0) < 0x20 || ch === "\u007f") return "contains a control character";
+  if (/[\p{Cc}\u2028\u2029]/u.test(id)) return "contains a control character";
   if (id.startsWith("/") || id.endsWith("/")) return "starts or ends with '/'";
   if (id.toLowerCase().endsWith(".md")) return "ends with '.md'";
   for (const segment of id.split("/")) {

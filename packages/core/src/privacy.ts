@@ -2,7 +2,7 @@
 // commit message, PR body and log line before it is written. Any violation aborts the operation.
 
 import type { Attribution } from "./config.ts";
-import { isDatetime, join } from "./validate/kit.ts";
+import { join } from "./validate/kit.ts";
 
 /** Structured records Silica persists or emits. */
 export type RecordKind = "gap" | "counter" | "cache" | "ledger" | "change" | "log";
@@ -21,7 +21,8 @@ export type PrivacyRule =
   | "email"
   | "ip-address"
   | "forbidden-label"
-  | "identity-trailer";
+  | "identity-trailer"
+  | "opaque-value";
 
 export interface PrivacyViolation {
   /** Key path in a record, or `line N` in text. */
@@ -71,12 +72,32 @@ const FORBIDDEN_SEGMENTS = new Set([
   "author",
   "identity",
   "useragent",
+  "ipv4",
+  "ipv6",
+  "ipaddr",
+  "remoteaddr",
 ]);
 
 const CONTRIBUTOR_SEGMENTS = new Set(["contributor", "contributors", "contributedby"]);
 
+// Key segments that mark a number or string as a point in time.
+const TIME_SEGMENTS = new Set([
+  "time",
+  "timestamp",
+  "ts",
+  "epoch",
+  "at",
+  "ms",
+  "seen",
+  "created",
+  "updated",
+  "date",
+]);
+
+/** Splits a key into lowercase camelCase / snake_case / kebab-case segments, plus the whole key. */
 function keySegments(key: string): string[] {
   const parts = key
+    .replace(/([A-Z]+)([A-Z][a-z]{2,})/g, "$1 $2")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .split(/[^A-Za-z0-9]+/)
     .filter((s) => s !== "")
@@ -84,13 +105,19 @@ function keySegments(key: string): string[] {
   return [...parts, parts.join("")];
 }
 
-/** Record kinds whose string values are scanned for addresses (they never hold source text). */
+/** Record kinds whose strings (keys and values) are scanned for addresses. */
 const SCANNED_KINDS: ReadonlySet<RecordKind> = new Set(["gap", "counter", "ledger", "log"]);
 
 /** Record kinds that may only hold dates, never times. */
 const DATE_ONLY_KINDS: ReadonlySet<RecordKind> = new Set(["gap", "counter"]);
 
-const TIME_KEY = /(time|timestamp|epoch|At|Ms)$/;
+/** A time of day anywhere in a string (`10:30`, `2026-11-11T10:30`, `2026-11-11 10:30:00`). */
+const TIME_OF_DAY = /\d{1,2}:\d{2}/;
+
+function isPlainObject(v: object): boolean {
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
 
 export function checkRecordPrivacy(
   record: unknown,
@@ -99,80 +126,92 @@ export function checkRecordPrivacy(
 ): PrivacyViolation[] {
   const out: PrivacyViolation[] = [];
   const seen = new Set<object>();
+  const dateOnly = DATE_ONLY_KINDS.has(kind);
+  const scanned = SCANNED_KINDS.has(kind);
+  const subDay = (where: string): void => {
+    out.push({ where, rule: "sub-day-timestamp", message: `${kind} records may hold dates only` });
+  };
 
-  const visit = (value: unknown, path: string, key: string | undefined): void => {
-    if (value instanceof Date) {
-      if (DATE_ONLY_KINDS.has(kind)) {
-        out.push({
-          where: path,
-          rule: "sub-day-timestamp",
-          message: `${kind} records may hold dates only`,
-        });
-      }
-      return;
-    }
+  const checkString = (text: string, where: string, identity: boolean): void => {
+    if (dateOnly && TIME_OF_DAY.test(text)) subDay(where);
+    // Identity fields are scanned in every kind; other strings only where no source text lives.
+    if (scanned || identity) out.push(...addressViolations(text, where));
+  };
+
+  // `timeKey`: the nearest enclosing object key names a time (array elements inherit it).
+  const visit = (value: unknown, path: string, timeKey: boolean, identity: boolean): void => {
     if (typeof value === "string") {
-      if (
-        DATE_ONLY_KINDS.has(kind) &&
-        (isDatetime(value) || /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value))
-      ) {
-        out.push({
-          where: path,
-          rule: "sub-day-timestamp",
-          message: `${kind} records may hold dates only`,
-        });
-      }
-      if (SCANNED_KINDS.has(kind)) out.push(...addressViolations(value, path));
+      checkString(value, path, identity);
       return;
     }
-    if (typeof value === "number") {
-      if (DATE_ONLY_KINDS.has(kind) && key !== undefined && TIME_KEY.test(key)) {
-        out.push({
-          where: path,
-          rule: "sub-day-timestamp",
-          message: `${kind} records may hold dates only`,
-        });
-      }
+    if (typeof value === "number" || typeof value === "bigint") {
+      if (dateOnly && timeKey) subDay(path);
       return;
     }
     if (typeof value !== "object" || value === null) return;
+    if (value instanceof Date) {
+      if (dateOnly) subDay(path);
+      return;
+    }
     if (seen.has(value)) return;
     seen.add(value);
     if (Array.isArray(value)) {
       value.forEach((v, i) => {
-        visit(v, join(path, i), undefined);
+        visit(v, join(path, i), timeKey, identity);
+      });
+      return;
+    }
+    if (!isPlainObject(value)) {
+      // Maps, Sets and class instances cannot be inspected reliably: fail closed.
+      out.push({
+        where: path,
+        rule: "opaque-value",
+        message: "only plain objects and lists can be checked",
       });
       return;
     }
     for (const [k, v] of Object.entries(value)) {
       const p = join(path, k);
       const segments = keySegments(k);
+      const isContributor = segments.some((s) => CONTRIBUTOR_SEGMENTS.has(s));
+      checkString(k, p, false);
       if (segments.some((s) => FORBIDDEN_SEGMENTS.has(s))) {
         out.push({
           where: p,
           rule: "forbidden-key",
           message: `key ${JSON.stringify(k)} is not allowed`,
         });
-      } else if (opts.attribution === "none" && segments.some((s) => CONTRIBUTOR_SEGMENTS.has(s))) {
-        if (v !== undefined && v !== null && v !== "") {
-          out.push({
-            where: p,
-            rule: "contributor",
-            message: "contributor labels are not recorded when attribution is none",
-          });
-        }
+      } else if (
+        opts.attribution === "none" &&
+        isContributor &&
+        v !== undefined &&
+        v !== null &&
+        v !== ""
+      ) {
+        out.push({
+          where: p,
+          rule: "contributor",
+          message: "contributor labels are not recorded when attribution is none",
+        });
       }
-      visit(v, p, k);
+      visit(
+        v,
+        p,
+        segments.some((s) => TIME_SEGMENTS.has(s)),
+        identity || isContributor,
+      );
     }
   };
 
-  visit(record, "", undefined);
+  visit(record, "", false, false);
   return out;
 }
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// Local part, then a domain that starts with a letter (so `pkg@1.2.3` is not an address).
+// No top-level domain is required, so `root@localhost` is caught.
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*/;
 const OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
-const IPV4 = new RegExp(`(?<![\\w.])(?:${OCTET}\\.){3}${OCTET}(?![\\w]|\\.\\d)`, "g");
+const IPV4 = new RegExp(`(?<![\\w.])(?:${OCTET}\\.){3}${OCTET}(?![\\w]|\\.\\d)`);
 const IPV6_CANDIDATE = /(?<![\w:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w:])/g;
 
 function isIPv6(s: string): boolean {
@@ -187,17 +226,17 @@ function isIPv6(s: string): boolean {
 
 function addressViolations(text: string, where: string): PrivacyViolation[] {
   const out: PrivacyViolation[] = [];
-  if (text.match(EMAIL)) out.push({ where, rule: "email", message: "contains an email address" });
-  if (text.match(IPV4) || (text.match(IPV6_CANDIDATE) ?? []).some(isIPv6)) {
+  if (EMAIL.test(text)) out.push({ where, rule: "email", message: "contains an email address" });
+  if (IPV4.test(text) || (text.match(IPV6_CANDIDATE) ?? []).some(isIPv6)) {
     out.push({ where, rule: "ip-address", message: "contains an IP address" });
   }
   return out;
 }
 
-const FORBIDDEN_LABEL =
-  /(?<![\w-])(questions?|query|queries|prompts?|users?|username|e-?mail|ip|sessions?|session[-_]?id|user[-_]?agent)\s*[:=]/i;
-const IDENTITY_TRAILER =
-  /^\s*(contributed-by|co-authored-by|signed-off-by|reported-by|reviewed-by|acked-by|requested-by)\s*:/i;
+/** `name:` or `name=` labels in text; each name is checked with the same rules as record keys. */
+const LABEL = /([A-Za-z][\w-]*)\s*[:=]/g;
+/** Any `Something-by:` trailer, e.g. Signed-off-by, Co-authored-by, Tested-by. */
+const IDENTITY_TRAILER = /^\s*[A-Za-z]+(?:-[A-Za-z]+)*-by\s*:/i;
 
 /** Checks free text (commit messages, PR bodies, log lines). */
 export function checkTextPrivacy(
@@ -209,13 +248,14 @@ export function checkTextPrivacy(
   text.split(/\r\n|\r|\n/).forEach((line, i) => {
     const where = `line ${i + 1}`;
     out.push(...addressViolations(line, where));
-    const label = FORBIDDEN_LABEL.exec(line);
-    if (label) {
-      out.push({
-        where,
-        rule: "forbidden-label",
-        message: `contains a ${JSON.stringify(label[1])} label`,
-      });
+    for (const [, name] of line.matchAll(LABEL)) {
+      if (name !== undefined && keySegments(name).some((s) => FORBIDDEN_SEGMENTS.has(s))) {
+        out.push({
+          where,
+          rule: "forbidden-label",
+          message: `contains a ${JSON.stringify(name)} label`,
+        });
+      }
     }
     if (opts.attribution === "none" && IDENTITY_TRAILER.test(line)) {
       out.push({

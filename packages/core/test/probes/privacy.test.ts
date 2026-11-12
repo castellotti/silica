@@ -208,3 +208,79 @@ describe("text", () => {
     expect(() => assertTextPrivate(commit, "commit-message", none)).not.toThrow();
   });
 });
+
+describe("review regressions", () => {
+  it.each([
+    ["snake_case time key", { created_at: 1_731_300_000_000 }],
+    ["array under a time key", { seenAt: [1_731_300_000_000] }],
+    ["ts key", { ts: 1_731_300_000_000 }],
+    ["suffix in camelCase", { lastSeenTime: 1_731_300_000_000 }],
+    ["space-separated datetime", { when: "2026-11-11 10:30:00" }],
+    ["bare time of day", { when: "10:30" }],
+    ["timestamp as a key", { "2026-11-11T10:30": 5 }],
+  ])("rejects sub-day time in a counter record: %s", (_name, record) => {
+    expect(checkRecordPrivacy(record, "counter", none)).toContainEqual(
+      expect.objectContaining({ rule: "sub-day-timestamp" }),
+    );
+  });
+
+  it("allows plain counts in a counter record", () => {
+    const record = { day: "2026-11-11", lookups: 3, verified: 2, failed: 1 };
+    expect(checkRecordPrivacy(record, "counter", none)).toEqual([]);
+  });
+
+  it.each([
+    ["email", { "alice@example.com": 3 }, "email"],
+    ["IP", { "10.1.2.3": 1 }, "ip-address"],
+  ])("scans object keys for %s", (_name, record, rule) => {
+    expect(checkRecordPrivacy(record, "counter", none)).toContainEqual(
+      expect.objectContaining({ rule }),
+    );
+  });
+
+  it.each([
+    ["Map", { m: new Map([["user", "alice@example.com"]]) }],
+    ["Set", { s: new Set(["alice@example.com"]) }],
+    ["class instance", { c: new (class Holder {})() }],
+  ])("fails closed on a %s", (_name, record) => {
+    expect(checkRecordPrivacy(record, "change", none)).toContainEqual(
+      expect.objectContaining({ rule: "opaque-value" }),
+    );
+  });
+
+  it.each([["HTTPQuery"], ["clientIPv6"], ["remoteAddr"], ["ipv4"]])("rejects key %s", (key) => {
+    expect(checkRecordPrivacy({ [key]: "x" }, "log", none)).toContainEqual(
+      expect.objectContaining({ rule: "forbidden-key" }),
+    );
+  });
+
+  it("scans contributor values for addresses in every kind, even under credit", () => {
+    expect(
+      checkRecordPrivacy({ contributor: "alice@example.com" }, "change", credit),
+    ).toContainEqual(expect.objectContaining({ rule: "email", where: "contributor" }));
+    expect(checkRecordPrivacy({ contributor: "team-x" }, "change", credit)).toEqual([]);
+  });
+
+  it.each([
+    ["user_id=42", "forbidden-label"],
+    ["userId: 42", "forbidden-label"],
+    ["cookie: abc", "forbidden-label"],
+    ["Author: Alice", "forbidden-label"],
+    ["x-user: alice", "forbidden-label"],
+    ["Tested-by: Alice", "identity-trailer"],
+    ["Suggested-by: Alice", "identity-trailer"],
+    ["log from root@localhost", "email"],
+    ["mail alice@corp please", "email"],
+  ])("rejects %j in text", (line, rule) => {
+    expect(checkTextPrivacy(line, "commit-message", none)).toContainEqual(
+      expect.objectContaining({ rule }),
+    );
+  });
+
+  it.each([["Bump pkg@1.2.3"], ["npm i @scope/pkg"], ["Source: https://example.com/a"]])(
+    "does not flag %j",
+    (line) => {
+      expect(checkTextPrivacy(line, "commit-message", none)).toEqual([]);
+    },
+  );
+});

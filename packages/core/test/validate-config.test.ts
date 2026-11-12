@@ -128,13 +128,33 @@ describe("store config", () => {
     expectError(validateStoreConfig(value), path, text);
   });
 
-  it("keeps the safe default when a key is misspelled, and warns", () => {
-    const result = validateStoreConfig({ write: { atribution: "credit" } });
-    expect(result.ok && result.value.write.attribution).toBe("none");
-    expect(result.warnings).toContainEqual({
-      path: "write.atribution",
-      message: expect.stringContaining("unknown key"),
-    });
+  // A misspelled key must not silently fall back to a default (e.g. `mod: disabled` → writes on).
+  it.each([
+    [{ write: { mod: "disabled" } }, "write.mod"],
+    [{ sources: { alow: [] } }, "sources.alow"],
+    [{ future: true }, "future"],
+  ])("rejects unknown key in %j", (value, path) => {
+    expectError(validateStoreConfig(value), path, "unknown key");
+  });
+
+  it.each([
+    [
+      { sources: { allow: [{ kind: "git", host: "github.com", path: "../x" }] } },
+      "sources.allow[0].path",
+      "'..'",
+    ],
+    [
+      { sources: { allow: [{ kind: "git", host: "github.com", path: "/docs" }] } },
+      "sources.allow[0].path",
+      "relative",
+    ],
+    [
+      { sources: { allow: [{ kind: "http", host: "a.example.com", path: "/a/../b" }] } },
+      "sources.allow[0].path",
+      "'..'",
+    ],
+  ])("rejects unsafe allow-rule path %j", (value, path, text) => {
+    expectError(validateStoreConfig(value), path, text);
   });
 });
 
@@ -252,6 +272,19 @@ describe("deployment config", () => {
     [{ research: { adapter: "gpt" } }, "research.adapter", "must be one of"],
     [{ deadlineMs: 10 }, "deadlineMs", "at least 1000"],
     [{ egress: { allow: [{ kind: "ftp" }] } }, "egress.allow[0].kind", "must be one of"],
+    // Misspelled security keys fail closed instead of meaning "no bound" / "ignored".
+    [{ egres: { allow: [] } }, "egres", "unknown key"],
+    [{ credentials: { gitlab: { token: "glpat-x" } } }, "credentials.gitlab", "unknown key"],
+    [
+      { server: { tokens: [{ label: "x", env: "A", note: 1 }] } },
+      "server.tokens[0].note",
+      "unknown key",
+    ],
+    [
+      { stores: [{ id: "a", remote: "ssh://ghp_abc123@github.com/o/r.git" }] },
+      "stores[0].remote",
+      "credentials",
+    ],
   ])("rejects %j", (value, path, text) => {
     expectError(validateDeploymentConfig(value), path, text);
   });

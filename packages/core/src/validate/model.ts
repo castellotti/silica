@@ -64,15 +64,26 @@ export const XSILICA_VERSION = 1;
 const SOURCE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-// Recipes hold locations only. These catch credentials pasted into a recipe.
-const CREDENTIAL_KEYS = ["token", "password", "secret", "auth", "authorization", "credentials"];
+// Recipes and remotes hold locations only. These catch credentials pasted into them.
+
+/** Key or parameter name segments that indicate a credential. */
+const CREDENTIAL_SEGMENT =
+  /(^|[^a-z])(token|tokens|password|passwd|secret|secrets|auth|authorization|credential|credentials|apikey|key|keys|sig|signature|bearer|cookie|cookies|headers?)([^a-z]|$)/i;
+
+/** Well-known token prefixes (GitHub, GitLab, Slack and similar). */
+const TOKEN_PREFIX = /^(ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|glpat-|xox[abpr]-)/i;
+
 const URL_USERINFO = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)@/i;
-const URL_SECRET_PARAM =
-  /[?&](access_token|token|key|api_key|apikey|password|secret|sig|signature)=/i;
+
+function isCredentialName(name: string): boolean {
+  // Split camelCase so `apiKey` and `clientSecret` are seen as separate words.
+  return CREDENTIAL_SEGMENT.test(name.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
+}
 
 /**
  * A location (URL, scp-style git remote or path) that must not carry credentials. User info in
- * a URL is refused, except a bare user name on ssh (`ssh://git@host/...`), which is not a secret.
+ * a URL is refused, except a conventional ssh user name (`ssh://git@host/...`). Query and
+ * fragment parameters whose names look like credentials are refused.
  */
 export function checkLocation(ctx: Ctx, v: unknown, path: string): string | undefined {
   const s = str(ctx, v, path);
@@ -80,19 +91,55 @@ export function checkLocation(ctx: Ctx, v: unknown, path: string): string | unde
   const userinfo = URL_USERINFO.exec(s);
   if (userinfo) {
     const scheme = (userinfo[1] as string).toLowerCase();
-    const bareSshUser =
-      (scheme === "ssh" || scheme === "git+ssh") && !(userinfo[2] as string).includes(":");
-    if (!bareSshUser) return ctx.error(path, "must not contain credentials (user info in URL)");
+    const user = userinfo[2] as string;
+    const sshUser =
+      (scheme === "ssh" || scheme === "git+ssh") &&
+      /^[a-z][a-z0-9._-]{0,31}$/.test(user) &&
+      !TOKEN_PREFIX.test(user);
+    if (!sshUser) return ctx.error(path, "must not contain credentials (user info in URL)");
   }
-  if (URL_SECRET_PARAM.test(s))
-    return ctx.error(path, "must not contain credentials (secret in query)");
+  const params = s.split(/[?#]/).slice(1).join("&");
+  for (const pair of params.split("&")) {
+    const name = pair.split("=")[0] ?? "";
+    if (name !== "" && isCredentialName(decodeURIComponentSafe(name))) {
+      return ctx.error(path, `must not contain credentials (parameter ${JSON.stringify(name)})`);
+    }
+  }
   return s;
 }
 
-function relativePath(ctx: Ctx, v: unknown, path: string): string | undefined {
+function decodeURIComponentSafe(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** Reports any key, at any depth, whose name looks like a credential. */
+function rejectCredentialKeys(ctx: Ctx, v: unknown, path: string): void {
+  if (Array.isArray(v)) {
+    v.forEach((x, i) => {
+      rejectCredentialKeys(ctx, x, join(path, i));
+    });
+    return;
+  }
+  if (typeof v !== "object" || v === null) return;
+  for (const [key, value] of Object.entries(v)) {
+    if (isCredentialName(key))
+      ctx.error(join(path, key), "source recipes must not hold credentials");
+    else rejectCredentialKeys(ctx, value, join(path, key));
+  }
+}
+
+/** A repository-relative path with `/` separators: no leading `/`, drive letter, `\` or `..`. */
+export function checkRelativePath(ctx: Ctx, v: unknown, path: string): string | undefined {
   const s = str(ctx, v, path);
   if (s === undefined) return undefined;
-  if (s.startsWith("/")) return ctx.error(path, "must be relative to the repository root");
+  if (s.startsWith("/") || /^[A-Za-z]:/.test(s)) {
+    return ctx.error(path, "must be relative to the repository root");
+  }
+  if (s.includes("\\")) return ctx.error(path, "must use '/' separators, not '\\'");
   if (s.split("/").some((seg) => seg === "..")) return ctx.error(path, "must not contain '..'");
   return s;
 }
@@ -100,11 +147,7 @@ function relativePath(ctx: Ctx, v: unknown, path: string): string | undefined {
 export function checkSourceRecipe(ctx: Ctx, v: unknown, path: string): SourceRecipe | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  for (const key of Object.keys(o)) {
-    if (CREDENTIAL_KEYS.includes(key.toLowerCase())) {
-      ctx.error(join(path, key), "source recipes must not hold credentials");
-    }
-  }
+  rejectCredentialKeys(ctx, o, path);
   const kind = req(ctx, o, "kind", path, (c, x, p) =>
     oneOf(c, x, p, ["file", "git", "http", "attested"] as const),
   );
@@ -118,7 +161,7 @@ export function checkSourceRecipe(ctx: Ctx, v: unknown, path: string): SourceRec
       knownKeys(ctx, o, path, ["kind", "repo", "ref", "path"]);
       const repo = req(ctx, o, "repo", path, checkLocation);
       const ref = opt(ctx, o, "ref", path, str, undefined);
-      const p = req(ctx, o, "path", path, relativePath);
+      const p = req(ctx, o, "path", path, checkRelativePath);
       if (repo === undefined || p === undefined || !ref.ok) return undefined;
       return ref.value === undefined
         ? { kind, repo, path: p }
@@ -146,11 +189,11 @@ export function checkSourceRecipe(ctx: Ctx, v: unknown, path: string): SourceRec
 export function checkLocus(ctx: Ctx, v: unknown, path: string): Locus | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  const forms = ["section", "field", "codeblock", "body"].filter((k) => k in o);
+  const forms = ["section", "field", "codeblock", "body"].filter((k) => Object.hasOwn(o, k));
   if (forms.length !== 1) {
     return ctx.error(path, "must have exactly one of section, field, codeblock, body");
   }
-  knownKeys(ctx, o, path, forms, "error");
+  knownKeys(ctx, o, path, forms);
   const p = join(path, forms[0] as string);
   switch (forms[0]) {
     case "section": {
@@ -164,7 +207,7 @@ export function checkLocus(ctx: Ctx, v: unknown, path: string): Locus | undefine
     case "codeblock": {
       const cb = obj(ctx, o.codeblock, p);
       if (!cb) return undefined;
-      knownKeys(ctx, cb, p, ["section", "index"], "error");
+      knownKeys(ctx, cb, p, ["section", "index"]);
       const section = req(ctx, cb, "section", p, str);
       const index = req(ctx, cb, "index", p, (c, x, q) => int(c, x, q, { min: 0 }));
       if (section === undefined || index === undefined) return undefined;
@@ -190,14 +233,7 @@ function jsonPointer(ctx: Ctx, v: unknown, path: string): string | undefined {
 }
 
 function regexPattern(ctx: Ctx, v: unknown, path: string): string | undefined {
-  const s = str(ctx, v, path, { maxLength: MAX_REGEX_PATTERN });
-  if (s === undefined) return undefined;
-  try {
-    new RegExp(s);
-  } catch {
-    return ctx.error(path, "is not a valid regular expression");
-  }
-  return s;
+  return str(ctx, v, path, { maxLength: MAX_REGEX_PATTERN });
 }
 
 function regexFlags(ctx: Ctx, v: unknown, path: string): string | undefined {
@@ -272,6 +308,15 @@ export function checkExtract(ctx: Ctx, v: unknown, path: string): Extract | unde
       );
       const flags = opt(ctx, o, "flags", path, regexFlags, undefined);
       if (pattern === undefined || !group.ok || !flags.ok) return undefined;
+      try {
+        // Compile with the flags that will be used, since flags change what is valid (e.g. `u`).
+        new RegExp(pattern, flags.value ?? "");
+      } catch {
+        return ctx.error(
+          join(path, "pattern"),
+          "is not a valid regular expression with these flags",
+        );
+      }
       const out: Extract = { kind, pattern };
       if (group.value !== undefined) out.group = group.value;
       if (flags.value !== undefined) out.flags = flags.value;
@@ -407,7 +452,7 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
     const p = join(join(path, "facts"), i);
     if (seen.has(fact.id)) ctx.error(join(p, "id"), `duplicate fact id ${JSON.stringify(fact.id)}`);
     seen.add(fact.id);
-    if (fact.source !== undefined && !(fact.source in sources)) {
+    if (fact.source !== undefined && !Object.hasOwn(sources, fact.source)) {
       ctx.warn(
         join(p, "source"),
         `no recipe for source ${JSON.stringify(fact.source)} under sources`,

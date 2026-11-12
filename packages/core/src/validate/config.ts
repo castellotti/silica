@@ -17,6 +17,7 @@ import {
   join,
   knownKeys,
   list,
+  type Obj,
   obj,
   oneOf,
   opt,
@@ -25,7 +26,7 @@ import {
   str,
   type Validation,
 } from "./kit.ts";
-import { checkLocation } from "./model.ts";
+import { checkLocation, checkRelativePath } from "./model.ts";
 
 const HOST = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
 const REPO_GLOB = /^[A-Za-z0-9_.*-]+\/[A-Za-z0-9_.*-]+$/;
@@ -52,17 +53,29 @@ function envName(ctx: Ctx, v: unknown, path: string): string | undefined {
 
 const remote = checkLocation;
 
+/**
+ * Config files are operator-controlled and security-relevant: a misspelled key must not
+ * silently fall back to a default (e.g. `egres` meaning "no egress bound"), so unknown keys
+ * are errors here, unlike inside `x-silica`.
+ */
+function strictKeys(ctx: Ctx, o: Obj, path: string, known: readonly string[]): void {
+  knownKeys(ctx, o, path, known, "error");
+}
+
 export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   const kind = req(ctx, o, "kind", path, (c, x, p) =>
     oneOf(c, x, p, ["git", "http", "file"] as const),
   );
-  const pathPrefix = (c: Ctx, x: unknown, p: string) =>
-    str(c, x, p, { pattern: /^\//, patternHint: "a path starting with '/'" });
+  const pathPrefix = (c: Ctx, x: unknown, p: string) => {
+    const s = str(c, x, p, { pattern: /^\//, patternHint: "a path starting with '/'" });
+    if (s?.split("/").includes("..")) return c.error(p, "must not contain '..'");
+    return s;
+  };
   switch (kind) {
     case "git": {
-      knownKeys(ctx, o, path, ["kind", "host", "repo", "path"], "error");
+      strictKeys(ctx, o, path, ["kind", "host", "repo", "path"]);
       const h = req(ctx, o, "host", path, host);
       const repo = opt(
         ctx,
@@ -72,7 +85,7 @@ export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | 
         (c, x, p) => str(c, x, p, { pattern: REPO_GLOB, patternHint: "owner/name, '*' allowed" }),
         undefined,
       );
-      const p = opt(ctx, o, "path", path, str, undefined);
+      const p = opt(ctx, o, "path", path, checkRelativePath, undefined);
       if (h === undefined || !repo.ok || !p.ok) return undefined;
       const rule: AllowRule = { kind, host: h };
       if (repo.value !== undefined) rule.repo = repo.value;
@@ -80,14 +93,14 @@ export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | 
       return rule;
     }
     case "http": {
-      knownKeys(ctx, o, path, ["kind", "host", "path"], "error");
+      strictKeys(ctx, o, path, ["kind", "host", "path"]);
       const h = req(ctx, o, "host", path, host);
       const p = opt(ctx, o, "path", path, pathPrefix, undefined);
       if (h === undefined || !p.ok) return undefined;
       return p.value === undefined ? { kind, host: h } : { kind, host: h, path: p.value };
     }
     case "file": {
-      knownKeys(ctx, o, path, ["kind", "path"], "error");
+      strictKeys(ctx, o, path, ["kind", "path"]);
       const p = req(ctx, o, "path", path, str);
       return p === undefined ? undefined : { kind, path: p };
     }
@@ -99,7 +112,7 @@ export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | 
 function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | undefined {
   const o = v === undefined || v === null ? {} : obj(ctx, v, path);
   if (!o) return undefined;
-  knownKeys(ctx, o, path, ["format", "role", "title", "sources", "write", "research"]);
+  strictKeys(ctx, o, path, ["format", "role", "title", "sources", "write", "research"]);
   const before = ctx.errors.length;
 
   const format = opt(
@@ -125,12 +138,12 @@ function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | und
   const ma = join(sp, "maxAge");
   let sources: StoreConfig["sources"] | undefined;
   if (so) {
-    knownKeys(ctx, so, sp, ["allow", "maxAge", "allowRegexExtractor", "allowAttestedSubmissions"]);
+    strictKeys(ctx, so, sp, ["allow", "maxAge", "allowRegexExtractor", "allowAttestedSubmissions"]);
     const allow = opt(ctx, so, "allow", sp, (c, x, p) => list(c, x, p, checkAllowRule), []);
     const mo = so.maxAge === undefined ? {} : obj(ctx, so.maxAge, ma);
     const maxAge: StoreConfig["sources"]["maxAge"] = { ...DEFAULT_MAX_AGE };
     if (mo) {
-      knownKeys(ctx, mo, ma, ["file", "git", "http"]);
+      strictKeys(ctx, mo, ma, ["file", "git", "http"]);
       for (const kind of ["file", "git", "http"] as const) {
         const d = opt(ctx, mo, kind, ma, duration, DEFAULT_MAX_AGE[kind]);
         maxAge[kind] = d.value;
@@ -150,7 +163,7 @@ function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | und
   const wo = o.write === undefined ? {} : obj(ctx, o.write, wp);
   let write: StoreConfig["write"] | undefined;
   if (wo) {
-    knownKeys(ctx, wo, wp, ["mode", "attribution", "confirm", "automerge", "gate"]);
+    strictKeys(ctx, wo, wp, ["mode", "attribution", "confirm", "automerge", "gate"]);
     const mode = opt(
       ctx,
       wo,
@@ -200,7 +213,7 @@ function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | und
   const ro = o.research === undefined ? {} : obj(ctx, o.research, rp);
   let research: StoreConfig["research"] | undefined;
   if (ro) {
-    knownKeys(ctx, ro, rp, ["inline"]);
+    strictKeys(ctx, ro, rp, ["inline"]);
     research = { inline: opt(ctx, ro, "inline", rp, bool, true).value };
   }
 
@@ -218,7 +231,7 @@ export function validateStoreConfig(value: unknown, path = ""): Validation<Store
 function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  knownKeys(ctx, o, path, ["id", "path", "remote", "branch", "refresh"]);
+  strictKeys(ctx, o, path, ["id", "path", "remote", "branch", "refresh"]);
   const before = ctx.errors.length;
   const id = req(ctx, o, "id", path, (c, x, p) =>
     str(c, x, p, { pattern: STORE_ID, patternHint: "lowercase letters, digits and '-'" }),
@@ -241,7 +254,7 @@ function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undef
 function checkDirectoryEntry(ctx: Ctx, v: unknown, path: string): DirectoryEntry | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  knownKeys(ctx, o, path, ["remote", "branch", "autoClone"]);
+  strictKeys(ctx, o, path, ["remote", "branch", "autoClone"]);
   const r = req(ctx, o, "remote", path, remote);
   const branch = opt(ctx, o, "branch", path, str, undefined);
   const autoClone = opt(ctx, o, "autoClone", path, bool, false);
@@ -266,7 +279,7 @@ function checkToken(
       );
     }
   }
-  knownKeys(ctx, o, path, ["label", "env", "token", "value", "secret"]);
+  strictKeys(ctx, o, path, ["label", "env", "token", "value", "secret"]);
   const label = req(ctx, o, "label", path, (c, x, p) =>
     str(c, x, p, { pattern: TOKEN_LABEL, patternHint: "letters, digits, '.', '_', '-'" }),
   );
@@ -278,7 +291,7 @@ function checkToken(
 function checkGithubCredentials(ctx: Ctx, v: unknown, path: string): GithubCredentials | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  knownKeys(ctx, o, path, ["tokenEnv", "app"], "error");
+  strictKeys(ctx, o, path, ["tokenEnv", "app"]);
   if ("tokenEnv" in o === "app" in o)
     return ctx.error(path, "needs exactly one of tokenEnv or app");
   if ("tokenEnv" in o) {
@@ -288,7 +301,7 @@ function checkGithubCredentials(ctx: Ctx, v: unknown, path: string): GithubCrede
   const ap = join(path, "app");
   const a = obj(ctx, o.app, ap);
   if (!a) return undefined;
-  knownKeys(ctx, a, ap, ["idEnv", "keyEnv", "installationEnv"], "error");
+  strictKeys(ctx, a, ap, ["idEnv", "keyEnv", "installationEnv"]);
   const idEnv = req(ctx, a, "idEnv", ap, envName);
   const keyEnv = req(ctx, a, "keyEnv", ap, envName);
   const installationEnv = req(ctx, a, "installationEnv", ap, envName);
@@ -300,7 +313,7 @@ function checkGithubCredentials(ctx: Ctx, v: unknown, path: string): GithubCrede
 function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentConfig | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  knownKeys(ctx, o, path, [
+  strictKeys(ctx, o, path, [
     "stores",
     "directories",
     "state",
@@ -336,7 +349,7 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   const so = o.server === undefined ? {} : obj(ctx, o.server, sp);
   let server: DeploymentConfig["server"] | undefined;
   if (so) {
-    knownKeys(ctx, so, sp, ["bind", "port", "tokens"]);
+    strictKeys(ctx, so, sp, ["bind", "port", "tokens"]);
     const bind = opt(ctx, so, "bind", sp, str, "127.0.0.1");
     const port = opt(ctx, so, "port", sp, (c, x, p) => int(c, x, p, { min: 1, max: 65535 }), 8787);
     const tokens = opt(ctx, so, "tokens", sp, (c, x, p) => list(c, x, p, checkToken), []);
@@ -358,7 +371,7 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
     const ep = join(path, "egress");
     const eo = obj(ctx, o.egress, ep);
     if (eo) {
-      knownKeys(ctx, eo, ep, ["allow"]);
+      strictKeys(ctx, eo, ep, ["allow"]);
       egress = {
         allow: opt(ctx, eo, "allow", ep, (c, x, p) => list(c, x, p, checkAllowRule), []).value,
       };
@@ -369,7 +382,7 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   const co = o.credentials === undefined ? {} : obj(ctx, o.credentials, cp);
   const credentials: DeploymentConfig["credentials"] = {};
   if (co) {
-    knownKeys(ctx, co, cp, ["github"]);
+    strictKeys(ctx, co, cp, ["github"]);
     const github = opt(ctx, co, "github", cp, checkGithubCredentials, undefined);
     if (github.value !== undefined) credentials.github = github.value;
   }
@@ -378,7 +391,7 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   const ro = o.research === undefined ? {} : obj(ctx, o.research, rp);
   let research: DeploymentConfig["research"] | undefined;
   if (ro) {
-    knownKeys(ctx, ro, rp, ["adapter"]);
+    strictKeys(ctx, ro, rp, ["adapter"]);
     const adapter = opt(
       ctx,
       ro,

@@ -1,0 +1,9 @@
+# Planning Documenation
+docs/planning/
+
+# IDE
+*.code-workspace
+.ides/
+
+# OS
+.DS_Store

@@ -4,7 +4,7 @@
 import { codeBlocksIn, findSection, linesText, scanMarkdown } from "./markdown.ts";
 import type { Extract } from "./model.ts";
 import { isPlainObject } from "./validate/kit.ts";
-import { isRegexFlags, MAX_REGEX_PATTERN } from "./validate/model.ts";
+import { isRegexFlags, MAX_REGEX_PATTERN, REGEX_FLAGS_RULE } from "./validate/model.ts";
 
 /** Largest source text any extractor accepts, in UTF-8 bytes. */
 export const MAX_EXTRACT_INPUT = 10 * 1024 * 1024;
@@ -132,7 +132,7 @@ function regex(
   }
   const flags = spec.flags ?? "";
   if (!isRegexFlags(flags)) {
-    return fail("invalid-spec", "flags may contain only i, m, s, u, each at most once");
+    return fail("invalid-spec", `flags ${REGEX_FLAGS_RULE}`);
   }
   if (utf8LengthOver(text, MAX_REGEX_INPUT)) {
     return fail("too-large", `source text is larger than ${MAX_REGEX_INPUT} bytes`);

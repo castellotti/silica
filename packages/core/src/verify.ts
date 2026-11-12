@@ -57,8 +57,20 @@ class DeadlineReached extends Error {}
 export function factFingerprint(
   fact: Pick<Fact, "value" | "source" | "extract" | "mode">,
 ): string | undefined {
+  return fingerprintOf(fact, fact.value === undefined ? null : claimedText(fact.value));
+}
+
+/** What a fact value claims, as compared with the source: footnotes stripped, normalised. */
+function claimedText(value: string): string {
+  return normalise(stripFootnotes(value));
+}
+
+function fingerprintOf(
+  fact: Pick<Fact, "source" | "extract" | "mode">,
+  claimed: string | null,
+): string | undefined {
   const text = canonicalValue({
-    value: fact.value === undefined ? null : normalise(stripFootnotes(fact.value)),
+    value: claimed,
     source: fact.source ?? null,
     extract: fact.extract ?? null,
     mode: fact.mode ?? null,
@@ -85,6 +97,8 @@ interface Run {
   deps: VerifyDeps;
   deadline: Deadline;
   checkedAt: string;
+  /** The fact value as compared with the source ({@link claimedText}). */
+  claimed: string;
   /** {@link factFingerprint} of the fact. */
   factPrint: string | undefined;
   /** Throws {@link DeadlineReached} once the deadline has passed. */
@@ -211,17 +225,14 @@ async function ladder(
   }
 
   // 4. Cache.
-  const factPrint = factFingerprint(fact);
+  const claimed = claimedText(fact.value);
+  const factPrint = fingerprintOf(fact, claimed);
   const fingerprint = cacheFingerprint(fact, factPrint);
   const cached = await readCache(fact, recipe, deps, fingerprint);
   step();
   if (cached) return cached;
 
-  const result = await check(
-    { fact, deps, deadline, checkedAt, factPrint, step },
-    fact.value,
-    recipe,
-  );
+  const result = await check({ fact, deps, deadline, checkedAt, claimed, factPrint, step }, recipe);
   if (fingerprint !== undefined && !(result.problem && TRANSIENT.has(result.problem))) {
     writeCache(fact, deps, { verdict: result, at: checkedAt, fact: fingerprint });
   }
@@ -230,10 +241,9 @@ async function ladder(
 
 async function check(
   run: Run,
-  value: string,
   recipe: Exclude<SourceRecipe, { kind: "attested" }>,
 ): Promise<Verdict> {
-  const { fact, deps, deadline, checkedAt, factPrint, step } = run;
+  const { fact, deps, deadline, checkedAt, claimed, factPrint, step } = run;
   const fetcher = deps.fetchers[recipe.kind];
   const base = sourceOf(fact);
   if (!fetcher || fetcher.kind !== recipe.kind) {
@@ -253,7 +263,6 @@ async function check(
     );
   }
   const ctx = { deadline };
-  const stripped = stripFootnotes(value);
 
   // The pin speaks for this fact only if the value, recipe, extractor and mode are those it was
   // made for; otherwise an edit would pass as unchanged without its text being compared.
@@ -297,7 +306,6 @@ async function check(
     );
   }
   const region = normalise(extracted.value);
-  const claimed = normalise(stripped);
 
   if (fact.mode === "derived") {
     if (claimed === region) {

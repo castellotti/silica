@@ -86,13 +86,29 @@ function dedent(line: string, width: number): string {
   return line.slice(i);
 }
 
-/** The line after the closing fence for a fence opened at `open`, or `lines.length`. */
-function closingFence(lines: string[], open: number, marker: string): number {
+/**
+ * Where a fence opened at `open` ends. `close` is the line of the closing fence; `closed` is false
+ * when there is none, and then `close` is the first line after the content: `lines.length`, or,
+ * inside a list item (`itemIndent` > 0), the first non-blank line indented less than the item's
+ * content, which ends the item and the fence with it (CommonMark).
+ */
+function closingFence(
+  lines: string[],
+  open: number,
+  marker: string,
+  itemIndent: number,
+): { close: number; closed: boolean } {
   const close = new RegExp(`^[ \\t]*${marker[0] === "`" ? "`" : "~"}{${marker.length},}[ \\t]*$`);
+  let lastText = open;
   for (let j = open + 1; j < lines.length; j++) {
-    if (close.test(lines[j] as string)) return j;
+    const line = lines[j] as string;
+    if (BLANK.test(line)) continue;
+    if (itemIndent > 0 && indentWidth(line) < itemIndent)
+      return { close: lastText + 1, closed: false };
+    if (close.test(line)) return { close: j, closed: true };
+    lastText = j;
   }
-  return lines.length;
+  return { close: lines.length, closed: false };
 }
 
 /** Heading text without an ATX closing sequence (`## Title ##`). Linear: no regex backtracking. */
@@ -163,9 +179,9 @@ export function scanMarkdown(text: string): MdBlocks {
     const fence = relative <= 3 ? OPEN_FENCE.exec(line) : null;
     // A backtick fence's info string may not contain a backtick (that is an inline code span).
     if (fence && !(fence[1]?.startsWith("`") && fence[2]?.includes("`"))) {
-      const close = closingFence(lines, i, fence[1] as string);
+      const { close, closed } = closingFence(lines, i, fence[1] as string, inList ? listIndent : 0);
       const content = lines.slice(i + 1, close).map((l) => dedent(l, indent));
-      const end = Math.min(close + 1, lines.length);
+      const end = closed ? close + 1 : close;
       codeBlocks.push({ line: i, end, info: (fence[2] ?? "").trim(), content: content.join("\n") });
       const keepList = inList ? listIndent : -1;
       closeBlocks();
@@ -338,21 +354,16 @@ function stripRefs(line: string): string {
  */
 export function stripFootnotes(text: string): string {
   const blocks = scanMarkdown(text);
-  const drop = new Set<number>();
-  for (const def of blocks.footnoteDefs) {
-    for (let j = def.line; j < def.end; j++) drop.add(j);
-  }
-  const inCode = new Set<number>();
-  for (const block of blocks.codeBlocks) {
-    for (let j = block.line; j < block.end; j++) inCode.add(j);
-  }
-  for (const range of blocks.indentedCode) {
-    for (let j = range.start; j < range.end; j++) inCode.add(j);
-  }
+  // Per line: 0 text, 1 code (kept as written), 2 footnote definition (dropped).
+  const kind = new Uint8Array(blocks.lines.length);
+  const mark = (start: number, end: number, k: number) => kind.fill(k, start, end);
+  for (const block of blocks.codeBlocks) mark(block.line, block.end, 1);
+  for (const range of blocks.indentedCode) mark(range.start, range.end, 1);
+  for (const def of blocks.footnoteDefs) mark(def.line, def.end, 2);
   const out: string[] = [];
   blocks.lines.forEach((line, j) => {
-    if (drop.has(j)) return;
-    if (inCode.has(j) || j < blocks.start || !line.includes("[^")) {
+    if (kind[j] === 2) return;
+    if (kind[j] === 1 || j < blocks.start || !line.includes("[^")) {
       out.push(line);
       return;
     }

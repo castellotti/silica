@@ -234,6 +234,9 @@ function regexPattern(ctx: Ctx, v: unknown, path: string): string | undefined {
   return str(ctx, v, path, { maxLength: MAX_REGEX_PATTERN });
 }
 
+/** What regex extractor flags may hold; shared by the validator and the extractor. */
+export const REGEX_FLAGS_RULE = "may contain only i, m, s, u, each at most once";
+
 /** Regex extractor flags: only i, m, s and u, each at most once. */
 export function isRegexFlags(flags: string): boolean {
   return /^[imsu]*$/.test(flags) && new Set(flags).size === flags.length;
@@ -242,7 +245,7 @@ export function isRegexFlags(flags: string): boolean {
 function regexFlags(ctx: Ctx, v: unknown, path: string): string | undefined {
   const s = str(ctx, v, path, { allowEmpty: true });
   if (s === undefined) return undefined;
-  if (!isRegexFlags(s)) return ctx.error(path, "may contain only i, m, s, u, each at most once");
+  if (!isRegexFlags(s)) return ctx.error(path, REGEX_FLAGS_RULE);
   return s;
 }
 

@@ -37,10 +37,19 @@ describe("extractTerms", () => {
     ["camel case", "Set maxRetries", [["identifier", "maxRetries", true]]],
     ["mixed case brand", "On GitHub", [["identifier", "GitHub", true]]],
     [
-      "dotted name (ambiguous; read as a host name)",
+      "dotted name without a known top-level domain",
       "Call os.path",
-      [["hostname", "os.path", false]],
+      [["identifier", "os.path", true]],
     ],
+    [
+      "host name with a country code",
+      "Reach example.co.uk",
+      [["hostname", "example.co.uk", false]],
+    ],
+    ["range with a unit", "Takes 10-20 ms", [["quantity", "10-20 ms", false]]],
+    ["range with an en dash", "Use 2–4 GiB", [["quantity", "2–4 GiB", false]]],
+    ["range with 'to'", "Wait 5 to 10 minutes", [["quantity", "5 to 10 minutes", false]]],
+    ["number range", "Ports 8000-8100", [["number", "8000-8100", false]]],
     ["hyphenated", "Start service-a", [["identifier", "service-a", false]]],
     ["capitalised name", "Use Google Cloud Run", [["name", "Google Cloud Run", false]]],
     [
@@ -91,7 +100,8 @@ describe("extractTerms", () => {
 
   it("stays fast on long runs without whitespace", () => {
     const started = performance.now();
-    for (const unit of ["a-", "a.", "a/", "1.", "aB_"]) extractTerms(unit.repeat(32 * 1024));
+    for (const unit of ["a-", "a.", "a/", "1.", "aB_", "1-", "1 to ", "1 - ", "1–"])
+      extractTerms(unit.repeat(32 * 1024));
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
@@ -183,6 +193,22 @@ describe("checkTerms", () => {
     expect(checkTerms("costs 1,000", "costs 21,000").missing).toEqual(["1,000"]);
     expect(checkTerms("costs 1,000", "costs 1,000,000").missing).toEqual(["1,000"]);
     expect(checkTerms("ports 8787", "ports 8787,9090").missing).toEqual([]);
+  });
+
+  it("matches ranges in any spelling, and notices a changed end", () => {
+    expect(checkTerms("takes 10-20 ms", "takes 10 to 20ms").missing).toEqual([]);
+    expect(checkTerms("takes 10 to 20 ms", "takes 10–20 ms").missing).toEqual([]);
+    expect(checkTerms("takes 10-20 ms", "takes 10-30 ms").missing).toEqual(["10-20 ms"]);
+    expect(checkTerms("ports 8000-8100", "ports 8000-8200").missing).toEqual(["8000-8100"]);
+    expect(checkTerms("ports 8000-8100", "ports 18000-8100").missing).toEqual(["8000-8100"]);
+  });
+
+  it("keeps dates whole rather than reading them as ranges", () => {
+    expect(kinds("On 2026-11-11")).toEqual([["number", "2026-11-11", false]]);
+  });
+
+  it("matches dotted identifiers case-sensitively", () => {
+    expect(checkTerms("Call os.path", "call OS.PATH").missing).toEqual(["os.path"]);
   });
 
   it("notices a changed timestamp and a changed sign", () => {

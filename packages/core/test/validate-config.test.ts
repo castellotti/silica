@@ -99,6 +99,19 @@ describe("store config", () => {
       "sources.allow[0].path",
       "starting with '/'",
     ],
+    ...[
+      "127.0.0.1",
+      "0x7f000001",
+      "a.123",
+      "docs.example.com:0",
+      "docs.example.com:65536",
+      "Docs.Example.com",
+      "*.*.example.com",
+    ].map((h): [object, string, string] => [
+      { sources: { allow: [{ kind: "http", host: h }] } },
+      "sources.allow[0].host",
+      "host name",
+    ]),
     [
       { sources: { allow: [{ kind: "git", host: "github.com", repo: "org" }] } },
       "sources.allow[0].repo",

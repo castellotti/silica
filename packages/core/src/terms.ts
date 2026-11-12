@@ -133,6 +133,15 @@ const FILE_EXTENSIONS = new Set(
   ).split(" "),
 );
 
+// Last labels that make a dotted token a host name; any other two-letter label counts as a country
+// code. Anything else (`os.path`, `config.get`) is an identifier, matched case-sensitively.
+const TLDS = new Set(
+  (
+    "com net org io dev app ai co edu gov mil int info biz cloud tech site online xyz me tv sh " +
+    "run page local internal localhost test example arpa"
+  ).split(" "),
+);
+
 // Leading capitalised words that start sentences, not names.
 const NAME_STOP = new Set(
   (
@@ -142,19 +151,28 @@ const NAME_STOP = new Set(
   ).split(" "),
 );
 
+/** Between the two ends of a range: `10-20`, `10 – 20`, `10 to 20`. */
+const RANGE = "(?:[ \\t]?[-–][ \\t]?|[ \\t]+to[ \\t]+)";
+
 // Ordered: earlier kinds claim their text first, so a URL's host is not also a hostname term.
 const PATTERNS: [TermKind, RegExp][] = [
   ["code", /`([^`\n]+)`/g],
   ["url", /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi],
   ["path", /(?:~|\.{1,2})?\/[\w@.+-]+(?:\/[\w@.+-]+)*\/?|\b[\w@.+-]+(?:\/[\w@.+-]+)+\/?/g],
-  ["quantity", new RegExp(`(?<![\\w.-])-?\\d+(?:[.,]\\d+)*\\s?(?:${UNITS})(?![\\w°%])`, "giu")],
+  [
+    "quantity",
+    new RegExp(
+      `(?<![\\w.-])-?\\d+(?:[.,]\\d+)*(?:${RANGE}\\d+(?:[.,]\\d+)*)?\\s?(?:${UNITS})(?![\\w°%])`,
+      "giu",
+    ),
+  ],
   ["version", /\bv?\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?\b/g],
   ["hostname", /\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\b/g],
   ["identifier", /(?<![\w$])(?:[A-Za-z_]|\$(?=[A-Za-z_]))[\w$]*(?:[.-][A-Za-z0-9_$]+)*/g],
   // Timestamps, dates, times and grouped numbers are whole terms, never split into pieces.
   [
     "number",
-    /(?<![\w.-])(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?![\w.-]*\w)/g,
+    /(?<![\w.-])(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?(?:(?:[ \t]?[-–][ \t]?|[ \t]+to[ \t]+)\d+(?:\.\d+)?)?)(?![\w.-]*\w)/g,
   ],
   ["name", /\b[A-Z][\w'&]*(?:[ \t]+[A-Z][\w'&]*)+/g],
 ];
@@ -181,9 +199,11 @@ function classify(kind: TermKind, text: string): Term | undefined {
       return pathLike ? { kind, text, caseSensitive: true } : undefined;
     }
     case "hostname": {
-      const ext = text.split(".").pop()?.toLowerCase() ?? "";
-      if (FILE_EXTENSIONS.has(ext)) return { kind: "identifier", text, caseSensitive: true };
-      return { kind, text, caseSensitive: false };
+      const last = text.split(".").pop()?.toLowerCase() ?? "";
+      if (TLDS.has(last) || (last.length === 2 && !FILE_EXTENSIONS.has(last))) {
+        return { kind, text, caseSensitive: false };
+      }
+      return { kind: "identifier", text, caseSensitive: true }; // a file name or dotted name
     }
     case "quantity":
       return { kind, text, caseSensitive: false };
@@ -260,9 +280,15 @@ function escapeRegExp(text: string): string {
  */
 function termPattern(term: Term): RegExp {
   const words = (text: string) => text.split(/\s+/).map(escapeRegExp).join("\\s+");
+  const numeric = term.kind === "number" || term.kind === "quantity";
+  const range = numeric ? RANGE_TEXT.exec(term.text) : null;
   const quantity = term.kind === "quantity" ? /^(-?[\d.,]+)\s*(.*)$/.exec(term.text) : null;
   let body: string;
-  if (quantity) {
+  if (range) {
+    // Either range spelling matches the other: 10-20 ms, 10 – 20ms, 10 to 20 ms.
+    const unit = range[3] ?? "";
+    body = `${escapeRegExp(range[1] ?? "")}${RANGE_PATTERN}${escapeRegExp(range[2] ?? "")}${unit === "" ? "" : `\\s*${words(unit)}`}`;
+  } else if (quantity) {
     // A number may be written with or without a space before its unit.
     body = `${words(quantity[1] ?? "")}\\s*${words(quantity[2] ?? "")}`;
   } else if (term.kind === "number" && /^\d{1,3}(?:,?\d{3})+$/.test(term.text)) {
@@ -272,12 +298,14 @@ function termPattern(term: Term): RegExp {
   }
   // A number or quantity may follow `~` (about 5 ms), but may not be one group of a larger
   // grouped number (1,000 in 21,000). Other terms may not follow `~` (`~/a` is not `/a`).
-  const numeric = term.kind === "number" || term.kind === "quantity";
   const before = numeric ? "(?<![\\w.-]|(?<!\\d)\\d{1,3},)" : "(?<![\\w./~-])";
   const after = numeric ? "(?![\\w~]|[./-][\\w]|,\\d{3}(?!\\d))" : "(?![\\w~]|[./-][\\w])";
   const flags = term.caseSensitive ? "u" : "iu";
   return new RegExp(`${before}${body}${after}`, flags);
 }
+
+const RANGE_TEXT = /^(-?\d[\d.,]*)(?:\s*[-–]\s*|\s+to\s+)(\d[\d.,]*)\s*(.*)$/;
+const RANGE_PATTERN = "(?:\\s*[-–]\\s*|\\s+to\\s+)";
 
 /** Digits with an optional comma before every group of three from the right. */
 function thousands(digits: string): string {

@@ -38,7 +38,7 @@ describe("git rules", () => {
     ["plain http", "http://github.com/example-org/service-a"],
     ["the git protocol", "git://github.com/example-org/service-a"],
     ["a file URL", "file:///srv/example-org/service-a"],
-    ["a nested group", "https://github.com/example-org/group/service-a"],
+    ["a nested group under a two-segment rule", "https://github.com/example-org/group/service-a"],
     ["a dot-dot owner", "https://github.com/../service-a"],
     ["an IP literal", "https://[::1]/example-org/service-a"],
     ["a trailing dot host", "https://github.com./example-org/service-a"],
@@ -57,6 +57,19 @@ describe("git rules", () => {
     expect(isAllowedBy(git("https://github.com/example-org/service-a"), r)).toBe(true);
     expect(isAllowedBy(git("https://github.com/example-org/tool-a"), r)).toBe(false);
     expect(isAllowedBy(git("https://github.com/Example-Org/service-a"), r)).toBe(false);
+  });
+
+  it("matches nested groups only by a rule with the same number of segments", () => {
+    const r: AllowRule[] = [{ kind: "git", host: "gitlab.example.com", repo: "team-x/infra/*" }];
+    expect(isAllowedBy(git("https://gitlab.example.com/team-x/infra/service-a.git"), r)).toBe(true);
+    expect(isAllowedBy(git("git@gitlab.example.com:team-x/infra/service-a"), r)).toBe(true);
+    expect(isAllowedBy(git("https://gitlab.example.com/team-x/service-a"), r)).toBe(false);
+    expect(isAllowedBy(git("https://gitlab.example.com/team-x/infra/deep/service-a"), r)).toBe(
+      false,
+    );
+    expect(isAllowedBy(git("https://gitlab.example.com/team-x/other/service-a"), r)).toBe(false);
+    expect(isAllowedBy(git("https://gitlab.example.com/team-x/../infra/service-a"), r)).toBe(false);
+    expect(parseGitRepo(`https://gitlab.example.com/${"g/".repeat(21)}x`)).toBeUndefined();
   });
 
   it("matches a path rule by whole segments", () => {
@@ -90,8 +103,7 @@ describe("git rules", () => {
       host: "github.com",
       port: undefined,
       defaultPort: "22",
-      owner: "example-org",
-      name: "service-a",
+      segments: ["example-org", "service-a"],
     });
     expect(parseGitRepo("ssh://git@github.com:22/example-org/service-a")?.port).toBeUndefined();
     expect(parseGitRepo("ssh://git@github.com:2222/example-org/service-a")?.port).toBe("2222");

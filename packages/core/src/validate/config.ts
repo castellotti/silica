@@ -1,6 +1,7 @@
 // Runtime validators for the deployment config (`silica.config.yaml`) and the store config
 // (`.silica/config.yaml`). They apply defaults and convert durations to milliseconds.
 
+import { isAllowRuleHost } from "../allow.ts";
 import {
   type AllowRule,
   ATTRIBUTIONS,
@@ -36,8 +37,7 @@ import {
 } from "./kit.ts";
 import { checkLocation, checkRelativePath } from "./model.ts";
 
-const HOST = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
-const REPO_GLOB = /^[A-Za-z0-9_.*-]+\/[A-Za-z0-9_.*-]+$/;
+const REPO_GLOB = /^[A-Za-z0-9_.*-]+(?:\/[A-Za-z0-9_.*-]+){1,20}$/;
 const STORE_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TOKEN_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
@@ -48,7 +48,15 @@ const TOKEN_VALUE_KEYS = ["token", "value", "secret"];
 export const DEFAULT_MAX_AGE = { file: 0, git: 5 * 60_000, http: 15 * 60_000 } as const;
 export const DEFAULT_DEADLINE_MS = 200_000;
 
-const host = matching(HOST, "a lowercase host name such as docs.example.com");
+/** A rule host the allowlist matcher can match (see `isAllowRuleHost`). */
+function host(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = str(ctx, v, path);
+  if (s === undefined || isAllowRuleHost(s)) return s;
+  return ctx.error(
+    path,
+    "must be a lowercase host name such as docs.example.com, optionally '*.' first and ':port' (1-65535) last; IP addresses are not allowed",
+  );
+}
 const envName = matching(ENV_NAME, "an environment variable name such as SILICA_TOKEN");
 
 /** An absolute URL path prefix for an http allow rule. */
@@ -75,7 +83,13 @@ export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | 
     case "git": {
       strictKeys(ctx, o, path, ["kind", "host", "repo", "path"]);
       const h = req(ctx, o, "host", path, host);
-      const repo = opt(ctx, o, "repo", path, matching(REPO_GLOB, "owner/name, '*' allowed"));
+      const repo = opt(
+        ctx,
+        o,
+        "repo",
+        path,
+        matching(REPO_GLOB, "owner/name or group/sub/name, '*' allowed"),
+      );
       const p = opt(ctx, o, "path", path, checkRelativePath);
       if (h === undefined || !repo.ok || !p.ok) return undefined;
       const rule: AllowRule = { kind, host: h };

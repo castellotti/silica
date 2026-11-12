@@ -271,10 +271,27 @@ describe("review regressions", () => {
     ["Suggested-by: Alice", "identity-trailer"],
     ["log from root@localhost", "email"],
     ["mail alice@corp please", "email"],
+    ["Contributor: alice", "contributor"],
+    ["contributed-by = alice", "contributor"],
+    ["Contributors: alice, bob", "contributor"],
+    ["1user: x", "forbidden-label"],
+    ["see x_user : y", "forbidden-label"],
   ])("rejects %j in text", (line, rule) => {
     expect(checkTextPrivacy(line, "commit-message", none)).toContainEqual(
       expect.objectContaining({ rule }),
     );
+  });
+
+  it("allows contributor labels in text when attribution is credit", () => {
+    expect(checkTextPrivacy("Contributor: team-x", "pr-body", credit)).toEqual([]);
+  });
+
+  it("scans labels in linear time", () => {
+    const started = performance.now();
+    checkTextPrivacy(`${"1a".repeat(200_000)}`, "log-line", none);
+    checkTextPrivacy(`${"a-".repeat(200_000)} x`, "log-line", none);
+    checkTextPrivacy(`${"a ".repeat(200_000)}`, "log-line", none);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it.each([["Bump pkg@1.2.3"], ["npm i @scope/pkg"], ["Source: https://example.com/a"]])(

@@ -34,7 +34,7 @@ export function isAllowedBy(recipe: SourceRecipe, rules: readonly AllowRule[]): 
         (r) =>
           r.kind === "git" &&
           hostMatches(r.host, repo.host, repo.port, repo.defaultPort) &&
-          (r.repo === undefined || repoMatches(r.repo, repo.owner, repo.name)) &&
+          (r.repo === undefined || repoMatches(r.repo, repo.segments)) &&
           (r.path === undefined || segmentsUnder(path, splitRelativePath(r.path))),
       );
     }
@@ -93,6 +93,22 @@ function hostMatches(
   return host === ruleName;
 }
 
+/**
+ * Whether an allow-rule host is one the matcher can match: a lowercase DNS name, optionally
+ * prefixed by `*.`, not an IP address, with an optional port from 1 to 65535.
+ */
+export function isAllowRuleHost(ruleHost: string): boolean {
+  const colon = ruleHost.lastIndexOf(":");
+  const name = colon === -1 ? ruleHost : ruleHost.slice(0, colon);
+  const bare = name.startsWith("*.") ? name.slice(2) : name;
+  if (bare !== bare.toLowerCase() || !isHostName(bare)) return false;
+  return colon === -1 || normalisePort(ruleHost.slice(colon + 1), "") !== null;
+}
+
+function isHostName(host: string): boolean {
+  return host.length <= MAX_HOST && HOST_NAME.test(host) && !NUMERIC_LABEL.test(host);
+}
+
 /** Splits `host[:port]`, lowercasing the host. Undefined for anything but a plain DNS name. */
 function parseAuthority(
   authority: string,
@@ -100,7 +116,7 @@ function parseAuthority(
 ): { host: string; port: string | undefined } | undefined {
   const colon = authority.indexOf(":");
   const host = (colon === -1 ? authority : authority.slice(0, colon)).toLowerCase();
-  if (host.length > MAX_HOST || !HOST_NAME.test(host) || NUMERIC_LABEL.test(host)) return undefined;
+  if (!isHostName(host)) return undefined;
   const port = colon === -1 ? undefined : normalisePort(authority.slice(colon + 1), defaultPort);
   if (port === null) return undefined;
   return { host, port };
@@ -121,9 +137,12 @@ interface GitRepo {
   port: string | undefined;
   /** 443 for https, 22 for ssh. */
   defaultPort: string;
-  owner: string;
-  name: string;
+  /** Path segments: `owner/name`, or `group/subgroup/…/name` on forges with nested groups. */
+  segments: string[];
 }
+
+/** Most path segments in a repository path (GitLab allows 20 levels of groups). */
+const MAX_REPO_SEGMENTS = 21;
 
 /** No leading `-`: a fetcher passing the name to `git` must not see an option. */
 const REPO_SEGMENT = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/;
@@ -132,7 +151,7 @@ const SCP_LIKE = /^(?:([A-Za-z0-9._-]+)@)?([^/:@]+):(?!\/)(.*)$/;
 /**
  * Parses a git remote of the form `https://host/owner/name[.git]`, `ssh://[user@]host/owner/name`
  * or `[user@]host:owner/name`. Only a user name (no password) is accepted, and only over ssh.
- * Exactly two path segments: nested groups are not matched.
+ * Nested groups (`group/sub/name`) are kept as further segments. A trailing `.git` is dropped.
  */
 export function parseGitRepo(remote: string): GitRepo | undefined {
   let authority: string;
@@ -164,19 +183,21 @@ export function parseGitRepo(remote: string): GitRepo | undefined {
   const parsed = parseAuthority(authority, defaultPort);
   if (!parsed) return undefined;
   const segments = rest.replace(/\/$/, "").split("/");
-  if (segments.length !== 2) return undefined;
-  const owner = segments[0] ?? "";
-  const name = (segments[1] ?? "").replace(/\.git$/, "");
-  if (!REPO_SEGMENT.test(owner) || !REPO_SEGMENT.test(name)) return undefined;
-  if ([owner, name].some((s) => s === "." || s === "..")) return undefined;
-  return { ...parsed, defaultPort, owner, name };
+  if (segments.length < 2 || segments.length > MAX_REPO_SEGMENTS) return undefined;
+  segments[segments.length - 1] = (segments.at(-1) ?? "").replace(/\.git$/, "");
+  if (segments.some((s) => !REPO_SEGMENT.test(s) || s === "." || s === "..")) return undefined;
+  return { ...parsed, defaultPort, segments };
 }
 
-/** `owner/name` glob: `*` matches any run of characters within one segment. Case-sensitive. */
-function repoMatches(glob: string, owner: string, name: string): boolean {
-  const [globOwner, globName, extra] = glob.split("/");
-  if (globOwner === undefined || globName === undefined || extra !== undefined) return false;
-  return wildcard(globOwner, owner) && wildcard(globName.replace(/\.git$/, ""), name);
+/**
+ * Repository glob, one pattern per path segment (`owner/*`, `group/sub/*`): `*` matches any run of
+ * characters within one segment, and the segment counts must be equal. Case-sensitive.
+ */
+function repoMatches(glob: string, segments: readonly string[]): boolean {
+  const parts = glob.split("/");
+  if (parts.length !== segments.length) return false;
+  parts[parts.length - 1] = (parts.at(-1) ?? "").replace(/\.git$/, "");
+  return parts.every((part, i) => wildcard(part, segments[i] ?? ""));
 }
 
 /** Matches `text` against a pattern where `*` matches any run of characters; O(n·m), no regex. */

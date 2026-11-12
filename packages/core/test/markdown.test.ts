@@ -167,6 +167,24 @@ describe("fenced code blocks", () => {
     expect(headings(blocks)).toEqual([[1, "A"]]);
   });
 
+  it("ends an unclosed fence in a list item where the item ends", () => {
+    const blocks = scanMarkdown(
+      md("- Install:", "", "  ```sh", "  npm i", "", "# After", "", "Body [^a]."),
+    );
+    expect(blocks.codeBlocks).toEqual([{ line: 2, end: 4, info: "sh", content: "npm i" }]);
+    expect(headings(blocks)).toEqual([[1, "After"]]);
+  });
+
+  it("keeps blank and indented lines of an unclosed fence in a list item", () => {
+    const blocks = scanMarkdown(md("1. Run:", "   ```", "   a", "", "     b", "c"));
+    expect(blocks.codeBlocks[0]).toMatchObject({ end: 5, content: "a\n\n  b" });
+  });
+
+  it("lets a less-indented closing fence end the item and open a new fence", () => {
+    const blocks = scanMarkdown(md("- x", "  ```", "  a", "```", "# Not a heading"));
+    expect(blocks.codeBlocks.map((b) => b.content)).toEqual(["a", "# Not a heading"]);
+  });
+
   it("does not open a backtick fence whose info string contains a backtick", () => {
     expect(scanMarkdown("``` a`b").codeBlocks).toEqual([]);
   });

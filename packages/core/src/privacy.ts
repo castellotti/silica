@@ -239,12 +239,38 @@ function addressViolations(text: string, where: string, out: PrivacyViolation[])
   if (ip) out.push({ where, rule: "ip-address", message: "contains an IP address" });
 }
 
+const isLetter = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isNameChar = (c: number): boolean =>
+  isLetter(c) || (c >= 48 && c <= 57) || c === 95 /* _ */ || c === 45; /* - */
+
 /**
- * `name:` or `name=` labels in text; each name is checked with the same rules as record keys.
- * A match never starts right after a letter (that start would already have been tried and
- * failed), so the lookbehind changes no result but avoids rescanning long words.
+ * Names of `name:` / `name=` labels in a line: a run of letters, digits, `_` and `-` followed by
+ * optional whitespace and `:` or `=`. The name starts at the run's first letter that does not
+ * follow a letter (`1user:` names `user`). One pass, linear in the line length.
  */
-const LABEL = /(?<![A-Za-z])([A-Za-z][\w-]*)\s*[:=]/g;
+function labelNames(line: string): string[] {
+  const names: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    if (!isNameChar(line.charCodeAt(i))) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < line.length && isNameChar(line.charCodeAt(i))) i++;
+    let j = i;
+    while (j < line.length && /\s/.test(line.charAt(j))) j++;
+    const after = line.charAt(j);
+    if (after !== ":" && after !== "=") continue;
+    for (let k = start; k < i; k++) {
+      if (isLetter(line.charCodeAt(k)) && (k === start || !isLetter(line.charCodeAt(k - 1)))) {
+        names.push(line.slice(k, i));
+        break;
+      }
+    }
+  }
+  return names;
+}
 /** Any `Something-by:` trailer, e.g. Signed-off-by, Co-authored-by, Tested-by. */
 const IDENTITY_TRAILER = /^\s*[A-Za-z]+(?:-[A-Za-z]+)*-by\s*:/i;
 
@@ -258,12 +284,19 @@ export function checkTextPrivacy(
   text.split(/\r\n|\r|\n/).forEach((line, i) => {
     const where = `line ${i + 1}`;
     addressViolations(line, where, out);
-    for (const [, name] of line.matchAll(LABEL)) {
-      if (name !== undefined && keySegments(name).some((s) => FORBIDDEN_SEGMENTS.has(s))) {
+    for (const name of labelNames(line)) {
+      const segments = keySegments(name);
+      if (segments.some((s) => FORBIDDEN_SEGMENTS.has(s))) {
         out.push({
           where,
           rule: "forbidden-label",
           message: `contains a ${JSON.stringify(name)} label`,
+        });
+      } else if (opts.attribution === "none" && segments.some((s) => CONTRIBUTOR_SEGMENTS.has(s))) {
+        out.push({
+          where,
+          rule: "contributor",
+          message: "contributor labels are not written when attribution is none",
         });
       }
     }

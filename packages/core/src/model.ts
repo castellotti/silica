@@ -1,0 +1,183 @@
+// The fact model: what a fact is, where it lives in a concept, and how it is checked.
+
+/** `<concept-id>#<fact-id>`. Build and take apart with `formatFactKey` / `parseFactKey`. */
+export type FactKey = `${string}#${string}`;
+
+/** Where a fact lives inside a concept. Exactly one form. */
+export type Locus =
+  | { section: string }
+  | { field: string }
+  | { codeblock: { section: string; index: number } }
+  | { body: true };
+
+/**
+ * The three locus states. They drive different actions and must never be collapsed:
+ * `absent` (the locus does not exist), `placeholder` (it holds {@link PLACEHOLDER}), `present`.
+ */
+export type LocusState = "absent" | "placeholder" | "present";
+
+/** Sentinel value of a locus that exists but whose fact has not been found yet. */
+export const PLACEHOLDER = "_Not found._";
+
+export type SourceKind = "file" | "git" | "http" | "attested";
+
+/** Machine recipe for fetching a source. Locations only, never credentials. */
+export type SourceRecipe =
+  | { kind: "file"; path: string }
+  | { kind: "git"; repo: string; ref?: string; path: string }
+  | { kind: "http"; url: string }
+  | { kind: "attested" };
+
+/** How to extract the relevant region from fetched source text. No extractor uses line numbers. */
+export type Extract =
+  | { kind: "whole" }
+  | { kind: "md-section"; heading: string; level?: number }
+  | { kind: "md-codeblock"; heading: string; index: number }
+  | { kind: "json-pointer"; pointer: string }
+  | { kind: "text-between"; start: string; end: string }
+  | { kind: "regex"; pattern: string; group?: number; flags?: string };
+
+/** The strongest check a fact supports. */
+export type FactMode = "derived" | "pinned" | "attested";
+
+/** Hash of the normalised extracted source region at the last successful check. */
+export interface Pin {
+  sha256: string;
+  rev?: string;
+  at: string;
+}
+
+export interface Attest {
+  /** `human:<id>` */
+  by: string;
+  at: string;
+  expires: string;
+}
+
+/** One entry of `x-silica.facts`. */
+export interface FactSpec {
+  id: string;
+  at: Locus;
+  source?: string;
+  mode?: FactMode;
+  extract?: Extract;
+  pin?: Pin;
+  attest?: Attest;
+}
+
+/** The `x-silica` frontmatter block, version 1. */
+export interface XSilica {
+  v: 1;
+  sources: Record<string, SourceRecipe>;
+  facts: FactSpec[];
+}
+
+/** Human-followable provenance: an OKF `sources[]` entry. */
+export interface SourceRef {
+  id: string;
+  resource: string;
+  title?: string;
+}
+
+/** A fact as served by a store adapter. */
+export interface Fact {
+  key: FactKey;
+  concept: string;
+  id: string;
+  /** Title of the concept (OKF `title`), for display. */
+  title: string;
+  at: Locus;
+  state: LocusState;
+  /** The current locus value. Present only when `state` is `present`. */
+  value?: string;
+  sourceId?: string;
+  source?: SourceRecipe;
+  sourceRef?: SourceRef;
+  mode?: FactMode;
+  extract?: Extract;
+  pin?: Pin;
+  attest?: Attest;
+}
+
+export type Level = "re-derived" | "unchanged" | "terms-present" | "attested" | "unverified";
+
+/** Levels that count as verified. */
+export const VERIFIED_LEVELS: readonly Level[] = ["re-derived", "unchanged"];
+
+export type Problem =
+  | "drifted"
+  | "stale"
+  | "expired"
+  | "source-unreachable"
+  | "source-not-allowed"
+  | "no-source"
+  | "extract-failed"
+  | "not-covered"
+  | "deadline";
+
+/** The result of checking one fact on one call. */
+export interface Verdict {
+  level: Level;
+  /** True only for `re-derived` and `unchanged`. */
+  verified: boolean;
+  problem?: Problem;
+  /** One plain sentence, including what was not checked. */
+  detail: string;
+  source?: { id: string; resource: string; rev?: string };
+  checkedAt: string;
+  cached: boolean;
+  missingTerms?: string[];
+  /** Present when `problem` is `drifted`. */
+  liveValue?: string;
+}
+
+export type StoreUpdateStatus = "pr-opened" | "merged" | "recipe" | "queued" | "disabled";
+
+export interface StoreUpdate {
+  status: StoreUpdateStatus;
+  url?: string;
+  detail?: string;
+}
+
+export interface LookupFact {
+  key: FactKey;
+  title: string;
+  value: string;
+  verdict: Verdict;
+  storeUpdate?: StoreUpdate;
+}
+
+export interface LookupResult {
+  store: string;
+  storeRevision: string;
+  facts: LookupFact[];
+  coverage: "covered" | "partial" | "not-covered";
+  research?: { needed: true; gapId: string; directive: string; submitTool: "silica_submit" };
+  /** Plain-text rendering of everything above. */
+  summary: string;
+  capabilities: { llm: boolean; write: string };
+}
+
+/** A proposed change to one fact, computed in code and turned into file edits by the store. */
+export interface ChangeSet {
+  store: string;
+  concept: string;
+  op: "update-fact" | "create-fact" | "create-concept";
+  fact: FactSpec;
+  /** The new locus value. */
+  value: string;
+  /** Source to add to `sources[]` and `x-silica.sources` (merge-only). */
+  source?: SourceRef & { recipe: SourceRecipe };
+  /** Frontmatter for a new concept (`op: create-concept`). */
+  newConcept?: { type: string; title: string; description?: string };
+  gapId?: string;
+  /** Contributor label. Allowed only under `attribution: credit`. */
+  contributor?: string;
+}
+
+/** Full new content of one file. `previous` is null when the file is created. */
+export interface FileEdit {
+  path: string;
+  previous: string | null;
+  next: string;
+}

@@ -7,3 +7,12 @@ docs/planning/
 
 # OS
 .DS_Store
+
+# Local agent worktrees and settings
+.claude/
+
+# Build and test output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo

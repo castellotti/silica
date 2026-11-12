@@ -1,28 +1,36 @@
 // Runtime validators for the deployment config (`silica.config.yaml`) and the store config
 // (`.silica/config.yaml`). They apply defaults and convert durations to milliseconds.
 
-import type {
-  AllowRule,
-  DeploymentConfig,
-  DirectoryEntry,
-  GithubCredentials,
-  StoreConfig,
-  StoreEntry,
+import {
+  type AllowRule,
+  ATTRIBUTIONS,
+  AUTOMERGES,
+  CONFIRMS,
+  type DeploymentConfig,
+  type DirectoryEntry,
+  GATES,
+  type GithubCredentials,
+  type StoreConfig,
+  type StoreEntry,
+  WRITE_MODES,
 } from "../config.ts";
 import {
   bool,
   type Ctx,
   duration,
-  int,
+  enumOf,
+  intIn,
   join,
   knownKeys,
-  list,
+  listOf,
+  matching,
   type Obj,
   obj,
-  oneOf,
   opt,
+  reportDuplicates,
   req,
   run,
+  section,
   str,
   type Validation,
 } from "./kit.ts";
@@ -34,24 +42,21 @@ const STORE_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TOKEN_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
+/** Keys that would hold a token's value; tokens are named by environment variable instead. */
+const TOKEN_VALUE_KEYS = ["token", "value", "secret"];
+
 export const DEFAULT_MAX_AGE = { file: 0, git: 5 * 60_000, http: 15 * 60_000 } as const;
 export const DEFAULT_DEADLINE_MS = 200_000;
 
-function host(ctx: Ctx, v: unknown, path: string): string | undefined {
-  return str(ctx, v, path, {
-    pattern: HOST,
-    patternHint: "a lowercase host name such as docs.example.com",
-  });
-}
+const host = matching(HOST, "a lowercase host name such as docs.example.com");
+const envName = matching(ENV_NAME, "an environment variable name such as SILICA_TOKEN");
 
-function envName(ctx: Ctx, v: unknown, path: string): string | undefined {
-  return str(ctx, v, path, {
-    pattern: ENV_NAME,
-    patternHint: "an environment variable name such as SILICA_TOKEN",
-  });
+/** An absolute URL path prefix for an http allow rule. */
+function pathPrefix(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = str(ctx, v, path, { pattern: /^\//, patternHint: "a path starting with '/'" });
+  if (s?.split("/").includes("..")) return ctx.error(path, "must not contain '..'");
+  return s;
 }
-
-const remote = checkLocation;
 
 /**
  * Config files are operator-controlled and security-relevant: a misspelled key must not
@@ -65,27 +70,13 @@ function strictKeys(ctx: Ctx, o: Obj, path: string, known: readonly string[]): v
 export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  const kind = req(ctx, o, "kind", path, (c, x, p) =>
-    oneOf(c, x, p, ["git", "http", "file"] as const),
-  );
-  const pathPrefix = (c: Ctx, x: unknown, p: string) => {
-    const s = str(c, x, p, { pattern: /^\//, patternHint: "a path starting with '/'" });
-    if (s?.split("/").includes("..")) return c.error(p, "must not contain '..'");
-    return s;
-  };
+  const kind = req(ctx, o, "kind", path, enumOf(["git", "http", "file"]));
   switch (kind) {
     case "git": {
       strictKeys(ctx, o, path, ["kind", "host", "repo", "path"]);
       const h = req(ctx, o, "host", path, host);
-      const repo = opt(
-        ctx,
-        o,
-        "repo",
-        path,
-        (c, x, p) => str(c, x, p, { pattern: REPO_GLOB, patternHint: "owner/name, '*' allowed" }),
-        undefined,
-      );
-      const p = opt(ctx, o, "path", path, checkRelativePath, undefined);
+      const repo = opt(ctx, o, "repo", path, matching(REPO_GLOB, "owner/name, '*' allowed"));
+      const p = opt(ctx, o, "path", path, checkRelativePath);
       if (h === undefined || !repo.ok || !p.ok) return undefined;
       const rule: AllowRule = { kind, host: h };
       if (repo.value !== undefined) rule.repo = repo.value;
@@ -95,7 +86,7 @@ export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | 
     case "http": {
       strictKeys(ctx, o, path, ["kind", "host", "path"]);
       const h = req(ctx, o, "host", path, host);
-      const p = opt(ctx, o, "path", path, pathPrefix, undefined);
+      const p = opt(ctx, o, "path", path, pathPrefix);
       if (h === undefined || !p.ok) return undefined;
       return p.value === undefined ? { kind, host: h } : { kind, host: h, path: p.value };
     }
@@ -110,107 +101,56 @@ export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | 
 }
 
 function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | undefined {
-  const o = v === undefined || v === null ? {} : obj(ctx, v, path);
+  const o = v === null ? {} : section(ctx, v, path);
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["format", "role", "title", "sources", "write", "research"]);
   const before = ctx.errors.length;
 
-  const format = opt(
-    ctx,
-    o,
-    "format",
-    path,
-    (c, x, p) => oneOf(c, x, p, ["okf", "obsidian"] as const),
-    "okf",
-  );
-  const role = opt(
-    ctx,
-    o,
-    "role",
-    path,
-    (c, x, p) => oneOf(c, x, p, ["store", "directory"] as const),
-    "store",
-  );
-  const title = opt(ctx, o, "title", path, str, undefined);
+  const format = opt(ctx, o, "format", path, enumOf(["okf", "obsidian"]), "okf");
+  const role = opt(ctx, o, "role", path, enumOf(["store", "directory"]), "store");
+  const title = opt(ctx, o, "title", path, str);
 
   const sp = join(path, "sources");
-  const so = o.sources === undefined ? {} : obj(ctx, o.sources, sp);
-  const ma = join(sp, "maxAge");
+  const so = section(ctx, o.sources, sp);
   let sources: StoreConfig["sources"] | undefined;
   if (so) {
     strictKeys(ctx, so, sp, ["allow", "maxAge", "allowRegexExtractor", "allowAttestedSubmissions"]);
-    const allow = opt(ctx, so, "allow", sp, (c, x, p) => list(c, x, p, checkAllowRule), []);
-    const mo = so.maxAge === undefined ? {} : obj(ctx, so.maxAge, ma);
+    const allow = opt(ctx, so, "allow", sp, listOf(checkAllowRule), []);
+    const ma = join(sp, "maxAge");
+    const mo = section(ctx, so.maxAge, ma);
     const maxAge: StoreConfig["sources"]["maxAge"] = { ...DEFAULT_MAX_AGE };
     if (mo) {
       strictKeys(ctx, mo, ma, ["file", "git", "http"]);
       for (const kind of ["file", "git", "http"] as const) {
-        const d = opt(ctx, mo, kind, ma, duration, DEFAULT_MAX_AGE[kind]);
-        maxAge[kind] = d.value;
+        maxAge[kind] = opt(ctx, mo, kind, ma, duration, DEFAULT_MAX_AGE[kind]).value;
       }
     }
-    const regex = opt(ctx, so, "allowRegexExtractor", sp, bool, false);
-    const attested = opt(ctx, so, "allowAttestedSubmissions", sp, bool, false);
     sources = {
       allow: allow.value,
       maxAge,
-      allowRegexExtractor: regex.value,
-      allowAttestedSubmissions: attested.value,
+      allowRegexExtractor: opt(ctx, so, "allowRegexExtractor", sp, bool, false).value,
+      allowAttestedSubmissions: opt(ctx, so, "allowAttestedSubmissions", sp, bool, false).value,
     };
   }
 
   const wp = join(path, "write");
-  const wo = o.write === undefined ? {} : obj(ctx, o.write, wp);
+  const wo = section(ctx, o.write, wp);
   let write: StoreConfig["write"] | undefined;
   if (wo) {
     strictKeys(ctx, wo, wp, ["mode", "attribution", "confirm", "automerge", "gate"]);
-    const mode = opt(
-      ctx,
-      wo,
-      "mode",
-      wp,
-      (c, x, p) => oneOf(c, x, p, ["bot", "local", "recipe", "disabled"] as const),
-      undefined,
-    );
-    const attribution = opt(
-      ctx,
-      wo,
-      "attribution",
-      wp,
-      (c, x, p) => oneOf(c, x, p, ["none", "credit"] as const),
-      "none",
-    );
-    const confirm = opt(
-      ctx,
-      wo,
-      "confirm",
-      wp,
-      (c, x, p) => oneOf(c, x, p, ["never", "interactive"] as const),
-      undefined,
-    );
-    const automerge = opt(
-      ctx,
-      wo,
-      "automerge",
-      wp,
-      (c, x, p) => oneOf(c, x, p, ["derived-only", "never"] as const),
-      "derived-only",
-    );
-    const gate = opt(
-      ctx,
-      wo,
-      "gate",
-      wp,
-      (c, x, p) => oneOf(c, x, p, ["manual", "reviewer", "ci"] as const),
-      "manual",
-    );
-    write = { attribution: attribution.value, automerge: automerge.value, gate: gate.value };
+    const mode = opt(ctx, wo, "mode", wp, enumOf(WRITE_MODES));
+    const confirm = opt(ctx, wo, "confirm", wp, enumOf(CONFIRMS));
+    write = {
+      attribution: opt(ctx, wo, "attribution", wp, enumOf(ATTRIBUTIONS), "none").value,
+      automerge: opt(ctx, wo, "automerge", wp, enumOf(AUTOMERGES), "derived-only").value,
+      gate: opt(ctx, wo, "gate", wp, enumOf(GATES), "manual").value,
+    };
     if (mode.value !== undefined) write.mode = mode.value;
     if (confirm.value !== undefined) write.confirm = confirm.value;
   }
 
   const rp = join(path, "research");
-  const ro = o.research === undefined ? {} : obj(ctx, o.research, rp);
+  const ro = section(ctx, o.research, rp);
   let research: StoreConfig["research"] | undefined;
   if (ro) {
     strictKeys(ctx, ro, rp, ["inline"]);
@@ -233,13 +173,11 @@ function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undef
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["id", "path", "remote", "branch", "refresh"]);
   const before = ctx.errors.length;
-  const id = req(ctx, o, "id", path, (c, x, p) =>
-    str(c, x, p, { pattern: STORE_ID, patternHint: "lowercase letters, digits and '-'" }),
-  );
-  const p = opt(ctx, o, "path", path, str, undefined);
-  const r = opt(ctx, o, "remote", path, remote, undefined);
-  const branch = opt(ctx, o, "branch", path, str, undefined);
-  const refresh = opt(ctx, o, "refresh", path, duration, undefined);
+  const id = req(ctx, o, "id", path, matching(STORE_ID, "lowercase letters, digits and '-'"));
+  const p = opt(ctx, o, "path", path, str);
+  const r = opt(ctx, o, "remote", path, checkLocation);
+  const branch = opt(ctx, o, "branch", path, str);
+  const refresh = opt(ctx, o, "refresh", path, duration);
   if (id === undefined || ctx.errors.length > before) return undefined;
   if (p.value === undefined && r.value === undefined)
     return ctx.error(path, "needs a path or a remote");
@@ -255,8 +193,8 @@ function checkDirectoryEntry(ctx: Ctx, v: unknown, path: string): DirectoryEntry
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["remote", "branch", "autoClone"]);
-  const r = req(ctx, o, "remote", path, remote);
-  const branch = opt(ctx, o, "branch", path, str, undefined);
+  const r = req(ctx, o, "remote", path, checkLocation);
+  const branch = opt(ctx, o, "branch", path, str);
   const autoClone = opt(ctx, o, "autoClone", path, bool, false);
   if (r === undefined || !branch.ok || !autoClone.ok) return undefined;
   const out: DirectoryEntry = { remote: r, autoClone: autoClone.value };
@@ -271,7 +209,7 @@ function checkToken(
 ): { label: string; env: string } | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  for (const key of ["token", "value", "secret"]) {
+  for (const key of TOKEN_VALUE_KEYS) {
     if (key in o) {
       ctx.error(
         join(path, key),
@@ -279,10 +217,8 @@ function checkToken(
       );
     }
   }
-  strictKeys(ctx, o, path, ["label", "env", "token", "value", "secret"]);
-  const label = req(ctx, o, "label", path, (c, x, p) =>
-    str(c, x, p, { pattern: TOKEN_LABEL, patternHint: "letters, digits, '.', '_', '-'" }),
-  );
+  strictKeys(ctx, o, path, ["label", "env", ...TOKEN_VALUE_KEYS]);
+  const label = req(ctx, o, "label", path, matching(TOKEN_LABEL, "letters, digits, '.', '_', '-'"));
   const env = req(ctx, o, "env", path, envName);
   if (label === undefined || env === undefined) return undefined;
   return { label, env };
@@ -325,44 +261,20 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   ]);
   const before = ctx.errors.length;
 
-  const stores = opt(ctx, o, "stores", path, (c, x, p) => list(c, x, p, checkStoreEntry), []);
-  const ids = new Set<string>();
-  stores.value.forEach((s, i) => {
-    if (ids.has(s.id))
-      ctx.error(
-        join(join(join(path, "stores"), i), "id"),
-        `duplicate store id ${JSON.stringify(s.id)}`,
-      );
-    ids.add(s.id);
-  });
-  const directories = opt(
-    ctx,
-    o,
-    "directories",
-    path,
-    (c, x, p) => list(c, x, p, checkDirectoryEntry),
-    [],
-  );
-  const state = opt(ctx, o, "state", path, str, undefined);
+  const stores = opt(ctx, o, "stores", path, listOf(checkStoreEntry), []);
+  reportDuplicates(ctx, stores.value, join(path, "stores"), "id", "store id");
+  const directories = opt(ctx, o, "directories", path, listOf(checkDirectoryEntry), []);
+  const state = opt(ctx, o, "state", path, str);
 
   const sp = join(path, "server");
-  const so = o.server === undefined ? {} : obj(ctx, o.server, sp);
+  const so = section(ctx, o.server, sp);
   let server: DeploymentConfig["server"] | undefined;
   if (so) {
     strictKeys(ctx, so, sp, ["bind", "port", "tokens"]);
     const bind = opt(ctx, so, "bind", sp, str, "127.0.0.1");
-    const port = opt(ctx, so, "port", sp, (c, x, p) => int(c, x, p, { min: 1, max: 65535 }), 8787);
-    const tokens = opt(ctx, so, "tokens", sp, (c, x, p) => list(c, x, p, checkToken), []);
-    const labels = new Set<string>();
-    tokens.value.forEach((t, i) => {
-      if (labels.has(t.label)) {
-        ctx.error(
-          join(join(join(sp, "tokens"), i), "label"),
-          `duplicate token label ${JSON.stringify(t.label)}`,
-        );
-      }
-      labels.add(t.label);
-    });
+    const port = opt(ctx, so, "port", sp, intIn({ min: 1, max: 65535 }), 8787);
+    const tokens = opt(ctx, so, "tokens", sp, listOf(checkToken), []);
+    reportDuplicates(ctx, tokens.value, join(sp, "tokens"), "label", "token label");
     server = { bind: bind.value, port: port.value, tokens: tokens.value };
   }
 
@@ -372,35 +284,27 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
     const eo = obj(ctx, o.egress, ep);
     if (eo) {
       strictKeys(ctx, eo, ep, ["allow"]);
-      egress = {
-        allow: opt(ctx, eo, "allow", ep, (c, x, p) => list(c, x, p, checkAllowRule), []).value,
-      };
+      egress = { allow: opt(ctx, eo, "allow", ep, listOf(checkAllowRule), []).value };
     }
   }
 
   const cp = join(path, "credentials");
-  const co = o.credentials === undefined ? {} : obj(ctx, o.credentials, cp);
+  const co = section(ctx, o.credentials, cp);
   const credentials: DeploymentConfig["credentials"] = {};
   if (co) {
     strictKeys(ctx, co, cp, ["github"]);
-    const github = opt(ctx, co, "github", cp, checkGithubCredentials, undefined);
+    const github = opt(ctx, co, "github", cp, checkGithubCredentials);
     if (github.value !== undefined) credentials.github = github.value;
   }
 
   const rp = join(path, "research");
-  const ro = o.research === undefined ? {} : obj(ctx, o.research, rp);
+  const ro = section(ctx, o.research, rp);
   let research: DeploymentConfig["research"] | undefined;
   if (ro) {
     strictKeys(ctx, ro, rp, ["adapter"]);
-    const adapter = opt(
-      ctx,
-      ro,
-      "adapter",
-      rp,
-      (c, x, p) => oneOf(c, x, p, ["none", "harness", "chat"] as const),
-      "none",
-    );
-    research = { adapter: adapter.value };
+    research = {
+      adapter: opt(ctx, ro, "adapter", rp, enumOf(["none", "harness", "chat"]), "none").value,
+    };
   }
 
   const deadlineMs = opt(
@@ -408,7 +312,7 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
     o,
     "deadlineMs",
     path,
-    (c, x, p) => int(c, x, p, { min: 1_000, max: 3_600_000 }),
+    intIn({ min: 1_000, max: 3_600_000 }),
     DEFAULT_DEADLINE_MS,
   );
 

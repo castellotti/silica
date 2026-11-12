@@ -12,6 +12,7 @@ import {
   validateXSilica,
 } from "@silica/core";
 import { describe, expect, it } from "vitest";
+import { expectError } from "./helpers.ts";
 
 const HEX = "a".repeat(64);
 
@@ -23,13 +24,6 @@ function expectRoundTrip<T>(validate: (v: unknown) => Validation<T>, value: unkn
   expect(first.value).toEqual(value);
   const second = validate(JSON.parse(JSON.stringify(first.value)));
   expect(second.ok && second.value).toEqual(first.value);
-}
-
-/** An invalid value must fail with an error at exactly `path` whose message contains `text`. */
-function expectError(result: Validation<unknown>, path: string, text: string): void {
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.errors).toContainEqual({ path, message: expect.stringContaining(text) });
 }
 
 const exampleXSilica = {

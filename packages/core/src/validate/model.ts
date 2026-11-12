@@ -1,10 +1,9 @@
 // Runtime validators for the fact model: `x-silica` v1 and verdicts.
 
-import { FACT_ID_PATTERN } from "../fact-key.ts";
+import { FACT_ID_HINT, FACT_ID_PATTERN } from "../fact-key.ts";
 import type {
   Attest,
   Extract,
-  FactMode,
   FactSpec,
   Level,
   Locus,
@@ -14,46 +13,28 @@ import type {
   Verdict,
   XSilica,
 } from "../model.ts";
-import { VERIFIED_LEVELS } from "../model.ts";
+import { FACT_MODES, LEVELS, PROBLEMS, VERIFIED_LEVELS } from "../model.ts";
 import {
   bool,
   type Ctx,
   datetime,
   describe,
-  int,
+  enumOf,
+  intIn,
+  isOneOf,
   join,
   knownKeys,
-  list,
+  listOf,
+  matching,
   obj,
-  oneOf,
   opt,
+  reportDuplicates,
   req,
   run,
+  section,
   str,
   type Validation,
 } from "./kit.ts";
-
-export const LEVELS: readonly Level[] = [
-  "re-derived",
-  "unchanged",
-  "terms-present",
-  "attested",
-  "unverified",
-];
-
-export const PROBLEMS: readonly Problem[] = [
-  "drifted",
-  "stale",
-  "expired",
-  "source-unreachable",
-  "source-not-allowed",
-  "no-source",
-  "extract-failed",
-  "not-covered",
-  "deadline",
-];
-
-export const FACT_MODES: readonly FactMode[] = ["derived", "pinned", "attested"];
 
 /** Longest regex extractor pattern accepted. */
 export const MAX_REGEX_PATTERN = 512;
@@ -63,6 +44,17 @@ export const XSILICA_VERSION = 1;
 
 const SOURCE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+const SOURCE_KINDS = ["file", "git", "http", "attested"] as const;
+const EXTRACT_KINDS = [
+  "whole",
+  "md-section",
+  "md-codeblock",
+  "json-pointer",
+  "text-between",
+  "regex",
+] as const;
+const LOCUS_FORMS = ["section", "field", "codeblock", "body"] as const;
 
 // Recipes and remotes hold locations only. These catch credentials pasted into them.
 
@@ -144,13 +136,19 @@ export function checkRelativePath(ctx: Ctx, v: unknown, path: string): string | 
   return s;
 }
 
+function httpUrl(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = checkLocation(ctx, v, path);
+  if (s !== undefined && !/^https?:\/\/[^\s/?#]+/i.test(s)) {
+    return ctx.error(path, "must be an http(s) URL");
+  }
+  return s;
+}
+
 export function checkSourceRecipe(ctx: Ctx, v: unknown, path: string): SourceRecipe | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   rejectCredentialKeys(ctx, o, path);
-  const kind = req(ctx, o, "kind", path, (c, x, p) =>
-    oneOf(c, x, p, ["file", "git", "http", "attested"] as const),
-  );
+  const kind = req(ctx, o, "kind", path, enumOf(SOURCE_KINDS));
   switch (kind) {
     case "file": {
       knownKeys(ctx, o, path, ["kind", "path"]);
@@ -160,7 +158,7 @@ export function checkSourceRecipe(ctx: Ctx, v: unknown, path: string): SourceRec
     case "git": {
       knownKeys(ctx, o, path, ["kind", "repo", "ref", "path"]);
       const repo = req(ctx, o, "repo", path, checkLocation);
-      const ref = opt(ctx, o, "ref", path, str, undefined);
+      const ref = opt(ctx, o, "ref", path, str);
       const p = req(ctx, o, "path", path, checkRelativePath);
       if (repo === undefined || p === undefined || !ref.ok) return undefined;
       return ref.value === undefined
@@ -169,13 +167,7 @@ export function checkSourceRecipe(ctx: Ctx, v: unknown, path: string): SourceRec
     }
     case "http": {
       knownKeys(ctx, o, path, ["kind", "url"]);
-      const url = req(ctx, o, "url", path, (c, x, p) => {
-        const s = checkLocation(c, x, p);
-        if (s !== undefined && !/^https?:\/\/[^\s/?#]+/i.test(s)) {
-          return c.error(p, "must be an http(s) URL");
-        }
-        return s;
-      });
+      const url = req(ctx, o, "url", path, httpUrl);
       return url === undefined ? undefined : { kind, url };
     }
     case "attested":
@@ -189,13 +181,14 @@ export function checkSourceRecipe(ctx: Ctx, v: unknown, path: string): SourceRec
 export function checkLocus(ctx: Ctx, v: unknown, path: string): Locus | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  const forms = ["section", "field", "codeblock", "body"].filter((k) => Object.hasOwn(o, k));
-  if (forms.length !== 1) {
+  const forms = LOCUS_FORMS.filter((k) => Object.hasOwn(o, k));
+  const form = forms[0];
+  if (forms.length !== 1 || form === undefined) {
     return ctx.error(path, "must have exactly one of section, field, codeblock, body");
   }
   knownKeys(ctx, o, path, forms);
-  const p = join(path, forms[0] as string);
-  switch (forms[0]) {
+  const p = join(path, form);
+  switch (form) {
     case "section": {
       const section = str(ctx, o.section, p);
       return section === undefined ? undefined : { section };
@@ -209,7 +202,7 @@ export function checkLocus(ctx: Ctx, v: unknown, path: string): Locus | undefine
       if (!cb) return undefined;
       knownKeys(ctx, cb, p, ["section", "index"]);
       const section = req(ctx, cb, "section", p, str);
-      const index = req(ctx, cb, "index", p, (c, x, q) => int(c, x, q, { min: 0 }));
+      const index = req(ctx, cb, "index", p, intIn({ min: 0 }));
       if (section === undefined || index === undefined) return undefined;
       return { codeblock: { section, index } };
     }
@@ -248,16 +241,7 @@ function regexFlags(ctx: Ctx, v: unknown, path: string): string | undefined {
 export function checkExtract(ctx: Ctx, v: unknown, path: string): Extract | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  const kind = req(ctx, o, "kind", path, (c, x, p) =>
-    oneOf(c, x, p, [
-      "whole",
-      "md-section",
-      "md-codeblock",
-      "json-pointer",
-      "text-between",
-      "regex",
-    ] as const),
-  );
+  const kind = req(ctx, o, "kind", path, enumOf(EXTRACT_KINDS));
   switch (kind) {
     case "whole":
       knownKeys(ctx, o, path, ["kind"]);
@@ -265,21 +249,14 @@ export function checkExtract(ctx: Ctx, v: unknown, path: string): Extract | unde
     case "md-section": {
       knownKeys(ctx, o, path, ["kind", "heading", "level"]);
       const heading = req(ctx, o, "heading", path, str);
-      const level = opt(
-        ctx,
-        o,
-        "level",
-        path,
-        (c, x, p) => int(c, x, p, { min: 1, max: 6 }),
-        undefined,
-      );
+      const level = opt(ctx, o, "level", path, intIn({ min: 1, max: 6 }));
       if (heading === undefined || !level.ok) return undefined;
       return level.value === undefined ? { kind, heading } : { kind, heading, level: level.value };
     }
     case "md-codeblock": {
       knownKeys(ctx, o, path, ["kind", "heading", "index"]);
       const heading = req(ctx, o, "heading", path, str);
-      const index = opt(ctx, o, "index", path, (c, x, p) => int(c, x, p, { min: 0 }), 0);
+      const index = opt(ctx, o, "index", path, intIn({ min: 0 }), 0);
       if (heading === undefined || !index.ok) return undefined;
       return { kind, heading, index: index.value };
     }
@@ -298,15 +275,8 @@ export function checkExtract(ctx: Ctx, v: unknown, path: string): Extract | unde
     case "regex": {
       knownKeys(ctx, o, path, ["kind", "pattern", "group", "flags"]);
       const pattern = req(ctx, o, "pattern", path, regexPattern);
-      const group = opt(
-        ctx,
-        o,
-        "group",
-        path,
-        (c, x, p) => int(c, x, p, { min: 0, max: 99 }),
-        undefined,
-      );
-      const flags = opt(ctx, o, "flags", path, regexFlags, undefined);
+      const group = opt(ctx, o, "group", path, intIn({ min: 0, max: 99 }));
+      const flags = opt(ctx, o, "flags", path, regexFlags);
       if (pattern === undefined || !group.ok || !flags.ok) return undefined;
       try {
         // Compile with the flags that will be used, since flags change what is valid (e.g. `u`).
@@ -331,10 +301,8 @@ export function checkPin(ctx: Ctx, v: unknown, path: string): Pin | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   knownKeys(ctx, o, path, ["sha256", "rev", "at"]);
-  const sha256 = req(ctx, o, "sha256", path, (c, x, p) =>
-    str(c, x, p, { pattern: SHA256_HEX, patternHint: "64 lowercase hex characters" }),
-  );
-  const rev = opt(ctx, o, "rev", path, str, undefined);
+  const sha256 = req(ctx, o, "sha256", path, matching(SHA256_HEX, "64 lowercase hex characters"));
+  const rev = opt(ctx, o, "rev", path, str);
   const at = req(ctx, o, "at", path, datetime);
   if (sha256 === undefined || at === undefined || !rev.ok) return undefined;
   return rev.value === undefined ? { sha256, at } : { sha256, rev: rev.value, at };
@@ -344,9 +312,7 @@ export function checkAttest(ctx: Ctx, v: unknown, path: string): Attest | undefi
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   knownKeys(ctx, o, path, ["by", "at", "expires"]);
-  const by = req(ctx, o, "by", path, (c, x, p) =>
-    str(c, x, p, { pattern: /^human:\S+$/, patternHint: "human:<id>" }),
-  );
+  const by = req(ctx, o, "by", path, matching(/^human:\S+$/, "human:<id>"));
   const at = req(ctx, o, "at", path, datetime);
   const expires = req(ctx, o, "expires", path, datetime);
   if (by === undefined || at === undefined || expires === undefined) return undefined;
@@ -361,22 +327,13 @@ export function checkFactSpec(ctx: Ctx, v: unknown, path: string): FactSpec | un
   if (!o) return undefined;
   knownKeys(ctx, o, path, ["id", "at", "source", "mode", "extract", "pin", "attest"]);
   const errorsBefore = ctx.errors.length;
-  const id = req(ctx, o, "id", path, (c, x, p) =>
-    str(c, x, p, { pattern: FACT_ID_PATTERN, patternHint: "[a-z0-9-]+" }),
-  );
+  const id = req(ctx, o, "id", path, matching(FACT_ID_PATTERN, FACT_ID_HINT));
   const at = req(ctx, o, "at", path, checkLocus);
-  const source = opt(
-    ctx,
-    o,
-    "source",
-    path,
-    (c, x, p) => str(c, x, p, { pattern: SOURCE_ID, patternHint: "a source id" }),
-    undefined,
-  );
-  const mode = opt(ctx, o, "mode", path, (c, x, p) => oneOf(c, x, p, FACT_MODES), undefined);
-  const extract = opt(ctx, o, "extract", path, checkExtract, undefined);
-  const pin = opt(ctx, o, "pin", path, checkPin, undefined);
-  const attest = opt(ctx, o, "attest", path, checkAttest, undefined);
+  const source = opt(ctx, o, "source", path, matching(SOURCE_ID, "a source id"));
+  const mode = opt(ctx, o, "mode", path, enumOf(FACT_MODES));
+  const extract = opt(ctx, o, "extract", path, checkExtract);
+  const pin = opt(ctx, o, "pin", path, checkPin);
+  const attest = opt(ctx, o, "attest", path, checkAttest);
   if (id === undefined || at === undefined || ctx.errors.length > errorsBefore) return undefined;
 
   const m = mode.value;
@@ -411,7 +368,7 @@ export function checkFactSpec(ctx: Ctx, v: unknown, path: string): FactSpec | un
 export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  const version = req(ctx, o, "v", path, (c, x, p) => int(c, x, p, { min: 1 }));
+  const version = req(ctx, o, "v", path, intIn({ min: 1 }));
   if (version === undefined) return undefined;
   if (version !== XSILICA_VERSION) {
     return ctx.error(
@@ -420,46 +377,37 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
     );
   }
   knownKeys(ctx, o, path, ["v", "sources", "facts"]);
+  const errorsBefore = ctx.errors.length;
 
   const sources: Record<string, SourceRecipe> = {};
-  let ok = true;
-  if (o.sources !== undefined) {
-    const so = obj(ctx, o.sources, join(path, "sources"));
-    if (!so) ok = false;
-    else {
-      for (const [id, recipe] of Object.entries(so)) {
-        const p = join(join(path, "sources"), id);
-        if (!SOURCE_ID.test(id)) {
-          ctx.error(
-            p,
-            "source id must start with a letter or digit and use only letters, digits, '.', '_', '-'",
-          );
-          ok = false;
-          continue;
-        }
-        const checked = checkSourceRecipe(ctx, recipe, p);
-        if (checked === undefined) ok = false;
-        else sources[id] = checked;
-      }
+  const sp = join(path, "sources");
+  for (const [id, recipe] of Object.entries(section(ctx, o.sources, sp) ?? {})) {
+    const p = join(sp, id);
+    if (!SOURCE_ID.test(id)) {
+      ctx.error(
+        p,
+        "source id must start with a letter or digit and use only letters, digits, '.', '_', '-'",
+      );
+      continue;
     }
+    const checked = checkSourceRecipe(ctx, recipe, p);
+    if (checked !== undefined) sources[id] = checked;
   }
 
-  const facts = opt(ctx, o, "facts", path, (c, x, p) => list(c, x, p, checkFactSpec), []);
-  if (!facts.ok || !ok) return undefined;
+  const facts = opt(ctx, o, "facts", path, listOf(checkFactSpec), []);
+  if (ctx.errors.length > errorsBefore) return undefined;
 
-  const seen = new Set<string>();
+  const fp = join(path, "facts");
+  reportDuplicates(ctx, facts.value, fp, "id", "fact id");
   facts.value.forEach((fact, i) => {
-    const p = join(join(path, "facts"), i);
-    if (seen.has(fact.id)) ctx.error(join(p, "id"), `duplicate fact id ${JSON.stringify(fact.id)}`);
-    seen.add(fact.id);
     if (fact.source !== undefined && !Object.hasOwn(sources, fact.source)) {
       ctx.warn(
-        join(p, "source"),
+        join(fp, i, "source"),
         `no recipe for source ${JSON.stringify(fact.source)} under sources`,
       );
     }
   });
-  if (ctx.errors.length > 0) return undefined;
+  if (ctx.errors.length > errorsBefore) return undefined;
   return { v: XSILICA_VERSION, sources, facts: facts.value };
 }
 
@@ -489,11 +437,11 @@ export function checkVerdict(ctx: Ctx, v: unknown, path: string): Verdict | unde
     "error",
   );
   const errorsBefore = ctx.errors.length;
-  const level = req(ctx, o, "level", path, (c, x, p) => oneOf(c, x, p, LEVELS));
+  const level = req(ctx, o, "level", path, enumOf(LEVELS));
   const verified = req(ctx, o, "verified", path, bool);
-  const problem = opt(ctx, o, "problem", path, (c, x, p) => oneOf(c, x, p, PROBLEMS), undefined);
+  const problem = opt(ctx, o, "problem", path, enumOf(PROBLEMS));
   const detail = req(ctx, o, "detail", path, str);
-  const source = opt(ctx, o, "source", path, checkVerdictSource, undefined);
+  const source = opt(ctx, o, "source", path, checkVerdictSource);
   const checkedAt = req(ctx, o, "checkedAt", path, datetime);
   const cached = req(ctx, o, "cached", path, bool);
   const missingTerms = opt(
@@ -501,17 +449,9 @@ export function checkVerdict(ctx: Ctx, v: unknown, path: string): Verdict | unde
     o,
     "missingTerms",
     path,
-    (c, x, p) => list(c, x, p, (c2, y, q) => str(c2, y, q)),
-    undefined,
+    listOf((c, x, p) => str(c, x, p)),
   );
-  const liveValue = opt(
-    ctx,
-    o,
-    "liveValue",
-    path,
-    (c, x, p) => str(c, x, p, { allowEmpty: true }),
-    undefined,
-  );
+  const liveValue = opt(ctx, o, "liveValue", path, (c, x, p) => str(c, x, p, { allowEmpty: true }));
   if (
     level === undefined ||
     verified === undefined ||
@@ -552,7 +492,7 @@ function checkVerdictSource(ctx: Ctx, v: unknown, path: string): Verdict["source
   knownKeys(ctx, o, path, ["id", "resource", "rev"], "error");
   const id = req(ctx, o, "id", path, str);
   const resource = req(ctx, o, "resource", path, str);
-  const rev = opt(ctx, o, "rev", path, str, undefined);
+  const rev = opt(ctx, o, "rev", path, str);
   if (id === undefined || resource === undefined || !rev.ok) return undefined;
   return rev.value === undefined ? { id, resource } : { id, resource, rev: rev.value };
 }
@@ -578,9 +518,9 @@ export function validateLocus(value: unknown, path = "at"): Validation<Locus> {
 }
 
 export function isLevel(v: unknown): v is Level {
-  return typeof v === "string" && (LEVELS as readonly string[]).includes(v);
+  return isOneOf(LEVELS, v);
 }
 
 export function isProblem(v: unknown): v is Problem {
-  return typeof v === "string" && (PROBLEMS as readonly string[]).includes(v);
+  return isOneOf(PROBLEMS, v);
 }

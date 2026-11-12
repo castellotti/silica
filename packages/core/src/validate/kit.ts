@@ -34,26 +34,31 @@ export class Ctx {
   }
 }
 
+/** Checks `v` at `path`, recording problems in `ctx`; undefined when invalid. */
+export type Checker<T> = (ctx: Ctx, v: unknown, path: string) => T | undefined;
+
 /** Runs a checker in a fresh context. */
-export function run<T>(
-  value: unknown,
-  path: string,
-  check: (ctx: Ctx, v: unknown, p: string) => T | undefined,
-): Validation<T> {
+export function run<T>(value: unknown, path: string, check: Checker<T>): Validation<T> {
   const ctx = new Ctx();
   return ctx.result(check(ctx, value, path));
 }
 
-export function join(path: string, key: string | number): string {
-  if (typeof key === "number") return `${path}[${key}]`;
-  const segment = /^[A-Za-z_][\w-]*$/.test(key) ? key : JSON.stringify(key);
-  if (path === "") return segment.startsWith('"') ? `[${segment}]` : segment;
-  return segment.startsWith('"') ? `${path}[${segment}]` : `${path}.${segment}`;
+const PLAIN_KEY = /^[A-Za-z_][\w-]*$/;
+
+/** Appends keys to a path: `join("a", "b", 2, "c d")` is `a.b[2]["c d"]`. */
+export function join(path: string, ...keys: Array<string | number>): string {
+  let out = path;
+  for (const key of keys) {
+    if (typeof key === "number") out = `${out}[${key}]`;
+    else if (!PLAIN_KEY.test(key)) out = `${out}[${JSON.stringify(key)}]`;
+    else out = out === "" ? key : `${out}.${key}`;
+  }
+  return out;
 }
 
 export type Obj = Record<string, unknown>;
 
-export function isObj(v: unknown): v is Obj {
+function isObj(v: unknown): v is Obj {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
@@ -67,6 +72,11 @@ export function describe(v: unknown): string {
 export function obj(ctx: Ctx, v: unknown, path: string): Obj | undefined {
   if (isObj(v)) return v;
   return ctx.error(path, `expected a mapping, got ${describe(v)}`);
+}
+
+/** An optional nested mapping: absent reads as `{}`; undefined only when present and invalid. */
+export function section(ctx: Ctx, v: unknown, path: string): Obj | undefined {
+  return v === undefined ? {} : obj(ctx, v, path);
 }
 
 /** Reports keys not in `known`, as warnings (consume tolerantly) or errors. */
@@ -108,14 +118,28 @@ export function str(ctx: Ctx, v: unknown, path: string, opts: StrOpts = {}): str
   return v;
 }
 
+/** A checker for strings matching `pattern`, described by `hint` in errors. */
+export function matching(pattern: RegExp, hint: string): Checker<string> {
+  return (ctx, v, path) => str(ctx, v, path, { pattern, patternHint: hint });
+}
+
+export function isOneOf<T extends string>(values: readonly T[], v: unknown): v is T {
+  return typeof v === "string" && (values as readonly string[]).includes(v);
+}
+
 export function oneOf<const T extends string>(
   ctx: Ctx,
   v: unknown,
   path: string,
   values: readonly T[],
 ): T | undefined {
-  if (typeof v === "string" && (values as readonly string[]).includes(v)) return v as T;
+  if (isOneOf(values, v)) return v;
   return ctx.error(path, `must be one of ${values.join(", ")}; got ${describe(v)}`);
+}
+
+/** A checker accepting only `values`. */
+export function enumOf<const T extends string>(values: readonly T[]): Checker<T> {
+  return (ctx, v, path) => oneOf(ctx, v, path, values);
 }
 
 export function bool(ctx: Ctx, v: unknown, path: string): boolean | undefined {
@@ -139,12 +163,12 @@ export function int(
   return v;
 }
 
-export function list<T>(
-  ctx: Ctx,
-  v: unknown,
-  path: string,
-  item: (ctx: Ctx, v: unknown, path: string) => T | undefined,
-): T[] | undefined {
+/** A checker for integers within `range`. */
+export function intIn(range: { min?: number; max?: number }): Checker<number> {
+  return (ctx, v, path) => int(ctx, v, path, range);
+}
+
+export function list<T>(ctx: Ctx, v: unknown, path: string, item: Checker<T>): T[] | undefined {
   if (!Array.isArray(v)) return ctx.error(path, `expected a list, got ${describe(v)}`);
   const out: T[] = [];
   let failed = false;
@@ -156,21 +180,45 @@ export function list<T>(
   return failed ? undefined : out;
 }
 
+/** A checker for lists whose items all pass `item`. */
+export function listOf<T>(item: Checker<T>): Checker<T[]> {
+  return (ctx, v, path) => list(ctx, v, path, item);
+}
+
+/** Reports each item whose `field` repeats an earlier item's, at `listPath[i].field`. */
+export function reportDuplicates<T, K extends keyof T & string>(
+  ctx: Ctx,
+  items: readonly T[],
+  listPath: string,
+  field: K,
+  noun: string,
+): void {
+  const seen = new Set<T[K]>();
+  items.forEach((item, i) => {
+    const value = item[field];
+    if (seen.has(value)) {
+      ctx.error(join(listPath, i, field), `duplicate ${noun} ${JSON.stringify(value)}`);
+    }
+    seen.add(value);
+  });
+}
+
 /**
- * Reads an optional key: returns `fallback` when absent, otherwise the checked value.
- * `ok` is false when the key was present but invalid.
+ * Reads an optional key: returns `fallback` (default undefined) when absent, otherwise the
+ * checked value. `ok` is false when the key was present but invalid.
  */
-export function opt<T, F extends T | undefined>(
+export function opt<T, F extends T | undefined = undefined>(
   ctx: Ctx,
   o: Obj,
   key: string,
   path: string,
-  check: (ctx: Ctx, v: unknown, path: string) => T | undefined,
-  fallback: F,
+  check: Checker<T>,
+  fallback?: F,
 ): { ok: boolean; value: T | F } {
-  if (!(key in o) || o[key] === undefined) return { ok: true, value: fallback };
+  const absent = fallback as F;
+  if (!(key in o) || o[key] === undefined) return { ok: true, value: absent };
   const value = check(ctx, o[key], join(path, key));
-  return value === undefined ? { ok: false, value: fallback } : { ok: true, value };
+  return value === undefined ? { ok: false, value: absent } : { ok: true, value };
 }
 
 /** Reads a required key. */
@@ -179,7 +227,7 @@ export function req<T>(
   o: Obj,
   key: string,
   path: string,
-  check: (ctx: Ctx, v: unknown, path: string) => T | undefined,
+  check: Checker<T>,
 ): T | undefined {
   if (!(key in o) || o[key] === undefined) return ctx.error(join(path, key), "is required");
   return check(ctx, o[key], join(path, key));

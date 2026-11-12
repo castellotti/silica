@@ -1,4 +1,5 @@
-// Configuration shapes after validation (defaults applied, durations in milliseconds).
+// Configuration shapes after validation (defaults applied, durations in milliseconds), and the
+// allowed values of each enumerated setting (the types derive from them).
 
 /** One allowlist entry. A source is permitted only if both the store and the deployment allow it. */
 export type AllowRule =
@@ -6,11 +7,17 @@ export type AllowRule =
   | { kind: "http"; host: string; path?: string }
   | { kind: "file"; path: string };
 
-export type WriteMode = "bot" | "local" | "recipe" | "disabled";
-export type Attribution = "none" | "credit";
-export type Confirm = "never" | "interactive";
-export type Automerge = "derived-only" | "never";
-export type Gate = "manual" | "reviewer" | "ci";
+export const WRITE_MODES = ["bot", "local", "recipe", "disabled"] as const;
+export const ATTRIBUTIONS = ["none", "credit"] as const;
+export const CONFIRMS = ["never", "interactive"] as const;
+export const AUTOMERGES = ["derived-only", "never"] as const;
+export const GATES = ["manual", "reviewer", "ci"] as const;
+
+export type WriteMode = (typeof WRITE_MODES)[number];
+export type Attribution = (typeof ATTRIBUTIONS)[number];
+export type Confirm = (typeof CONFIRMS)[number];
+export type Automerge = (typeof AUTOMERGES)[number];
+export type Gate = (typeof GATES)[number];
 
 /** `.silica/config.yaml` in a store repository. */
 export interface StoreConfig {

@@ -37,8 +37,10 @@ export type Extract =
   | { kind: "text-between"; start: string; end: string }
   | { kind: "regex"; pattern: string; group?: number; flags?: string };
 
+export const FACT_MODES = ["derived", "pinned", "attested"] as const;
+
 /** The strongest check a fact supports. */
-export type FactMode = "derived" | "pinned" | "attested";
+export type FactMode = (typeof FACT_MODES)[number];
 
 /** Hash of the normalised extracted source region at the last successful check. */
 export interface Pin {
@@ -99,21 +101,32 @@ export interface Fact {
   attest?: Attest;
 }
 
-export type Level = "re-derived" | "unchanged" | "terms-present" | "attested" | "unverified";
+export const LEVELS = [
+  "re-derived",
+  "unchanged",
+  "terms-present",
+  "attested",
+  "unverified",
+] as const;
+
+export type Level = (typeof LEVELS)[number];
 
 /** Levels that count as verified. */
 export const VERIFIED_LEVELS: readonly Level[] = ["re-derived", "unchanged"];
 
-export type Problem =
-  | "drifted"
-  | "stale"
-  | "expired"
-  | "source-unreachable"
-  | "source-not-allowed"
-  | "no-source"
-  | "extract-failed"
-  | "not-covered"
-  | "deadline";
+export const PROBLEMS = [
+  "drifted",
+  "stale",
+  "expired",
+  "source-unreachable",
+  "source-not-allowed",
+  "no-source",
+  "extract-failed",
+  "not-covered",
+  "deadline",
+] as const;
+
+export type Problem = (typeof PROBLEMS)[number];
 
 /** The result of checking one fact on one call. */
 export interface Verdict {

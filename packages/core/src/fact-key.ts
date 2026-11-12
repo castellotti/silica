@@ -3,6 +3,9 @@ import type { FactKey } from "./model.ts";
 /** Fact ids: lowercase letters, digits and hyphens. Assigned at creation, never positional. */
 export const FACT_ID_PATTERN = /^[a-z0-9-]+$/;
 
+/** Human-readable form of {@link FACT_ID_PATTERN}, for error messages. */
+export const FACT_ID_HINT = "[a-z0-9-]+";
+
 /**
  * Checks a concept id: a bundle-relative path without `.md`, using `/` separators.
  * Returns a reason when invalid, undefined when valid.
@@ -25,12 +28,19 @@ export function isFactId(id: string): boolean {
   return FACT_ID_PATTERN.test(id);
 }
 
-export function formatFactKey(concept: string, fact: string): FactKey {
+/** Why `concept#fact` is not a valid fact key, or undefined when it is. */
+function factKeyProblem(concept: string, fact: string): string | undefined {
   const problem = conceptIdProblem(concept);
-  if (problem !== undefined)
-    throw new Error(`Invalid concept id ${JSON.stringify(concept)}: ${problem}`);
-  if (!isFactId(fact))
-    throw new Error(`Invalid fact id ${JSON.stringify(fact)}: must match [a-z0-9-]+`);
+  if (problem !== undefined) return `concept id ${problem}`;
+  if (!isFactId(fact)) return `fact id must match ${FACT_ID_HINT}`;
+  return undefined;
+}
+
+export function formatFactKey(concept: string, fact: string): FactKey {
+  const problem = factKeyProblem(concept, fact);
+  if (problem !== undefined) {
+    throw new Error(`Invalid fact key ${JSON.stringify(`${concept}#${fact}`)}: ${problem}`);
+  }
   return `${concept}#${fact}`;
 }
 
@@ -43,10 +53,9 @@ export function parseFactKey(key: string): ParsedFactKey {
   if (hash === -1) return { ok: false, error: "missing '#' between concept id and fact id" };
   const concept = key.slice(0, hash);
   const fact = key.slice(hash + 1);
-  const problem = conceptIdProblem(concept);
-  if (problem !== undefined) return { ok: false, error: `concept id ${problem}` };
-  if (!isFactId(fact)) return { ok: false, error: "fact id must match [a-z0-9-]+" };
-  return { ok: true, concept, fact, key: `${concept}#${fact}` };
+  const problem = factKeyProblem(concept, fact);
+  if (problem !== undefined) return { ok: false, error: problem };
+  return { ok: true, concept, fact, key: key as FactKey };
 }
 
 export function isFactKey(value: unknown): value is FactKey {

@@ -7,13 +7,19 @@ import { sha256Hex } from "./hash.ts";
  * first line is kept (it matters in code). Idempotent.
  */
 export function normalise(text: string): string {
-  return text
-    .normalize("NFC")
-    .replace(/\r\n?/g, "\n")
-    .replace(/[^\S\n]+(?=\n|$)/g, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/^\n+/, "")
-    .replace(/\n+$/, "");
+  return (
+    text
+      .normalize("NFC")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      // Per line, so long whitespace runs cost linear time (a regex with a lookahead is quadratic).
+      // `trimEnd` strips exactly what `\s` matches, and no line holds a `\n`.
+      .map((line) => line.trimEnd())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      // Runs are at most two newlines here, so the anchored trim stays cheap.
+      .replace(/^\n+|\n+$/g, "")
+  );
 }
 
 /** SHA-256 (lowercase hex) of the normalised text. */

@@ -105,11 +105,19 @@ function keySegments(key: string): string[] {
   return [...parts, parts.join("")];
 }
 
-/** Record kinds whose strings (keys and values) are scanned for addresses. */
-const SCANNED_KINDS: ReadonlySet<RecordKind> = new Set(["gap", "counter", "ledger", "log"]);
-
-/** Record kinds that may only hold dates, never times. */
-const DATE_ONLY_KINDS: ReadonlySet<RecordKind> = new Set(["gap", "counter"]);
+/**
+ * Per-kind policy. `scanned`: all strings (keys and values) are scanned for addresses, not only
+ * identity fields; false only where source text lives. `dateOnly`: may hold dates, never times.
+ * Typed as a full record so a new kind cannot be added without deciding its policy.
+ */
+const POLICY: Readonly<Record<RecordKind, { scanned: boolean; dateOnly: boolean }>> = {
+  gap: { scanned: true, dateOnly: true },
+  counter: { scanned: true, dateOnly: true },
+  cache: { scanned: false, dateOnly: false },
+  ledger: { scanned: true, dateOnly: false },
+  change: { scanned: false, dateOnly: false },
+  log: { scanned: true, dateOnly: false },
+};
 
 /** A time of day anywhere in a string (`10:30`, `2026-11-11T10:30`, `2026-11-11 10:30:00`). */
 const TIME_OF_DAY = /\d{1,2}:\d{2}/;
@@ -126,8 +134,7 @@ export function checkRecordPrivacy(
 ): PrivacyViolation[] {
   const out: PrivacyViolation[] = [];
   const seen = new Set<object>();
-  const dateOnly = DATE_ONLY_KINDS.has(kind);
-  const scanned = SCANNED_KINDS.has(kind);
+  const { dateOnly, scanned } = POLICY[kind];
   const subDay = (where: string): void => {
     out.push({ where, rule: "sub-day-timestamp", message: `${kind} records may hold dates only` });
   };
@@ -135,7 +142,7 @@ export function checkRecordPrivacy(
   const checkString = (text: string, where: string, identity: boolean): void => {
     if (dateOnly && TIME_OF_DAY.test(text)) subDay(where);
     // Identity fields are scanned in every kind; other strings only where no source text lives.
-    if (scanned || identity) out.push(...addressViolations(text, where));
+    if (scanned || identity) addressViolations(text, where, out);
   };
 
   // `timeKey`: the nearest enclosing object key names a time (array elements inherit it).
@@ -208,8 +215,9 @@ export function checkRecordPrivacy(
 }
 
 // Local part, then a domain that starts with a letter (so `pkg@1.2.3` is not an address).
-// No top-level domain is required, so `root@localhost` is caught.
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*/;
+// No top-level domain is required, so `root@localhost` is caught. The lookbehind starts matching
+// only at the beginning of a local-part run: same result, but linear rather than quadratic time.
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*/;
 const OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
 const IPV4 = new RegExp(`(?<![\\w.])(?:${OCTET}\\.){3}${OCTET}(?![\\w]|\\.\\d)`);
 const IPV6_CANDIDATE = /(?<![\w:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w:])/g;
@@ -224,17 +232,24 @@ function isIPv6(s: string): boolean {
   return halves.length === 2 ? parts.length < 8 : parts.length === 8;
 }
 
-function addressViolations(text: string, where: string): PrivacyViolation[] {
-  const out: PrivacyViolation[] = [];
-  if (EMAIL.test(text)) out.push({ where, rule: "email", message: "contains an email address" });
-  if (IPV4.test(text) || (text.match(IPV6_CANDIDATE) ?? []).some(isIPv6)) {
-    out.push({ where, rule: "ip-address", message: "contains an IP address" });
+/** Appends to `out` any email or IP address found in `text`. */
+function addressViolations(text: string, where: string, out: PrivacyViolation[]): void {
+  // The `includes` guards skip regexes that cannot match: each address form needs that character.
+  if (text.includes("@") && EMAIL.test(text)) {
+    out.push({ where, rule: "email", message: "contains an email address" });
   }
-  return out;
+  const ip =
+    (text.includes(".") && IPV4.test(text)) ||
+    (text.includes(":") && (text.match(IPV6_CANDIDATE) ?? []).some(isIPv6));
+  if (ip) out.push({ where, rule: "ip-address", message: "contains an IP address" });
 }
 
-/** `name:` or `name=` labels in text; each name is checked with the same rules as record keys. */
-const LABEL = /([A-Za-z][\w-]*)\s*[:=]/g;
+/**
+ * `name:` or `name=` labels in text; each name is checked with the same rules as record keys.
+ * A match never starts right after a letter (that start would already have been tried and
+ * failed), so the lookbehind changes no result but avoids rescanning long words.
+ */
+const LABEL = /(?<![A-Za-z])([A-Za-z][\w-]*)\s*[:=]/g;
 /** Any `Something-by:` trailer, e.g. Signed-off-by, Co-authored-by, Tested-by. */
 const IDENTITY_TRAILER = /^\s*[A-Za-z]+(?:-[A-Za-z]+)*-by\s*:/i;
 
@@ -247,7 +262,7 @@ export function checkTextPrivacy(
   const out: PrivacyViolation[] = [];
   text.split(/\r\n|\r|\n/).forEach((line, i) => {
     const where = `line ${i + 1}`;
-    out.push(...addressViolations(line, where));
+    addressViolations(line, where, out);
     for (const [, name] of line.matchAll(LABEL)) {
       if (name !== undefined && keySegments(name).some((s) => FORBIDDEN_SEGMENTS.has(s))) {
         out.push({

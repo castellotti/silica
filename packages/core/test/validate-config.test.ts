@@ -1,16 +1,6 @@
-import {
-  parseDuration,
-  type Validation,
-  validateDeploymentConfig,
-  validateStoreConfig,
-} from "@silica/core";
+import { parseDuration, validateDeploymentConfig, validateStoreConfig } from "@silica/core";
 import { describe, expect, it } from "vitest";
-
-function expectError(result: Validation<unknown>, path: string, text: string): void {
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.errors).toContainEqual({ path, message: expect.stringContaining(text) });
-}
+import { expectError } from "./helpers.ts";
 
 describe("durations", () => {
   it.each([

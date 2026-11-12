@@ -1,7 +1,7 @@
 /** Name of this package, as published. */
 export const PACKAGE_NAME = "@silica/core";
 
-export type * from "./config.ts";
+export * from "./config.ts";
 export * from "./fact-key.ts";
 export { sha256, sha256Hex, utf8Encode } from "./hash.ts";
 export * from "./model.ts";
@@ -22,12 +22,9 @@ export {
   type Validation,
 } from "./validate/kit.ts";
 export {
-  FACT_MODES,
   isLevel,
   isProblem,
-  LEVELS,
   MAX_REGEX_PATTERN,
-  PROBLEMS,
   validateExtract,
   validateFactSpec,
   validateLocus,

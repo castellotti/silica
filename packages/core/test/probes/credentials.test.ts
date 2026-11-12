@@ -1,19 +1,13 @@
 // Adversarial probes: credentials and unsafe locations must never be accepted into a recipe.
 import {
   parseFactKey,
-  type Validation,
   validateExtract,
   validateLocus,
   validateSourceRecipe,
   validateXSilica,
 } from "@silica/core";
 import { describe, expect, it } from "vitest";
-
-function expectError(result: Validation<unknown>, path: string, text: string): void {
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.errors).toContainEqual({ path, message: expect.stringContaining(text) });
-}
+import { expectError } from "../helpers.ts";
 
 const http = (url: string) => validateSourceRecipe({ kind: "http", url });
 

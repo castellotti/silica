@@ -24,6 +24,8 @@ const SOURCE = md(
 );
 const REGION = "Requires Node.js 22.19.0. Listens on port 8787.";
 const REPO = "https://github.com/example-org/service-a";
+/** A pin with no revision whose hash matches no region. */
+const MISMATCHED_PIN = { sha256: "0".repeat(64), at: "2026-11-01T00:00:00Z" };
 
 let clock: TestClock;
 let fetcher: FakeFetcher;
@@ -66,7 +68,7 @@ function repin(f: Fact): Fact {
   return {
     ...f,
     pin: {
-      ...(f.pin ?? { sha256: "0".repeat(64), at: "2026-11-01T00:00:00Z" }),
+      ...(f.pin ?? MISMATCHED_PIN),
       fact: factFingerprint(f) as string,
     },
   };
@@ -279,9 +281,7 @@ describe("4. cache", () => {
     if (name === "a fetcher refusal") {
       fetcher.onFetch = async () => ({ ok: false, reason: "not-allowed", detail: "private" });
     }
-    await verify(
-      repin(fact({ ...over, pin: { sha256: "0".repeat(64), at: "2026-11-01T00:00:00Z" } })),
-    );
+    await verify(repin(fact({ ...over, pin: MISMATCHED_PIN })));
     expect(state.entries.size).toBe(0);
   });
 
@@ -353,7 +353,7 @@ describe("5. probe", () => {
   });
 
   it("skips the probe without a pinned revision", async () => {
-    await verify(fact({ pin: { sha256: "0".repeat(64), at: "2026-11-01T00:00:00Z" } }));
+    await verify(fact({ pin: MISMATCHED_PIN }));
     expect(fetcher.probes).toBe(0);
   });
 
@@ -412,7 +412,7 @@ describe("6. fetch, extract and compare", () => {
       fact({
         mode: "pinned",
         value,
-        pin: { sha256: "0".repeat(64), rev: "rev-1", at: "2026-11-01T00:00:00Z" },
+        pin: { ...MISMATCHED_PIN, rev: "rev-1" },
       });
 
     it("all terms present: terms-present / stale, not verified, with the caveat", async () => {

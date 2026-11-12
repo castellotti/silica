@@ -66,10 +66,13 @@ export function factFingerprint(
   return text === undefined ? undefined : sha256Hex(text);
 }
 
-/** Fingerprint for the verdict cache: the fact, its pin and the provenance shown in verdicts. */
-function cacheFingerprint(fact: Fact): string | undefined {
+/**
+ * Fingerprint for the verdict cache: the fact (its {@link factFingerprint}), its pin and the
+ * provenance shown in verdicts.
+ */
+function cacheFingerprint(fact: Fact, factPrint: string | undefined): string | undefined {
   const text = canonicalValue({
-    fact: factFingerprint(fact) ?? null,
+    fact: factPrint ?? null,
     pin: fact.pin ?? null,
     sourceId: fact.sourceId ?? null,
     sourceRef: fact.sourceRef ?? null,
@@ -82,6 +85,8 @@ interface Run {
   deps: VerifyDeps;
   deadline: Deadline;
   checkedAt: string;
+  /** {@link factFingerprint} of the fact. */
+  factPrint: string | undefined;
   /** Throws {@link DeadlineReached} once the deadline has passed. */
   step: () => void;
 }
@@ -206,12 +211,17 @@ async function ladder(
   }
 
   // 4. Cache.
-  const fingerprint = cacheFingerprint(fact);
+  const factPrint = factFingerprint(fact);
+  const fingerprint = cacheFingerprint(fact, factPrint);
   const cached = await readCache(fact, recipe, deps, fingerprint);
   step();
   if (cached) return cached;
 
-  const result = await check({ fact, deps, deadline, checkedAt, step }, fact.value, recipe);
+  const result = await check(
+    { fact, deps, deadline, checkedAt, factPrint, step },
+    fact.value,
+    recipe,
+  );
   if (fingerprint !== undefined && !(result.problem && TRANSIENT.has(result.problem))) {
     writeCache(fact, deps, { verdict: result, at: checkedAt, fact: fingerprint });
   }
@@ -223,7 +233,7 @@ async function check(
   value: string,
   recipe: Exclude<SourceRecipe, { kind: "attested" }>,
 ): Promise<Verdict> {
-  const { fact, deps, deadline, checkedAt, step } = run;
+  const { fact, deps, deadline, checkedAt, factPrint, step } = run;
   const fetcher = deps.fetchers[recipe.kind];
   const base = sourceOf(fact);
   if (!fetcher || fetcher.kind !== recipe.kind) {
@@ -248,7 +258,7 @@ async function check(
   // The pin speaks for this fact only if the value, recipe, extractor and mode are those it was
   // made for; otherwise an edit would pass as unchanged without its text being compared.
   const pin = fact.pin;
-  const pinHolds = pin?.fact !== undefined && pin.fact === factFingerprint(fact);
+  const pinHolds = pin?.fact !== undefined && pin.fact === factPrint;
 
   // 5. Probe: an unmoved revision means the source has not changed since the pin.
   if (pin?.rev !== undefined && pinHolds) {

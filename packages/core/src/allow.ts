@@ -28,13 +28,12 @@ export function isAllowedBy(recipe: SourceRecipe, rules: readonly AllowRule[]): 
   switch (recipe.kind) {
     case "git": {
       const repo = parseGitRepo(recipe.repo);
-      const repoPort = repo?.defaultPort ?? "";
       const path = splitRelativePath(recipe.path);
       if (!repo || !path) return false;
       return rules.some(
         (r) =>
           r.kind === "git" &&
-          hostMatches(r.host, repo.host, repo.port, repoPort) &&
+          hostMatches(r.host, repo.host, repo.port, repo.defaultPort) &&
           (r.repo === undefined || repoMatches(r.repo, repo.owner, repo.name)) &&
           (r.path === undefined || segmentsUnder(path, splitRelativePath(r.path))),
       );
@@ -222,7 +221,7 @@ function splitRelativePath(path: string): Segments | undefined {
  * Undefined if it contains `..`, `\`, a control character or a drive letter, or is empty.
  */
 function splitFilePath(path: string): Segments | undefined {
-  if (path === "" || /[\\]/.test(path) || hasControlChar(path, true) || /^[A-Za-z]:/.test(path)) {
+  if (path === "" || path.includes("\\") || hasControlChar(path, true) || /^[A-Za-z]:/.test(path)) {
     return undefined;
   }
   const absolute = path.startsWith("/");

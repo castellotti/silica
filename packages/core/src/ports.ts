@@ -140,10 +140,10 @@ export interface LedgerEntry {
   expires: string;
 }
 
-/** Deployment-local state (not in git). See the state-file package for the JSON implementation. */
 /**
- * Deployment-local state (not in git). Calls should return promptly: core has no timers, so the
- * verifier cannot bound a hung `getVerdict` (it does not wait for `putVerdict`).
+ * Deployment-local state (not in git). See the state-file package for the JSON implementation.
+ * Calls should return promptly: core has no timers, so the verifier cannot bound a hung
+ * `getVerdict` (it does not wait for `putVerdict`).
  */
 export interface StateStore {
   getVerdict(

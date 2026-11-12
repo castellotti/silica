@@ -35,6 +35,7 @@ function main(): void {
     process.exitCode = 2;
     return;
   }
+  const remove = args.includes("--remove");
   const dir = hooksDir();
   if (dir === undefined) {
     console.error("Not inside a git repository, or git is not on PATH; no hook installed.");
@@ -45,7 +46,7 @@ function main(): void {
   const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined;
   const ours = existing?.includes(MARKER) ?? false;
 
-  if (args.includes("--remove")) {
+  if (remove) {
     if (ours) {
       rmSync(file);
       console.log(`Removed ${file}`);

@@ -5,8 +5,6 @@ import { join } from "node:path";
 import {
   type Clock,
   type DeploymentConfig,
-  type FetchedKind,
-  type Fetcher,
   type LookupRequest,
   type LookupResult,
   type LookupStore,
@@ -113,6 +111,12 @@ class StoreRuntime {
     return { adapter: view, config, fetchers: this.#fetchers.fetchers };
   }
 
+  /** The refresh interval of a managed store, if it has one. */
+  get refreshMs(): number | undefined {
+    const ms = this.#entry.refresh;
+    return this.status.managed && ms !== undefined && ms > 0 ? ms : undefined;
+  }
+
   /** Clones a managed store if needed. */
   async prepare(): Promise<void> {
     if (!this.status.managed || this.#entry.remote === undefined) return;
@@ -166,7 +170,7 @@ export class Engine {
         ...(settings.resolve ? { resolve: settings.resolve } : {}),
         ...(settings.addressAllowed ? { addressAllowed: settings.addressAllowed } : {}),
       };
-      const fetchers: Partial<Record<FetchedKind, Fetcher>> = {
+      return {
         file: new FileFetcher({ ...allow, base: root }),
         git: new GitFetcher({
           ...allow,
@@ -181,7 +185,6 @@ export class Engine {
           ...(settings.ca ? { ca: settings.ca } : {}),
         }),
       };
-      return fetchers;
     };
     this.#stores = options.config.stores.map(
       (entry) =>
@@ -196,16 +199,12 @@ export class Engine {
   static async start(options: EngineOptions): Promise<Engine> {
     const engine = new Engine(options);
     await Promise.all(engine.#stores.map((s) => s.refresh(engine.#clock)));
-    for (const [i, entry] of options.config.stores.entries()) {
-      const store = engine.#stores[i] as StoreRuntime;
-      if (store.status.managed && entry.refresh !== undefined && entry.refresh > 0) {
-        const timer = setInterval(
-          () => void store.refresh(engine.#clock),
-          refreshDelay(entry.refresh),
-        );
-        timer.unref();
-        engine.#timers.push(timer);
-      }
+    for (const store of engine.#stores) {
+      const ms = store.refreshMs;
+      if (ms === undefined) continue;
+      const timer = setInterval(() => void store.refresh(engine.#clock), refreshDelay(ms));
+      timer.unref();
+      engine.#timers.push(timer);
     }
     return engine;
   }
@@ -221,7 +220,7 @@ export class Engine {
     return lookup(
       request,
       {
-        stores: [await store.lookupStore()],
+        store: await store.lookupStore(),
         ...(egress ? { egress } : {}),
         state: this.state,
         clock: this.#clock,

@@ -157,8 +157,7 @@ export class FileStateStore implements StateStore {
     day: string,
   ): Promise<GapRecord> {
     const id = gapId(gap.store, gap.terms);
-    let record: GapRecord | undefined;
-    await this.#update<GapFile>("gaps", (file) => {
+    return this.#update<GapFile, GapRecord>("gaps", (file) => {
       const known = own(file, id);
       const next: GapRecord = known
         ? {
@@ -184,10 +183,8 @@ export class FileStateStore implements StateStore {
           };
       check(next, "gap");
       file[id] = next;
-      record = next;
+      return next;
     });
-    if (!record) throw new Error("The gap was not recorded.");
-    return record;
   }
 
   async listGaps(filter?: { store?: string; status?: GapStatus }): Promise<GapRecord[]> {
@@ -268,9 +265,9 @@ export class FileStateStore implements StateStore {
    * moved aside first (kept for inspection) and the section starts empty; a file that cannot be
    * read at all aborts the write, so a passing I/O error never discards state.
    */
-  async #update<T extends object>(section: Section, change: (data: T) => void): Promise<void> {
+  async #update<T extends object, R = void>(section: Section, change: (data: T) => R): Promise<R> {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
-    await withLock(join(this.#dir, "state.lock"), this.#lock, async () => {
+    return withLock(join(this.#dir, "state.lock"), this.#lock, async () => {
       const { data, problem } = await this.#readFile<T>(section);
       const path = join(this.#dir, FILES[section]);
       if (problem === "io") throw new Error(`The state file ${FILES[section]} could not be read.`);
@@ -279,10 +276,11 @@ export class FileStateStore implements StateStore {
         await rename(path, aside);
         this.#report(FILES[section], "was moved aside", aside);
       }
-      change(data);
+      const result = change(data);
       const temp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
       await writeFile(temp, `${JSON.stringify({ format: FORMAT, data })}\n`, { mode: 0o600 });
       await rename(temp, path);
+      return result;
     });
   }
 

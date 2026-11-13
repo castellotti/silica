@@ -7,7 +7,7 @@ import type { Fact, LookupFact, LookupResult, Problem, StoreUpdate, Verdict } fr
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
 import { renderLookup } from "./render.ts";
-import { type FetchedKind, verifyFact } from "./verify.ts";
+import { type FetchedKind, type VerifyDeps, verifyFact } from "./verify.ts";
 
 /** Hits returned when the caller does not say. */
 export const DEFAULT_LOOKUP_LIMIT = 5;
@@ -27,7 +27,7 @@ export const RESEARCH_DIRECTIVE =
 
 export interface LookupRequest {
   query: string;
-  /** Store id. Default: the first store. */
+  /** Store id, for the caller to resolve with {@link pickStore}. Default: the first store. */
   store?: string;
   limit?: number;
 }
@@ -41,8 +41,8 @@ export interface LookupStore {
 }
 
 export interface LookupDeps {
-  /** The deployment's stores; the first is the default. */
-  stores: readonly LookupStore[];
+  /** The store to search (see {@link pickStore}). */
+  store: LookupStore;
   egress?: readonly AllowRule[];
   state: StateStore;
   clock: Clock;
@@ -90,41 +90,38 @@ export async function lookup(
   deadline: Deadline,
 ): Promise<LookupResult> {
   if (request.query.trim() === "") throw new LookupError("The query is empty.");
-  const store = pickStore(deps.stores, request.store, (s) => s.adapter.id);
+  const { store } = deps;
   const storeId = store.adapter.id;
   const limit = Math.min(
     MAX_LOOKUP_LIMIT,
     Math.max(1, Math.trunc(request.limit ?? DEFAULT_LOOKUP_LIMIT) || DEFAULT_LOOKUP_LIMIT),
   );
 
-  const storeRevision = await store.adapter.revision();
-  const hits = await store.adapter.search(request.query, limit);
+  const [storeRevision, hits] = await Promise.all([
+    store.adapter.revision(),
+    store.adapter.search(request.query, limit),
+  ]);
   const facts = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
     (f): f is Fact => f !== undefined,
   );
-  const verdicts = await Promise.all(
-    facts.map((fact) =>
-      verifyFact(
-        fact,
-        {
-          store: storeId,
-          storeRevision,
-          sources: store.config.sources,
-          ...(deps.egress ? { egress: deps.egress } : {}),
-          fetchers: store.fetchers,
-          state: deps.state,
-          clock: deps.clock,
-          ...(deps.parseYaml ? { parseYaml: deps.parseYaml } : {}),
-        },
-        deadline,
-      ),
-    ),
-  );
+  const verifyDeps: VerifyDeps = {
+    store: storeId,
+    storeRevision,
+    sources: store.config.sources,
+    ...(deps.egress ? { egress: deps.egress } : {}),
+    fetchers: store.fetchers,
+    state: deps.state,
+    clock: deps.clock,
+    ...(deps.parseYaml ? { parseYaml: deps.parseYaml } : {}),
+  };
+  const verdicts = await Promise.all(facts.map((fact) => verifyFact(fact, verifyDeps, deadline)));
 
+  const attestExpires = new Map<string, string>();
   const results: LookupFact[] = facts.map((fact, i) => {
     const verdict = verdicts[i] as Verdict;
     const out: LookupFact = { key: fact.key, title: fact.title, value: fact.value ?? "", verdict };
     if (verdict.problem === "drifted") out.storeUpdate = WRITES_DISABLED;
+    if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
     return out;
   });
   const coverage = coverageOf(facts, verdicts);
@@ -155,8 +152,6 @@ export async function lookup(
   if (deps.defer) deps.defer(settled);
   else await settled;
 
-  const attestExpires = new Map<string, string>();
-  for (const fact of facts) if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
   const body = {
     store: storeId,
     storeRevision,

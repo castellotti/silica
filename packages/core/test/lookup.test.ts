@@ -9,6 +9,7 @@ import {
   labelOf,
   lookup,
   MAX_LOOKUP_LIMIT,
+  pickStore,
   RESEARCH_DIRECTIVE,
   type StoreAdapter,
   type StoreConfig,
@@ -88,7 +89,7 @@ beforeEach(() => {
   state = new MemoryState();
   http = new FakeFetcher("http", "8080");
   deps = {
-    stores: [{ adapter: store, config: config(), fetchers: { http } }],
+    store: { adapter: store, config: config(), fetchers: { http } },
     state,
     clock: new TestClock(),
     capabilities: { llm: false, write: "disabled" },
@@ -288,9 +289,12 @@ describe("lookup", () => {
   });
 
   it("picks a store by id and refuses an unknown one or an empty query", async () => {
-    await expect(lookup({ query: "x", store: "other" }, deps, deadline())).rejects.toThrow(
-      LookupError,
-    );
+    const stores = [deps.store];
+    const idOf = (s: LookupDeps["store"]) => s.adapter.id;
+    expect(() => pickStore(stores, "other", idOf)).toThrow(LookupError);
+    expect(() => pickStore([], undefined, idOf)).toThrow(LookupError);
+    expect(pickStore(stores, "main", idOf)).toBe(deps.store);
+    expect(pickStore(stores, undefined, idOf)).toBe(deps.store);
     await expect(lookup({ query: "  " }, deps, deadline())).rejects.toThrow(LookupError);
     await expect(lookup({ query: "x", store: "main" }, deps, deadline())).resolves.toMatchObject({
       store: "main",
@@ -304,7 +308,7 @@ describe("lookup", () => {
     expect(verified.facts[0]?.verdict.level).toBe("re-derived");
     const missing = await lookup(
       { query: "billing owner" },
-      { ...deps, stores: [{ config: config(), fetchers: { http }, adapter: new FakeStore() }] },
+      { ...deps, store: { config: config(), fetchers: { http }, adapter: new FakeStore() } },
       deadline(),
     );
     expect(missing.research?.gapId).toBe(gapId("main", ["bill", "owner"]));

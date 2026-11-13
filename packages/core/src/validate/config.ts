@@ -189,12 +189,10 @@ export function validateStoreConfig(value: unknown, path = ""): Validation<Store
 const BRANCH =
   /^(?![-/])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)(?!.*[/.]$)[A-Za-z0-9._/+-]{1,255}$/;
 
-function branchName(ctx: Ctx, v: unknown, path: string): string | undefined {
-  return matching(
-    BRANCH,
-    "a branch name (letters, digits, '.', '_', '/', '+', '-'; not starting with '-')",
-  )(ctx, v, path);
-}
+const branchName = matching(
+  BRANCH,
+  "a branch name (letters, digits, '.', '_', '/', '+', '-'; not starting with '-')",
+);
 
 function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undefined {
   const o = obj(ctx, v, path);

@@ -1,0 +1,132 @@
+// The `file` fetcher: local files under the roots named by `file` allow rules.
+
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import { isAbsolute, resolve, sep } from "node:path";
+import type {
+  AllowRule,
+  FetchCtx,
+  Fetched,
+  Fetcher,
+  FetchFailure,
+  Probed,
+  SourceRecipe,
+} from "@silica/core";
+import {
+  type AllowOptions,
+  budget,
+  checkAllowed,
+  contentRev,
+  DEFAULT_MAX_BYTES,
+  decodeText,
+  failure,
+  mediaTypeOf,
+  timedOut,
+} from "./common.ts";
+
+export interface FileFetcherOptions extends AllowOptions {
+  /** Directory that relative paths (in recipes and in allow rules) are resolved against. */
+  base: string;
+  /** Largest file returned, in bytes. Default 5 MiB. */
+  maxBytes?: number;
+  /** Clock for deadlines, in epoch milliseconds. Default `Date.now`. */
+  now?: () => number;
+}
+
+const OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0);
+
+/**
+ * Reads local files. A file must be permitted by the allowlists, and its real path (after
+ * resolving symbolic links) must lie inside the real path of a `file` rule's root, so a link
+ * cannot lead outside the configured roots. The revision is a hash of the file's bytes.
+ */
+export class FileFetcher implements Fetcher {
+  readonly kind = "file" as const;
+  readonly #options: FileFetcherOptions;
+
+  constructor(options: FileFetcherOptions) {
+    this.#options = options;
+  }
+
+  async probe(src: SourceRecipe, ctx: FetchCtx): Promise<Probed | FetchFailure> {
+    const read = await this.#read(src, ctx);
+    return read.ok ? { ok: true, rev: contentRev(read.bytes) } : read;
+  }
+
+  async fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure> {
+    const read = await this.#read(src, ctx);
+    if (!read.ok) return read;
+    const text = decodeText(read.bytes);
+    if (text === undefined) return failure("unsupported-media-type", "the file is not UTF-8 text");
+    return { ok: true, rev: contentRev(read.bytes), text, mediaType: mediaTypeOf(read.path) };
+  }
+
+  async #read(
+    src: SourceRecipe,
+    ctx: FetchCtx,
+  ): Promise<{ ok: true; bytes: Uint8Array; path: string } | FetchFailure> {
+    if (src.kind !== "file") return failure("not-allowed", `not a file source: ${src.kind}`);
+    const refused = checkAllowed(src, this.#options);
+    if (refused) return refused;
+    const time = budget(ctx, Number.POSITIVE_INFINITY, this.#options.now ?? Date.now);
+    if (time.ms <= 0) return timedOut(time);
+
+    const { base, allow, egress } = this.#options;
+    let real: string;
+    try {
+      real = await realpath(isAbsolute(src.path) ? src.path : resolve(base, src.path));
+    } catch {
+      return failure("not-found", "the file does not exist");
+    }
+    if (
+      !(await insideRoots(real, allow, base)) ||
+      (egress && !(await insideRoots(real, egress, base)))
+    ) {
+      return failure("not-allowed", "the file's real path is outside the allowed roots");
+    }
+
+    const max = this.#options.maxBytes ?? DEFAULT_MAX_BYTES;
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(real, OPEN_FLAGS);
+      const stat = await handle.stat();
+      if (!stat.isFile()) return failure("not-found", "the path is not a regular file");
+      // Read at most one byte past the limit: one more byte means the file is too large.
+      const buffer = Buffer.alloc(Math.min(stat.size, max) + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+      }
+      if (length > max) return failure("too-large", `the file is larger than ${max} bytes`);
+      return { ok: true, bytes: buffer.subarray(0, length), path: real };
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      return code === "ENOENT"
+        ? failure("not-found", "the file does not exist")
+        : failure("unreachable", `the file could not be read (${code ?? "error"})`);
+    } finally {
+      await handle?.close();
+    }
+  }
+}
+
+/** Whether `real` is inside the real path of one of the `file` rules' roots. */
+async function insideRoots(
+  real: string,
+  rules: readonly AllowRule[],
+  base: string,
+): Promise<boolean> {
+  for (const rule of rules) {
+    if (rule.kind !== "file") continue;
+    let root: string;
+    try {
+      root = await realpath(isAbsolute(rule.path) ? rule.path : resolve(base, rule.path));
+    } catch {
+      continue;
+    }
+    if (real === root || real.startsWith(root.endsWith(sep) ? root : root + sep)) return true;
+  }
+  return false;
+}

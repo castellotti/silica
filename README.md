@@ -11,8 +11,9 @@ store together with its source, as a reviewable change.
 ## Status
 
 **Pre-alpha.** Nothing here is usable yet. The repository contains the core library (fact model,
-extractors, verifier) and a reader for Open Knowledge Format stores; there is no command-line
-tool or server yet. Interfaces, file formats and package names will change without notice.
+extractors, verifier), a reader for Open Knowledge Format stores, and source fetchers for local
+files, git repositories over HTTPS and web pages; there is no command-line tool or server yet.
+Interfaces, file formats and package names will change without notice.
 
 ## Goals
 
@@ -33,7 +34,8 @@ for agent harnesses.
 
 ## Development
 
-Requirements: Node.js 22.19 or later, npm, and git.
+Requirements: Node.js 22.19 or later, npm, git, and `openssl` (the fetcher tests make a
+throwaway certificate for their local HTTPS servers).
 
 ```sh
 npm ci

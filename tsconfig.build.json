@@ -3,6 +3,7 @@
   "files": [],
   "references": [
     { "path": "packages/core/tsconfig.build.json" },
-    { "path": "packages/store-okf/tsconfig.build.json" }
+    { "path": "packages/store-okf/tsconfig.build.json" },
+    { "path": "packages/fetchers/tsconfig.build.json" }
   ]
 }

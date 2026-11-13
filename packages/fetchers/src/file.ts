@@ -58,6 +58,7 @@ export class FileFetcher implements Fetcher {
     if (!read.ok) return read;
     const text = decodeText(read.bytes);
     if (text === undefined) return failure("unsupported-media-type", "the file is not UTF-8 text");
+    // The media type follows the name the fact uses, not the name a link points to.
     return { ok: true, rev: contentRev(read.bytes), text, mediaType: mediaTypeOf(read.path) };
   }
 
@@ -91,16 +92,23 @@ export class FileFetcher implements Fetcher {
       handle = await open(real, OPEN_FLAGS);
       const stat = await handle.stat();
       if (!stat.isFile()) return failure("not-found", "the path is not a regular file");
-      // Read at most one byte past the limit: one more byte means the file is too large.
-      const buffer = Buffer.alloc(Math.min(stat.size, max) + 1);
+      // Read to the end of the file, or one byte past the limit. The size from stat only sizes the
+      // first buffer: the file may have grown since, and some file systems report 0.
+      let buffer = Buffer.alloc(Math.min(max + 1, Math.max(stat.size + 1, 64 * 1024)));
       let length = 0;
-      while (length < buffer.length) {
+      for (;;) {
+        if (length === buffer.length) {
+          if (length > max) break;
+          const bigger = Buffer.alloc(Math.min(max + 1, buffer.length * 2));
+          buffer.copy(bigger, 0, 0, length);
+          buffer = bigger;
+        }
         const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
         if (bytesRead === 0) break;
         length += bytesRead;
       }
       if (length > max) return failure("too-large", `the file is larger than ${max} bytes`);
-      return { ok: true, bytes: buffer.subarray(0, length), path: real };
+      return { ok: true, bytes: buffer.subarray(0, length), path: src.path };
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       return code === "ENOENT"

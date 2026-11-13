@@ -59,6 +59,29 @@ export function timedOut(b: Budget): FetchFailure {
     : failure("unreachable", `the source did not respond within ${b.ms} ms`);
 }
 
+/**
+ * Runs `work` within a time budget. Its signal aborts when the budget runs out, and the result is
+ * then the timeout failure, whatever `work` returns afterwards.
+ */
+export async function withinBudget<T>(
+  time: Budget,
+  work: (signal: AbortSignal) => Promise<T | FetchFailure>,
+): Promise<T | FetchFailure> {
+  if (time.ms <= 0) return timedOut(time);
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), time.ms);
+  const expired = new Promise<FetchFailure>((done) =>
+    abort.signal.addEventListener("abort", () => done(timedOut(time)), { once: true }),
+  );
+  try {
+    const result = await Promise.race([work(abort.signal), expired]);
+    return abort.signal.aborted ? timedOut(time) : result;
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}
+
 /** `sha256:<hex>` of some bytes: the revision of a source without a better one. */
 export function contentRev(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -69,12 +92,14 @@ export function contentRev(bytes: Uint8Array): string {
  * (binary data). A leading byte order mark is removed.
  */
 export function decodeText(bytes: Uint8Array, encoding = "utf-8"): string | undefined {
-  if (bytes.includes(0)) return undefined;
+  let text: string;
   try {
-    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
   } catch {
     return undefined;
   }
+  // Checked after decoding: UTF-16 text has zero bytes, but no NUL characters.
+  return text.includes("\u0000") ? undefined : text;
 }
 
 /** Media type from a file name, for file and git sources. */

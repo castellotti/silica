@@ -95,6 +95,13 @@ beforeAll(async () => {
           { "content-type": "text/plain; charset=ISO-8859-1" },
           Buffer.from([0x63, 0x61, 0x66, 0xe9]),
         );
+      case "/utf16":
+        return send(
+          res,
+          200,
+          { "content-type": "text/plain; charset=utf-16le" },
+          Buffer.from("port 8080", "utf16le"),
+        );
       case "/bad-utf8":
         return send(res, 200, { "content-type": "text/plain" }, Buffer.from([0x63, 0xff, 0xfe]));
       case "/redirect-ok":
@@ -218,6 +225,10 @@ describe("HttpFetcher", () => {
   });
 
   it("decodes a declared charset and refuses bytes that are not valid in it", async () => {
+    expect(await fetcher().f.fetch(http("/utf16"), ctx())).toMatchObject({
+      ok: true,
+      text: "port 8080",
+    });
     expect(await fetcher().f.fetch(http("/latin1"), ctx())).toMatchObject({
       ok: true,
       text: "café",

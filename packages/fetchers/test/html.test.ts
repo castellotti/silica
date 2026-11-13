@@ -98,6 +98,11 @@ describe("htmlToText", () => {
     );
   });
 
+  it("numbers an ordered list from its start attribute, including 0", () => {
+    expect(htmlToText('<ol start="0"><li>zero</li><li>one</li></ol>')).toBe("0. zero\n1. one\n");
+    expect(htmlToText('<ol start="x"><li>a</li></ol>')).toBe("1. a\n");
+  });
+
   it("does not let an unclosed heading swallow the page", () => {
     expect(htmlToText("<h2>Title<p>body</p>")).toContain("## Title");
   });

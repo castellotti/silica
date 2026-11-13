@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AllowRule, FetchCtx, SourceRecipe } from "@silica/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ResolvedAddress } from "../src/address.ts";
-import { GitFetcher, type GitFetcherOptions } from "../src/git.ts";
+import { classifyGitError, GitFetcher, type GitFetcherOptions } from "../src/git.ts";
 import {
   git,
   gitBackend,
@@ -30,6 +30,8 @@ let port: number;
 let host: string;
 let first: string;
 let head: string;
+/** Commits of team-x/long.git, oldest first. */
+const long: string[] = [];
 
 beforeAll(async () => {
   cert = await makeCert();
@@ -58,6 +60,21 @@ beforeAll(async () => {
     git(root, "clone", "-q", "--bare", work, bare);
     git(bare, "config", "uploadpack.allowFilter", "true");
   }
+
+  // A repository with a longer history, and a second name (without .git) for team-x/repo.git.
+  const longWork = join(root, "long-work");
+  await mkdir(longWork);
+  git(longWork, "init", "-q", "-b", "main");
+  for (let i = 0; i < 10; i++) {
+    await writeFile(join(longWork, "n.txt"), `${i}\n`);
+    git(longWork, "add", "-A");
+    git(longWork, "commit", "-q", "-m", `c${i}`);
+    long.push(git(longWork, "rev-parse", "HEAD"));
+  }
+  const longBare = join(served, "team-x", "long.git");
+  git(root, "clone", "-q", "--bare", longWork, longBare);
+  git(longBare, "config", "uploadpack.allowFilter", "true");
+  await symlink("repo.git", join(served, "team-x", "repo"));
 
   const backend = gitBackend(served);
   server = await startServer(cert, (req, res) => {
@@ -201,6 +218,66 @@ describe("GitFetcher", () => {
     expect(posts.length).toBeLessThanOrEqual(2);
     expect((await readdir(packs)).length).toBeGreaterThan(0);
   });
+
+  it("fetches an older commit by itself, not the history between it and the cached one", async () => {
+    const { f } = fetcher();
+    const longSrc = (ref: string) => src("n.txt", ref, "team-x/long.git");
+    expect(await f.fetch(longSrc("main"), ctx())).toMatchObject({ ok: true, text: "9\n" });
+    expect(await f.fetch(longSrc(long[2] as string), ctx())).toMatchObject({
+      ok: true,
+      text: "2\n",
+    });
+    const repo = (await readdir(cacheDir)).find((name) => name.endsWith(".git")) ?? "";
+    const objects = git(
+      join(cacheDir, repo),
+      "cat-file",
+      "--batch-all-objects",
+      "--batch-check=%(objecttype)",
+    );
+    expect(objects.split("\n").filter((t) => t === "commit")).toHaveLength(2);
+  });
+
+  it("uses one cache for a repository named with and without .git", async () => {
+    const { f } = fetcher();
+    expect(await f.fetch(src("README.md", "main", "team-x/repo.git"), ctx())).toMatchObject({
+      ok: true,
+    });
+    expect(await f.fetch(src("README.md", "main", "team-x/repo"), ctx())).toMatchObject({
+      ok: true,
+    });
+    expect((await readdir(cacheDir)).filter((name) => name.endsWith(".git"))).toHaveLength(1);
+  });
+
+  it("starts a cache again once it holds too many packs", async () => {
+    const { f } = fetcher({ maxCachePacks: 1 });
+    for (const [path, ref] of [
+      ["README.md", "main"],
+      ["config.json", "main"],
+      ["README.md", "v1"],
+      ["config.json", "v1"],
+    ] as const) {
+      expect(await f.fetch(src(path, ref), ctx())).toMatchObject({ ok: true });
+    }
+    const repo = (await readdir(cacheDir)).find((name) => name.endsWith(".git")) ?? "";
+    const packs = (await readdir(join(cacheDir, repo, "objects", "pack"))).filter((p) =>
+      p.endsWith(".pack"),
+    );
+    // A fresh cache holds the commit's pack and one blob's pack; without the cap there are more.
+    expect(packs.length).toBeLessThanOrEqual(3);
+  });
+
+  it("starts its own time limit after waiting for its turn on a repository", async () => {
+    // Every git call takes 0.25 s more; one cold read takes about 2 s, three in a row about 6 s.
+    const slowGit = join(root, "slow-git.sh");
+    await writeFile(slowGit, '#!/bin/sh\nsleep 0.25\nexec git "$@"\n', { mode: 0o755 });
+    const { f } = fetcher({ gitPath: slowGit, timeoutMs: 4000 });
+    const results = await Promise.all([
+      f.fetch(src("README.md", "main"), ctx(30_000)),
+      f.fetch(src("config.json", "v1"), ctx(30_000)),
+      f.fetch(src("docs/guide.md", first), ctx(30_000)),
+    ]);
+    expect(results.map((r) => r.ok)).toEqual([true, true, true]);
+  }, 30_000);
 
   it("sees a new commit on the next read", async () => {
     const { f } = fetcher();
@@ -430,3 +507,26 @@ async function listFiles(dir: string): Promise<string[]> {
   }
   return out;
 }
+
+describe("classifyGitError", () => {
+  it.each([
+    "fatal: couldn't find remote ref refs/heads/x",
+    "remote: Repository 'https://git.example.com/team-x/r.git/' not found",
+    "fatal: repository 'https://git.example.com/team-x/r.git/' not found",
+    "fatal: unable to access 'https://git.example.com/team-x/r.git/': The requested URL returned error: 404",
+    "fatal: remote error: upload-pack: not our ref 0123456789abcdef0123456789abcdef01234567",
+  ])("reads %s as not-found", (stderr) => {
+    expect(classifyGitError(stderr)).toMatchObject({ ok: false, reason: "not-found" });
+  });
+
+  it.each([
+    "fatal: could not fetch 3a404bc0123456789abcdef0123456789abcdef0 from promisor remote",
+    "fatal: unable to access 'https://git.example.com/team-x/r.git/': The requested URL returned error: 503",
+    "fatal: unable to access 'https://git.example.com/404/r.git/': Could not resolve host",
+    "fatal: Authentication failed for 'https://git.example.com/team-x/r.git/'",
+    "error: object file not found",
+    "",
+  ])("reads %j as unreachable", (stderr) => {
+    expect(classifyGitError(stderr)).toMatchObject({ ok: false, reason: "unreachable" });
+  });
+});

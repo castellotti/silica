@@ -24,6 +24,8 @@ beforeAll(async () => {
   await writeFile(join(base, "snapshots", "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
   await writeFile(join(base, "snapshots", "binary.txt"), Buffer.from([0x61, 0x00, 0x62]));
   await writeFile(join(base, "other", "secret.md"), "secret\n");
+  await writeFile(join(base, "snapshots", "notes.txt"), "# Notes\n");
+  await symlink(join(base, "snapshots", "notes.txt"), join(base, "snapshots", "notes.md"));
   await writeFile(join(outside, "secret.md"), "outside secret\n");
   // Links inside the root: one to a file inside it, two leading out of it.
   await symlink(
@@ -81,6 +83,11 @@ describe("FileFetcher", () => {
       ctx(),
     );
     expect(result).toMatchObject({ ok: false, reason: "not-allowed" });
+  });
+
+  it("names the media type from the path in the recipe, not the link target", async () => {
+    const result = await fetcher().fetch({ kind: "file", path: "snapshots/notes.md" }, ctx());
+    expect(result).toMatchObject({ ok: true, text: "# Notes\n", mediaType: "text/markdown" });
   });
 
   it("follows a link that stays inside the root", async () => {

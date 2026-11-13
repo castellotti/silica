@@ -25,6 +25,7 @@ import {
   decodeText,
   failure,
   timedOut,
+  withinBudget,
 } from "./common.ts";
 import { htmlToText } from "./html.ts";
 
@@ -129,21 +130,8 @@ export class HttpFetcher implements Fetcher {
       this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       this.#options.now ?? Date.now,
     );
-    if (time.ms <= 0) return timedOut(time);
-
     const known = conditional ? this.#validators.get(src.url) : undefined;
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), time.ms);
-    try {
-      const work = this.#follow(new URL(src.url), known, abort.signal, time);
-      const expired = new Promise<FetchFailure>((done) =>
-        abort.signal.addEventListener("abort", () => done(timedOut(time)), { once: true }),
-      );
-      return await Promise.race([work, expired]);
-    } finally {
-      clearTimeout(timer);
-      abort.abort();
-    }
+    return withinBudget(time, (signal) => this.#follow(new URL(src.url), known, signal, time));
   }
 
   async #follow(

@@ -116,7 +116,8 @@ export function htmlToText(html: string): string {
       } else if (name === "ul" || name === "ol") {
         endLine();
         if (lists.length === 0) blank();
-        lists.push({ ordered: name === "ol", next: Number(attribs.start ?? "1") || 1 });
+        const start = Number.parseInt(attribs.start ?? "", 10);
+        lists.push({ ordered: name === "ol", next: Number.isInteger(start) ? start : 1 });
       } else if (name === "li") {
         endLine();
         const list = lists.at(-1);

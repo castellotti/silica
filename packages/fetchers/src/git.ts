@@ -2,8 +2,7 @@
 // shallow, partial clones. Uses the `git` command without a shell. HTTPS remotes only.
 
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { access, chmod, mkdir, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join } from "node:path";
 import {
@@ -28,12 +27,14 @@ import {
   type Budget,
   budget,
   checkAllowed,
+  contentRev,
   DEFAULT_MAX_BYTES,
   DEFAULT_TIMEOUT_MS,
   decodeText,
   failure,
   mediaTypeOf,
   timedOut,
+  withinBudget,
 } from "./common.ts";
 
 /** A credential for one host, read from an environment variable when a request needs it. */
@@ -62,6 +63,11 @@ export interface GitFetcherOptions extends AllowOptions {
   timeoutMs?: number;
   /** Clock for deadlines, in epoch milliseconds. Default `Date.now`. */
   now?: () => number;
+  /**
+   * Most pack files a cache repository may hold before it is deleted and started again (each fetch
+   * adds packs, and superseded commits are never needed again). Default 64.
+   */
+  maxCachePacks?: number;
   /** The git executable. Default `git` on the PATH. */
   gitPath?: string;
 }
@@ -81,6 +87,8 @@ esac
 
 interface Target {
   url: string;
+  /** The repository's identity: host, port and path segments without `.git`. Names its cache. */
+  key: string;
   host: string;
   port: string;
   /** `host` or `host:port`, as in allow rules and credentials. */
@@ -109,7 +117,7 @@ export class GitFetcher implements Fetcher {
   readonly kind = "git" as const;
   readonly #options: GitFetcherOptions;
   /** Per cache repository: the tail of the queue of operations on it. */
-  readonly #queues = new Map<string, Promise<unknown>>();
+  readonly #queues = new Map<string, Promise<void>>();
 
   constructor(options: GitFetcherOptions) {
     this.#options = options;
@@ -128,11 +136,19 @@ export class GitFetcher implements Fetcher {
   async fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure> {
     const target = this.#target(src);
     if ("ok" in target) return target;
-    const cache = join(this.#options.cacheDir, `${sha256(target.url).slice(0, 32)}.git`);
-    return this.#session(target, ctx, (s) => this.#serial(cache, () => this.#fetchIn(cache, s)));
+    const name = contentRev(new TextEncoder().encode(target.key)).slice("sha256:".length, 39);
+    const cache = join(this.#options.cacheDir, `${name}.git`);
+    // The fetcher's own time limit starts once it is this operation's turn; the caller's deadline
+    // applies to the wait as well.
+    return this.#serial(cache, ctx, () =>
+      this.#session(target, ctx, (s) => this.#fetchIn(cache, s)),
+    );
   }
 
   async #fetchIn(cache: string, s: Session): Promise<Fetched | FetchFailure> {
+    if ((await packCount(cache)) > (this.#options.maxCachePacks ?? 64)) {
+      await rm(cache, { recursive: true, force: true });
+    }
     const ready = await this.#ensureCache(cache, s);
     if (ready) return ready;
 
@@ -148,7 +164,9 @@ export class GitFetcher implements Fetcher {
       sha = remote.sha;
       want = remote.name;
     }
-    const have = await git(s, cache, ["cat-file", "-e", `${sha}^{commit}`]);
+    // Without lazy fetching: in a partial clone, asking for a missing commit would otherwise
+    // download it with its whole history back to the shallow boundary.
+    const have = await git(s, cache, ["cat-file", "-e", `${sha}^{commit}`], { lazy: false });
     if (have.code !== 0) {
       const fetched = await git(s, cache, [
         "fetch",
@@ -170,7 +188,9 @@ export class GitFetcher implements Fetcher {
       sha = resolved.stdout.toString("utf8").trim();
     }
 
-    const listed = await git(s, cache, ["ls-tree", "-z", sha, "--", s.target.path]);
+    const listed = await git(s, cache, ["ls-tree", "-z", sha, "--", s.target.path], {
+      lazy: false,
+    });
     if (listed.code !== 0) return gitFailure(listed, s);
     const entry = /^(\d+) (\w+) ([0-9a-f]+)\t/.exec(listed.stdout.toString("utf8"));
     if (!entry) return failure("not-found", `no file ${s.target.path} at ${sha.slice(0, 12)}`);
@@ -178,7 +198,8 @@ export class GitFetcher implements Fetcher {
       return failure("not-found", `${s.target.path} is not a regular file at ${sha.slice(0, 12)}`);
     }
     const max = this.#options.maxBytes ?? DEFAULT_MAX_BYTES;
-    const blob = await git(s, cache, ["cat-file", "blob", entry[3] as string], max);
+    // The one blob is fetched lazily from the remote here.
+    const blob = await git(s, cache, ["cat-file", "blob", entry[3] as string], { maxStdout: max });
     if (blob.overflow) return failure("too-large", `the file is larger than ${max} bytes`);
     if (blob.code !== 0) return gitFailure(blob, s);
     const text = decodeText(blob.stdout);
@@ -207,6 +228,7 @@ export class GitFetcher implements Fetcher {
     const authority = repo.port === undefined ? repo.host : `${repo.host}:${repo.port}`;
     return {
       url: `https://${authority}/${repo.segments.join("/")}${/\.git\/?$/.test(src.repo) ? ".git" : ""}`,
+      key: `${repo.host}:${port}/${repo.segments.join("/")}`,
       host: repo.host,
       port,
       authority,
@@ -226,36 +248,23 @@ export class GitFetcher implements Fetcher {
       this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       this.#options.now ?? Date.now,
     );
-    if (time.ms <= 0) return timedOut(time);
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), time.ms);
-    try {
-      const resolved = await Promise.race([
-        resolvePublic(
-          target.host,
-          this.#options.resolve ?? systemResolver,
-          this.#options.addressAllowed ?? isPublicAddress,
-        ),
-        new Promise<undefined>((done) =>
-          abort.signal.addEventListener("abort", () => done(undefined)),
-        ),
-      ]);
-      if (resolved === undefined) return timedOut(time);
-      if (!resolved.ok) return resolved;
+    return withinBudget(time, async (signal) => {
+      const resolved = await resolvePublic(
+        target.host,
+        this.#options.resolve ?? systemResolver,
+        this.#options.addressAllowed ?? isPublicAddress,
+      );
+      if (!resolved.ok || signal.aborted) return resolved.ok ? timedOut(time) : resolved;
       const askpass = await this.#askpass();
-      const session: Session = {
+      return work({
         target,
         gitPath: this.#options.gitPath ?? "git",
         args: this.#configArgs(target, resolved.address, askpass),
         env: this.#env(target, askpass),
-        signal: abort.signal,
+        signal,
         time,
-      };
-      const result = await work(session);
-      return abort.signal.aborted ? timedOut(time) : result;
-    } finally {
-      clearTimeout(timer);
-    }
+      });
+    });
   }
 
   #configArgs(target: Target, address: ResolvedAddress, askpass: string): string[] {
@@ -329,15 +338,31 @@ export class GitFetcher implements Fetcher {
     }
   }
 
-  /** Runs operations on one cache repository one at a time. */
-  async #serial<T>(cache: string, work: () => Promise<T>): Promise<T> {
+  /**
+   * Runs operations on one cache repository one at a time. Waiting for a turn counts against the
+   * caller's deadline only; an operation that gives up waiting never runs.
+   */
+  async #serial<T>(
+    cache: string,
+    ctx: FetchCtx,
+    work: () => Promise<T | FetchFailure>,
+  ): Promise<T | FetchFailure> {
     const previous = this.#queues.get(cache) ?? Promise.resolve();
-    const next = previous.then(work, work);
-    const tail = next.catch(() => undefined);
+    let release = () => {};
+    const mine = new Promise<void>((done) => {
+      release = done;
+    });
+    const tail = previous.then(() => mine);
     this.#queues.set(cache, tail);
     try {
-      return await next;
+      const wait = budget(ctx, Number.POSITIVE_INFINITY, this.#options.now ?? Date.now);
+      const turn = await withinBudget(wait, async () => {
+        await previous;
+        return true as const;
+      });
+      return turn === true ? await work() : turn;
     } finally {
+      release();
       if (this.#queues.get(cache) === tail) this.#queues.delete(cache);
     }
   }
@@ -350,13 +375,22 @@ interface GitResult {
   overflow: boolean;
 }
 
-/** Runs git with the session's configuration. Stdout beyond `maxStdout` bytes kills it. */
-function git(s: Session, cwd: string, args: string[], maxStdout = 1024 * 1024): Promise<GitResult> {
+/**
+ * Runs git with the session's configuration. Stdout beyond `maxStdout` bytes (default 1 MiB) kills
+ * it. With `lazy: false`, git may not fetch missing objects from the remote.
+ */
+function git(
+  s: Session,
+  cwd: string,
+  args: string[],
+  options: { maxStdout?: number; lazy?: boolean } = {},
+): Promise<GitResult> {
   const { signal } = s;
+  const maxStdout = options.maxStdout ?? 1024 * 1024;
   return new Promise((done) => {
     const child = spawn(s.gitPath, [...s.args, ...args], {
       cwd,
-      env: s.env,
+      env: options.lazy === false ? { ...s.env, GIT_NO_LAZY_FETCH: "1" } : s.env,
       stdio: ["ignore", "pipe", "pipe"],
       signal,
     });
@@ -417,19 +451,41 @@ function devNullDir(): string {
 
 function gitFailure(result: GitResult, s: Session): FetchFailure {
   if (s.signal.aborted) return timedOut(s.time);
-  const message =
-    result.stderr
-      .split("\n")
-      .map((l) => printable(l).trim())
-      .find((l) => l !== "") ?? `git exited with ${result.code}`;
+  return classifyGitError(result.stderr, result.code);
+}
+
+/**
+ * git messages that mean the repository, ref or object does not exist. Anything else (network,
+ * authentication, server errors) is `unreachable`, which the verifier does not cache.
+ */
+const NOT_FOUND_MESSAGES = [
+  /^fatal: couldn't find remote ref /,
+  /^(?:fatal|remote): [Rr]epository '[^']*' not found$/,
+  /^fatal: unable to access '[^']*': The requested URL returned error: 404$/,
+  /^fatal: remote error: upload-pack: not our ref [0-9a-f]+$/,
+];
+
+/** A failure from git's stderr: `not-found` only for the specific messages above. */
+export function classifyGitError(stderr: string, code: number | null = 1): FetchFailure {
+  const lines = stderr
+    .split("\n")
+    .map((l) => printable(l).trim())
+    .filter((l) => l !== "");
+  const message = lines[0] ?? `git exited with ${code}`;
   const detail = message.length > 200 ? `${message.slice(0, 200)}…` : message;
-  return /not found|couldn't find remote ref|no such ref|404/i.test(message)
+  return lines.some((l) => NOT_FOUND_MESSAGES.some((m) => m.test(l)))
     ? failure("not-found", detail)
     : failure("unreachable", detail);
 }
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
+/** Pack files in a cache repository (0 if it does not exist yet). */
+async function packCount(cache: string): Promise<number> {
+  try {
+    return (await readdir(join(cache, "objects", "pack"))).filter((f) => f.endsWith(".pack"))
+      .length;
+  } catch {
+    return 0;
+  }
 }
 
 /** The text without control characters, so a remote's message cannot inject terminal escapes. */

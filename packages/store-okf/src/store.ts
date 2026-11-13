@@ -21,6 +21,14 @@ import {
 import { blobId, gitHead, gitTree } from "./git.ts";
 import type { StoreIssue } from "./issues.ts";
 
+/** One consistent view of the store (see {@link OkfStore.snapshot}). */
+export interface OkfSnapshot {
+  revision: string;
+  config: StoreConfig;
+  search(query: string, limit: number): FactHit[];
+  getFact(key: FactKey): Fact | undefined;
+}
+
 export interface OkfStoreOptions {
   /** Store id, as configured for the deployment. */
   id: string;
@@ -86,6 +94,20 @@ export class OkfStore implements StoreAdapter {
   /** The store config (`.silica/config.yaml`); defaults when it is missing or invalid. */
   async config(): Promise<StoreConfig> {
     return (await this.#load()).bundle.config;
+  }
+
+  /**
+   * Everything a lookup reads, from one read of the bundle: its revision, config, search and
+   * facts. Use it when several reads must agree (the store may change between separate calls).
+   */
+  async snapshot(): Promise<OkfSnapshot> {
+    const { revision, bundle } = await this.#load();
+    return {
+      revision,
+      config: bundle.config,
+      search: (query, limit) => bundle.index.search(query, limit),
+      getFact: (key) => bundle.facts.get(key),
+    };
   }
 
   /** Conformance check: OKF v0.2 rules and Silica's own. */

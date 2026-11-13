@@ -228,9 +228,32 @@ describe("deployment config", () => {
     expect(result.ok && result.value.credentials.github).toEqual(github);
   });
 
+  it("accepts plain branch names", () => {
+    for (const branch of ["main", "release/1.0", "team-x_fix+2"]) {
+      const result = validateDeploymentConfig({ stores: [{ id: "a", path: "/x", branch }] });
+      expect(result.ok && result.value.stores[0]?.branch).toBe(branch);
+    }
+  });
+
   it.each([
     [{ stores: [{ id: "a" }] }, "stores[0]", "needs a path or a remote"],
     [{ stores: [{ id: "Main", path: "/x" }] }, "stores[0].id", "lowercase"],
+    [
+      { stores: [{ id: "a", path: "/x", branch: "--upload-pack=x" }] },
+      "stores[0].branch",
+      "branch name",
+    ],
+    [
+      { stores: [{ id: "a", path: "/x", branch: "main:other" }] },
+      "stores[0].branch",
+      "branch name",
+    ],
+    [{ stores: [{ id: "a", path: "/x", branch: "a..b" }] }, "stores[0].branch", "branch name"],
+    [
+      { directories: [{ remote: "https://example.com/d.git", branch: "-x" }] },
+      "directories[0].branch",
+      "branch name",
+    ],
     [
       {
         stores: [

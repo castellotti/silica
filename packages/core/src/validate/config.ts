@@ -182,6 +182,20 @@ export function validateStoreConfig(value: unknown, path = ""): Validation<Store
   return run(value, path, checkStoreConfig);
 }
 
+/**
+ * A branch name git cannot read as an option or a refspec: no leading `-`, no `:`, `..`, `@{`,
+ * `^`, `~`, spaces or control characters.
+ */
+const BRANCH =
+  /^(?![-/])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)(?!.*[/.]$)[A-Za-z0-9._/+-]{1,255}$/;
+
+function branchName(ctx: Ctx, v: unknown, path: string): string | undefined {
+  return matching(
+    BRANCH,
+    "a branch name (letters, digits, '.', '_', '/', '+', '-'; not starting with '-')",
+  )(ctx, v, path);
+}
+
 function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
@@ -190,7 +204,7 @@ function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undef
   const id = req(ctx, o, "id", path, matching(STORE_ID, "lowercase letters, digits and '-'"));
   const p = opt(ctx, o, "path", path, str);
   const r = opt(ctx, o, "remote", path, checkLocation);
-  const branch = opt(ctx, o, "branch", path, str);
+  const branch = opt(ctx, o, "branch", path, branchName);
   const refresh = opt(ctx, o, "refresh", path, duration);
   if (id === undefined || ctx.errors.length > before) return undefined;
   if (p.value === undefined && r.value === undefined)
@@ -208,7 +222,7 @@ function checkDirectoryEntry(ctx: Ctx, v: unknown, path: string): DirectoryEntry
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["remote", "branch", "autoClone"]);
   const r = req(ctx, o, "remote", path, checkLocation);
-  const branch = opt(ctx, o, "branch", path, str);
+  const branch = opt(ctx, o, "branch", path, branchName);
   const autoClone = opt(ctx, o, "autoClone", path, bool, false);
   if (r === undefined || !branch.ok || !autoClone.ok) return undefined;
   const out: DirectoryEntry = { remote: r, autoClone: autoClone.value };

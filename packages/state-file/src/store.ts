@@ -130,13 +130,13 @@ export class FileStateStore implements StateStore {
         d.submits += delta.deployment.submits ?? 0;
         file.days[day] = d;
       }
-      if (delta.fact) {
-        const facts = slot(file.facts, delta.fact.store);
-        const f = own(facts, delta.fact.key) ?? { lookups: 0, verified: 0, failed: 0 };
-        f.lookups += delta.fact.lookups ?? 0;
-        f.verified += delta.fact.verified ?? 0;
-        f.failed += delta.fact.failed ?? 0;
-        facts[delta.fact.key] = f;
+      for (const fact of delta.facts ?? []) {
+        const facts = slot(file.facts, fact.store);
+        const f = own(facts, fact.key) ?? { lookups: 0, verified: 0, failed: 0 };
+        f.lookups += fact.lookups ?? 0;
+        f.verified += fact.verified ?? 0;
+        f.failed += fact.failed ?? 0;
+        facts[fact.key] = f;
       }
     });
   }
@@ -231,42 +231,53 @@ export class FileStateStore implements StateStore {
 
   /** Reads a section; a missing file is empty, an unreadable one is empty and reported. */
   async #read<T extends object>(section: Section): Promise<T> {
-    const path = join(this.#dir, FILES[section]);
+    return (await this.#readFile<T>(section)).data;
+  }
+
+  /**
+   * Reads a section and says what was wrong with it, if anything: `unparseable` (not JSON, or an
+   * unknown format) or `io` (the file could not be read at all).
+   */
+  async #readFile<T extends object>(
+    section: Section,
+  ): Promise<{ data: T; problem?: "unparseable" | "io" }> {
+    const name = FILES[section];
     let text: string;
     try {
-      text = await readFile(path, "utf8");
+      text = await readFile(join(this.#dir, name), "utf8");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return {} as T;
-      this.#report(FILES[section], `could not be read (${(e as NodeJS.ErrnoException).code})`);
-      return {} as T;
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return { data: {} as T };
+      this.#report(name, `could not be read (${code ?? "error"})`);
+      return { data: {} as T, problem: "io" };
     }
     try {
       const parsed: unknown = JSON.parse(text);
       if (isPlainObject(parsed) && parsed.format === FORMAT && isPlainObject(parsed.data)) {
-        return parsed.data as T;
+        return { data: parsed.data as T };
       }
-      this.#report(FILES[section], "has an unknown format");
+      this.#report(name, "has an unknown format");
     } catch {
-      this.#report(FILES[section], "is not valid JSON");
+      this.#report(name, "is not valid JSON");
     }
-    return {} as T;
+    return { data: {} as T, problem: "unparseable" };
   }
 
   /**
    * Read-modify-write of one section under the directory lock. A file that cannot be parsed is
-   * moved aside first (kept for inspection) rather than overwritten.
+   * moved aside first (kept for inspection) and the section starts empty; a file that cannot be
+   * read at all aborts the write, so a passing I/O error never discards state.
    */
   async #update<T extends object>(section: Section, change: (data: T) => void): Promise<void> {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
     await withLock(join(this.#dir, "state.lock"), this.#lock, async () => {
-      const before = this.#problems.length;
-      const data = await this.#read<T>(section);
+      const { data, problem } = await this.#readFile<T>(section);
       const path = join(this.#dir, FILES[section]);
-      if (this.#problems.length > before) {
+      if (problem === "io") throw new Error(`The state file ${FILES[section]} could not be read.`);
+      if (problem === "unparseable") {
         const aside = `${path}.unreadable-${Date.now()}`;
-        await rename(path, aside).catch(() => undefined);
-        const last = this.#problems.at(-1);
-        if (last) last.movedTo = aside;
+        await rename(path, aside);
+        this.#report(FILES[section], "was moved aside", aside);
       }
       change(data);
       const temp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
@@ -275,8 +286,11 @@ export class FileStateStore implements StateStore {
     });
   }
 
-  #report(file: string, message: string): void {
-    this.#problems.push({ file, message });
+  /** Records a problem once per file and message; the latest occurrence wins. */
+  #report(file: string, message: string, movedTo?: string): void {
+    const known = this.#problems.findIndex((p) => p.file === file && p.message === message);
+    if (known !== -1) this.#problems.splice(known, 1);
+    this.#problems.push({ file, message, ...(movedTo !== undefined ? { movedTo } : {}) });
   }
 }
 

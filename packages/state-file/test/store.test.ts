@@ -55,8 +55,15 @@ describe("FileStateStore", () => {
     await state.count({ deployment: { lookups: 1, notCovered: 1 } }, DAY);
     await state.count({ deployment: { lookups: 1, researchNeeded: 1 } }, DAY);
     await state.count({ deployment: { lookups: 1 } }, "2026-11-13");
-    await state.count({ fact: { store: "main", key: KEY, lookups: 1, verified: 1 } }, DAY);
-    await state.count({ fact: { store: "main", key: KEY, lookups: 1, failed: 1 } }, DAY);
+    await state.count(
+      {
+        facts: [
+          { store: "main", key: KEY, lookups: 1, verified: 1 },
+          { store: "main", key: KEY, lookups: 1, failed: 1 },
+        ],
+      },
+      DAY,
+    );
     expect(await state.counters()).toEqual({
       days: {
         [DAY]: { lookups: 2, notCovered: 1, researchNeeded: 1, submits: 0 },
@@ -199,6 +206,32 @@ describe("FileStateStore", () => {
     });
   });
 
+  it("moves aside only the file that cannot be parsed, and reports each problem once", async () => {
+    await writeFile(join(dir, "ledger.json"), "{ not json");
+    const state = new FileStateStore({ dir });
+    await state.count({ deployment: { lookups: 1 } }, DAY);
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        i % 2
+          ? state.count({ deployment: { lookups: 1 } }, DAY)
+          : state.getLedger("main", KEY, "h"),
+      ),
+    );
+    expect((await state.counters()).days[DAY]?.lookups).toBe(11);
+    expect((await readdir(dir)).filter((f) => f.includes("unreadable"))).toEqual([]);
+    expect(state.problems()).toEqual([{ file: "ledger.json", message: "is not valid JSON" }]);
+  });
+
+  it("does not overwrite a file it could not read", async () => {
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(dir, "counters.json"));
+    const state = new FileStateStore({ dir });
+    await expect(state.count({ deployment: { lookups: 1 } }, DAY)).rejects.toThrow(
+      "could not be read",
+    );
+    expect((await readdir(dir)).sort()).toEqual(["counters.json"]);
+  });
+
   it("ignores prototype keys in a state file", async () => {
     await writeFile(
       join(dir, "verdicts.json"),
@@ -207,6 +240,32 @@ describe("FileStateStore", () => {
     const state = new FileStateStore({ dir });
     expect(await state.getVerdict("main", "constructor#x" as FactKey, "r1")).toBeUndefined();
     expect(await state.getVerdict("toString", KEY, "r1")).toBeUndefined();
+  });
+
+  it("never removes a lock that another holder has taken over", async () => {
+    const { withLock } = await import("../src/lock.ts");
+    const lock = join(dir, "state.lock");
+    await withLock(lock, { timeoutMs: 1000, staleMs: 30_000 }, async () => {
+      await writeFile(lock, "99999 other-holder");
+    });
+    expect(await readFile(lock, "utf8")).toBe("99999 other-holder");
+  });
+
+  it("gives up in time when a stale lock cannot be removed", async () => {
+    const { chmod } = await import("node:fs/promises");
+    const lock = join(dir, "state.lock");
+    await writeFile(lock, "12345 crashed");
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lock, old, old);
+    await chmod(dir, 0o500);
+    try {
+      const { withLock } = await import("../src/lock.ts");
+      await expect(
+        withLock(lock, { timeoutMs: 200, staleMs: 30_000 }, async () => undefined),
+      ).rejects.toThrow(StateLockError);
+    } finally {
+      await chmod(dir, 0o700);
+    }
   });
 
   it("removes a stale lock and gives up on a live one", async () => {

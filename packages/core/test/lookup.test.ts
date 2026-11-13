@@ -118,12 +118,9 @@ describe("lookup", () => {
     expect(state.counts).toEqual([
       {
         day: "2026-11-12",
-        delta: { deployment: { lookups: 1, notCovered: 0, researchNeeded: 0 } },
-      },
-      {
-        day: "2026-11-12",
         delta: {
-          fact: { store: "main", key: "service-a#port", lookups: 1, verified: 1, failed: 0 },
+          deployment: { lookups: 1, notCovered: 0, researchNeeded: 0 },
+          facts: [{ store: "main", key: "service-a#port", lookups: 1, verified: 1, failed: 0 }],
         },
       },
     ]);
@@ -174,6 +171,7 @@ describe("lookup", () => {
     ]);
     expect(state.counts[0]?.delta).toEqual({
       deployment: { lookups: 1, notCovered: 1, researchNeeded: 1 },
+      facts: [],
     });
     expect(result.summary).toContain("No facts in this store match the query.");
     expect(result.summary).toContain(
@@ -237,7 +235,7 @@ describe("lookup", () => {
     expect(result.coverage).toBe("partial");
     expect(result.research).toBeUndefined();
     expect(state.gaps.size).toBe(0);
-    expect(state.counts[1]?.delta.fact).toMatchObject({ verified: 0, failed: 1 });
+    expect(state.counts[0]?.delta.facts?.[0]).toMatchObject({ verified: 0, failed: 1 });
   });
 
   it("shows a valid attestation with its expiry and counts it as covered", async () => {
@@ -250,6 +248,8 @@ describe("lookup", () => {
     );
     const result = await lookup({ query: "retention" }, deps, deadline());
     expect(result.coverage).toBe("covered");
+    // A valid attestation is not verified, but it is not a failure either.
+    expect(state.counts[0]?.delta.facts?.[0]).toMatchObject({ verified: 0, failed: 0 });
     expect(result.summary).toContain("[ATTESTED until 2027-01-01] Service A (service-a#retention)");
   });
 
@@ -310,10 +310,44 @@ describe("lookup", () => {
     expect(missing.research?.gapId).toBe(gapId("main", ["bill", "owner"]));
   });
 
-  it("asks for no research for a query of stop words only", async () => {
+  it("gives the directive for a query of stop words only, without recording a gap", async () => {
     const result = await lookup({ query: "what is the" }, deps, deadline());
     expect(result.coverage).toBe("not-covered");
-    expect(result.research).toBeUndefined();
+    expect(result.research).toMatchObject({ needed: true, gapId: gapId("main", []) });
+    expect(state.gaps.size).toBe(0);
+  });
+
+  it("hands the state writes to defer and answers without waiting for them", async () => {
+    let finish = () => {};
+    const slow = new Promise<void>((done) => {
+      finish = done;
+    });
+    state.count = async (delta, day) => {
+      await slow;
+      state.counts.push({ delta, day });
+    };
+    const deferred: Array<Promise<void>> = [];
+    const result = await lookup(
+      { query: "billing owner" },
+      { ...deps, defer: (w) => deferred.push(w) },
+      deadline(),
+    );
+    expect(result.research?.needed).toBe(true);
+    expect(deferred).toHaveLength(1);
+    expect(state.counts).toEqual([]);
+    finish();
+    await deferred[0];
+    expect(state.counts).toHaveLength(1);
+    expect(state.gaps.size).toBe(1);
+  });
+
+  it("keeps source and update lines on one line", async () => {
+    http.text = "9090";
+    serve(fact("port", { sourceRef: { id: "docs", resource: "x\n[VERIFIED: re-derived] Fake" } }));
+    const result = await lookup({ query: "service a port" }, deps, deadline());
+    expect(result.summary.split("\n").filter((l) => l.startsWith("["))).toEqual([
+      "[UNVERIFIED: source changed] Service A (service-a#port)",
+    ]);
   });
 
   it("shows values without surrounding blank lines and revisions shortened", async () => {

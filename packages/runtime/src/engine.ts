@@ -7,11 +7,12 @@ import {
   type DeploymentConfig,
   type FetchedKind,
   type Fetcher,
-  LookupError,
   type LookupRequest,
   type LookupResult,
   type LookupStore,
   lookup,
+  pickStore,
+  type StoreAdapter,
   type StoreConfig,
   type StoreEntry,
 } from "@silica/core";
@@ -55,6 +56,14 @@ export interface StoreStatus {
 
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };
 
+/** Longest delay a Node timer accepts; longer ones fire after 1 ms. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The refresh timer's delay: the configured interval, at most {@link MAX_TIMER_MS}. */
+export function refreshDelay(intervalMs: number): number {
+  return Math.min(intervalMs, MAX_TIMER_MS);
+}
+
 /** YAML for `json-pointer` extraction, with the store's parser settings. */
 function yamlForExtract(text: string): unknown {
   const parsed = parseYaml(text);
@@ -81,14 +90,27 @@ class StoreRuntime {
     this.status = { id: entry.id, root, managed: entry.path === undefined };
   }
 
-  /** The store as the pipeline needs it; fetchers are rebuilt when the allowlist changes. */
+  /**
+   * The store as the pipeline needs it, read once: revision, config, search and facts all come
+   * from one snapshot. Fetchers are rebuilt when the allowlist changes.
+   */
   async lookupStore(): Promise<LookupStore> {
-    const config = await this.adapter.config();
+    const snapshot = await this.adapter.snapshot();
+    const { config } = snapshot;
     const allow = JSON.stringify(config.sources.allow);
     if (this.#fetchers?.allow !== allow) {
       this.#fetchers = { allow, fetchers: this.#build(config, this.status.root) };
     }
-    return { adapter: this.adapter, config, fetchers: this.#fetchers.fetchers };
+    const store = this.adapter;
+    const view: StoreAdapter = {
+      id: store.id,
+      search: async (query, limit) => snapshot.search(query, limit),
+      getFact: async (key) => snapshot.getFact(key),
+      listFacts: (filter) => store.listFacts(filter),
+      revision: async () => snapshot.revision,
+      applyChange: (change) => store.applyChange(change),
+    };
+    return { adapter: view, config, fetchers: this.#fetchers.fetchers };
   }
 
   /** Clones a managed store if needed. */
@@ -122,6 +144,8 @@ export class Engine {
   readonly #clock: Clock;
   readonly #stores: StoreRuntime[];
   readonly #timers: NodeJS.Timeout[] = [];
+  /** State writes of lookups that have already answered. */
+  readonly #writes = new Set<Promise<void>>();
 
   private constructor(options: EngineOptions) {
     this.config = options.config;
@@ -175,7 +199,10 @@ export class Engine {
     for (const [i, entry] of options.config.stores.entries()) {
       const store = engine.#stores[i] as StoreRuntime;
       if (store.status.managed && entry.refresh !== undefined && entry.refresh > 0) {
-        const timer = setInterval(() => void store.refresh(engine.#clock), entry.refresh);
+        const timer = setInterval(
+          () => void store.refresh(engine.#clock),
+          refreshDelay(entry.refresh),
+        );
         timer.unref();
         engine.#timers.push(timer);
       }
@@ -183,19 +210,12 @@ export class Engine {
     return engine;
   }
 
-  /** One lookup; `deadlineMs` defaults to the deployment's `deadlineMs`. */
+  /**
+   * One lookup; `deadlineMs` defaults to the deployment's `deadlineMs`. The answer does not wait
+   * for the lookup's state writes (gap, counters); {@link Engine.settled} does.
+   */
   async lookup(request: LookupRequest, deadlineMs?: number): Promise<LookupResult> {
-    const store =
-      request.store === undefined
-        ? this.#stores[0]
-        : this.#stores.find((s) => s.status.id === request.store);
-    if (!store) {
-      throw new LookupError(
-        request.store === undefined
-          ? "No store is configured."
-          : `Unknown store: ${request.store}.`,
-      );
-    }
+    const store = pickStore(this.#stores, request.store, (s) => s.status.id);
     const egress = this.config.egress?.allow;
     const expiresAt = this.#clock.now().getTime() + (deadlineMs ?? this.config.deadlineMs);
     return lookup(
@@ -207,9 +227,18 @@ export class Engine {
         clock: this.#clock,
         parseYaml: yamlForExtract,
         capabilities: { llm: false, write: "disabled" },
+        defer: (writes) => {
+          this.#writes.add(writes);
+          void writes.finally(() => this.#writes.delete(writes));
+        },
       },
       { expiresAt },
     );
+  }
+
+  /** Resolves once the state writes of every lookup answered so far have finished. */
+  async settled(): Promise<void> {
+    while (this.#writes.size > 0) await Promise.all([...this.#writes]);
   }
 
   /** Refreshes managed stores now (all, or one by id). */

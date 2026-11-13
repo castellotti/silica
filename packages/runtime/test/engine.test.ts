@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LookupResult } from "@silica/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { ConfigError, deploymentFromEnv, Engine, loadDeploymentConfig } from "../src/index.ts";
+import {
+  ConfigError,
+  deploymentFromEnv,
+  Engine,
+  loadDeploymentConfig,
+  refreshDelay,
+} from "../src/index.ts";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-okf");
 const NOW = Date.parse("2026-11-12T12:00:00Z");
@@ -13,7 +19,10 @@ let root: string;
 const engines: Engine[] = [];
 
 afterEach(async () => {
-  for (const e of engines.splice(0)) e.close();
+  for (const e of engines.splice(0)) {
+    await e.settled();
+    e.close();
+  }
   if (root) await rm(root, { recursive: true, force: true });
 });
 
@@ -92,6 +101,7 @@ describe("engine lookups over the fixture store", () => {
     expect(result.research).toBeUndefined();
     expect(result.summary).toContain("[UNVERIFIED: source changed]");
     expect(await readFile(join(store, "services/service-a.md"), "utf8")).toBe(before);
+    await engine.settled();
     expect(await engine.state.listGaps()).toEqual([]);
   });
 
@@ -111,6 +121,7 @@ describe("engine lookups over the fixture store", () => {
     expect(fact(r, "services/service-b#rate-limit").verdict.level).toBe("terms-present");
     expect(r.summary).toContain("[TERMS PRESENT — not verified]");
     expect(r.research?.needed).toBe(true);
+    await reworded.engine.settled();
     reworded.engine.close();
     await rm(root, { recursive: true, force: true });
 
@@ -135,6 +146,7 @@ describe("engine lookups over the fixture store", () => {
     const result = await engine.lookup({ query: "service-b retention", limit: 1 });
     expect(fact(result, "services/service-b#retention").verdict.problem).toBe("expired");
     expect(result.summary).toContain("[UNVERIFIED: attestation expired]");
+    await engine.settled();
     expect(await engine.state.listGaps()).toMatchObject([
       { concept: "services/service-b", count: 1 },
     ]);
@@ -225,6 +237,7 @@ describe("engine lookups over the fixture store", () => {
     await Promise.all(
       Array.from({ length: 24 }, (_, i) => engine.lookup({ query: queries[i % 4] as string })),
     );
+    await engine.settled();
     const counters = await engine.state.counters();
     expect(counters.days["2026-11-12"]?.lookups).toBe(24);
     const gaps = await engine.state.listGaps();
@@ -242,6 +255,7 @@ describe("engine lookups over the fixture store", () => {
       "Who owns service-b, and since when?",
     ];
     for (const query of queries) await engine.lookup({ query });
+    await engine.settled();
     const text = (await files(state)).join("\n");
     expect(text.length).toBeGreaterThan(0);
     for (const query of queries) {
@@ -322,6 +336,13 @@ describe("managed clones", () => {
     const engine = await Engine.start(await loadDeploymentConfig(join(root, "silica.config.yaml")));
     engines.push(engine);
     expect(engine.stores()[0]?.refreshError).toMatch(/git clone failed/);
+  });
+});
+
+describe("refresh timer", () => {
+  it("never asks Node for a delay it would cut to 1 ms", () => {
+    expect(refreshDelay(60_000)).toBe(60_000);
+    expect(refreshDelay(30 * 24 * 3600 * 1000)).toBe(2 ** 31 - 1);
   });
 });
 

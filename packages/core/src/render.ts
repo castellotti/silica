@@ -62,13 +62,13 @@ export function renderLookup(input: RenderInput): string {
     }
     if (fact.storeUpdate) {
       lines.push(
-        `  Store update: ${fact.storeUpdate.status}${fact.storeUpdate.url ? ` ${fact.storeUpdate.url}` : ""}`,
+        `  Store update: ${fact.storeUpdate.status}${fact.storeUpdate.url ? ` ${oneLine(fact.storeUpdate.url)}` : ""}`,
       );
     }
     const source = verdict.source;
     if (source) {
       const rev = source.rev === undefined ? "" : ` at ${shortRev(source.rev)}`;
-      lines.push(`  Source: ${source.resource}${rev}`);
+      lines.push(`  Source: ${oneLine(source.resource)}${rev}`);
     }
     lines.push(
       `  ${oneLine(verdict.detail)}${verdict.cached ? " (from the verification cache)" : ""}`,

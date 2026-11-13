@@ -13,6 +13,21 @@ async function keys(store: OkfStore, query: string): Promise<string[]> {
   return (await store.search(query, 10)).map((h) => h.key);
 }
 
+describe("snapshot", () => {
+  it("answers revision, config, search and facts from one read, even after the files change", async () => {
+    const root = await tempBundle({ "a.md": A });
+    const store = new OkfStore({ id: "s", root });
+    const snapshot = await store.snapshot();
+    await writeFile(join(root, "b.md"), B);
+    await rm(join(root, "a.md"));
+    expect(snapshot.search("alpha", 5).map((h) => h.key)).toEqual(["a#body"]);
+    expect(snapshot.getFact("a#body")?.value).toContain("Alpha body.");
+    expect(snapshot.getFact("b#body")).toBeUndefined();
+    expect(snapshot.config.format).toBe("okf");
+    expect(await store.revision()).not.toBe(snapshot.revision);
+  });
+});
+
 describe("revision outside git", () => {
   it("is a content hash and follows edits", async () => {
     const root = await tempBundle({ "a.md": A });

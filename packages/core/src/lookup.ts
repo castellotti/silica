@@ -4,7 +4,7 @@
 
 import type { AllowRule, StoreConfig } from "./config.ts";
 import type { Fact, LookupFact, LookupResult, Problem, StoreUpdate, Verdict } from "./model.ts";
-import type { Clock, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
+import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
 import { renderLookup } from "./render.ts";
 import { type FetchedKind, verifyFact } from "./verify.ts";
@@ -48,6 +48,11 @@ export interface LookupDeps {
   clock: Clock;
   parseYaml?: (text: string) => unknown;
   capabilities: LookupResult["capabilities"];
+  /**
+   * Takes the lookup's state writes (gap, counters) so the response need not wait for them; the
+   * caller owns them from then on. Without it they are awaited before the lookup returns.
+   */
+  defer?: (writes: Promise<void>) => void;
 }
 
 /** A request the pipeline cannot serve (unknown store, empty query). */
@@ -85,7 +90,7 @@ export async function lookup(
   deadline: Deadline,
 ): Promise<LookupResult> {
   if (request.query.trim() === "") throw new LookupError("The query is empty.");
-  const store = resolveStore(request, deps);
+  const store = pickStore(deps.stores, request.store, (s) => s.adapter.id);
   const storeId = store.adapter.id;
   const limit = Math.min(
     MAX_LOOKUP_LIMIT,
@@ -126,27 +131,29 @@ export async function lookup(
   const day = today(deps.clock);
 
   let research: LookupResult["research"];
+  const writes: Array<Promise<unknown>> = [];
   const gapFact = facts.find((_, i) => isGap(verdicts[i] as Verdict));
   if (facts.length === 0 || gapFact) {
+    // The gap id is a hash of store and terms, so it is known before the gap is recorded. A query
+    // of stop words only has no terms to record, but still gets the directive.
     const terms = gapTerms(request.query);
     if (terms.length > 0) {
       const gap = { store: storeId, terms, ...(gapFact ? { concept: gapFact.concept } : {}) };
-      let id = gapId(storeId, terms);
-      try {
-        id = (await deps.state.recordGap(gap, day)).id;
-      } catch {
-        // Not recorded; the directive still stands.
-      }
-      research = {
-        needed: true,
-        gapId: id,
-        directive: RESEARCH_DIRECTIVE,
-        submitTool: "silica_submit",
-      };
+      writes.push(deps.state.recordGap(gap, day));
     }
+    research = {
+      needed: true,
+      gapId: gapId(storeId, terms),
+      directive: RESEARCH_DIRECTIVE,
+      submitTool: "silica_submit",
+    };
   }
+  writes.push(deps.state.count(counts(storeId, results, coverage, research !== undefined), day));
 
-  await count(deps.state, day, storeId, results, coverage, research !== undefined);
+  // State is best effort: a failed write never fails the lookup.
+  const settled = Promise.allSettled(writes).then(() => undefined);
+  if (deps.defer) deps.defer(settled);
+  else await settled;
 
   const attestExpires = new Map<string, string>();
   for (const fact of facts) if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
@@ -164,15 +171,15 @@ export async function lookup(
   };
 }
 
-function resolveStore(request: LookupRequest, deps: LookupDeps): LookupStore {
-  const store =
-    request.store === undefined
-      ? deps.stores[0]
-      : deps.stores.find((s) => s.adapter.id === request.store);
-  if (!store) {
-    throw new LookupError(
-      request.store === undefined ? "No store is configured." : `Unknown store: ${request.store}.`,
-    );
+/** The store with id `id`, or the first store when no id is given. */
+export function pickStore<T>(
+  stores: readonly T[],
+  id: string | undefined,
+  idOf: (s: T) => string,
+): T {
+  const store = id === undefined ? stores[0] : stores.find((s) => idOf(s) === id);
+  if (store === undefined) {
+    throw new LookupError(id === undefined ? "No store is configured." : `Unknown store: ${id}.`);
   }
   return store;
 }
@@ -195,41 +202,28 @@ function coverageOf(
   return sound ? "covered" : "partial";
 }
 
-async function count(
-  state: StateStore,
-  day: string,
+/** One counter update for the whole lookup. */
+function counts(
   store: string,
   facts: readonly LookupFact[],
   coverage: LookupResult["coverage"],
   researchNeeded: boolean,
-): Promise<void> {
-  const deltas = [
-    {
-      deployment: {
-        lookups: 1,
-        notCovered: coverage === "not-covered" ? 1 : 0,
-        researchNeeded: researchNeeded ? 1 : 0,
-      },
+): CounterDelta {
+  return {
+    deployment: {
+      lookups: 1,
+      notCovered: coverage === "not-covered" ? 1 : 0,
+      researchNeeded: researchNeeded ? 1 : 0,
     },
-    ...facts.map((f) => ({
-      fact: {
-        store,
-        key: f.key,
-        lookups: 1,
-        verified: f.verdict.verified ? 1 : 0,
-        failed: f.verdict.verified ? 0 : 1,
-      },
+    facts: facts.map((f) => ({
+      store,
+      key: f.key,
+      lookups: 1,
+      verified: f.verdict.verified ? 1 : 0,
+      // A valid attestation has no problem, so it is not a failure.
+      failed: f.verdict.problem === undefined ? 0 : 1,
     })),
-  ];
-  await Promise.all(
-    deltas.map(async (delta) => {
-      try {
-        await state.count(delta, day);
-      } catch {
-        // Counters are best effort.
-      }
-    }),
-  );
+  };
 }
 
 /** Today's date (UTC) as `YYYY-MM-DD`; the epoch date if the clock cannot be read. */

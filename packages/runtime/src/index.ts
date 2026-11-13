@@ -7,4 +7,10 @@ export {
   type LoadedConfig,
   loadDeploymentConfig,
 } from "./config.ts";
-export { Engine, type EngineOptions, type FetcherSettings, type StoreStatus } from "./engine.ts";
+export {
+  Engine,
+  type EngineOptions,
+  type FetcherSettings,
+  refreshDelay,
+  type StoreStatus,
+} from "./engine.ts";

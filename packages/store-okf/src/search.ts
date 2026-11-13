@@ -97,9 +97,10 @@ export class SearchIndex {
         [concept.tags.join(" "), WEIGHTS.tags],
         [concept.description ?? "", WEIGHTS.description],
       ]);
+      const expansion = terms(concept.title);
       for (const alias of concept.aliases) {
         const phrase = terms(alias);
-        if (phrase.length > 0) this.#aliases.push({ phrase, expansion: terms(concept.title) });
+        if (phrase.length > 0) this.#aliases.push({ phrase, expansion });
       }
       for (const fact of concept.facts) {
         const at = fact.at;
@@ -154,15 +155,18 @@ export class SearchIndex {
     const q = this.#queryTerms(query);
     if (q.size === 0) return [];
     const total = this.#docs.length;
+    // A term's weight and inverse document frequency are the same for every doc.
+    const scored = [...q].map(([t, weight]) => {
+      const df = this.#df.get(t) ?? 0;
+      return { t, weight, idf: Math.log(1 + (total - df + 0.5) / (df + 0.5)) };
+    });
     const hits: FactHit[] = [];
     for (const doc of this.#docs) {
+      const norm = K1 * (1 - B + (B * doc.length) / this.#avgLength);
       let score = 0;
-      for (const [t, weight] of q) {
+      for (const { t, weight, idf } of scored) {
         const tf = doc.tf.get(t);
         if (tf === undefined) continue;
-        const df = this.#df.get(t) ?? 0;
-        const idf = Math.log(1 + (total - df + 0.5) / (df + 0.5));
-        const norm = K1 * (1 - B + (B * doc.length) / this.#avgLength);
         score += weight * idf * ((tf * (K1 + 1)) / (tf + norm));
       }
       if (score > 0) hits.push({ key: doc.key, score });

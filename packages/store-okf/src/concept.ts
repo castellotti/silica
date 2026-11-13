@@ -99,13 +99,11 @@ export function parseConcept(
   reportDuplicateHeadings(blocks, file, issues);
 
   const xs = fm === undefined ? undefined : readXSilica(fm, file, issues);
-  const specs: FactSpec[] = xs?.facts.length
-    ? xs.facts
-    : [{ id: BODY_FACT_ID, at: { body: true } }];
+  const declared = xs !== undefined && xs.facts.length > 0;
+  const specs: FactSpec[] = declared ? xs.facts : [{ id: BODY_FACT_ID, at: { body: true } }];
   specs.forEach((spec, i) => {
-    const path = `x-silica.facts[${i}]`;
     const fact = buildFact(concept, spec, blocks, fm, xs, sources);
-    if (xs?.facts.length) checkFact(fact, path, file, config, issues);
+    if (declared) checkFact(fact, `x-silica.facts[${i}]`, file, config, issues);
     concept.facts.push(fact);
   });
   return concept;

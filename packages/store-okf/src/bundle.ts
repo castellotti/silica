@@ -37,6 +37,9 @@ export const DEFAULT_LIMITS: BundleLimits = {
   maxDepth: 32,
 };
 
+/** Files opened at once while reading a snapshot. */
+const READ_BATCH = 32;
+
 export interface SnapshotFile {
   /** Bundle-relative path, `/`-separated. */
   file: string;
@@ -93,22 +96,33 @@ export async function readSnapshot(
 ): Promise<Snapshot> {
   const issues = new IssueList();
   const files: SnapshotFile[] = [];
-  const read = async (file: string, optional = false) => {
-    const bytes = await readBytes(root, file, limits, issues, optional);
-    if (bytes !== undefined) files.push({ file, bytes });
-  };
 
   // O_NOFOLLOW guards only the file itself; a linked `.silica` directory is refused here.
   const dir = await lstat(join(root, ".silica")).catch(() => undefined);
-  if (dir?.isDirectory()) await read(STORE_CONFIG_FILE, true);
-  else if (dir !== undefined) {
+  if (dir?.isDirectory()) {
+    const bytes = await readBytes(root, STORE_CONFIG_FILE, limits, issues, true);
+    if (bytes !== undefined) files.push({ file: STORE_CONFIG_FILE, bytes });
+  } else if (dir !== undefined) {
     issues.error(
       "store-config",
       ".silica",
       "must be a directory, not a link or file; defaults apply",
     );
   }
-  for (const file of await walk(root, limits, issues)) await read(file);
+  // Read in batches; each read reports into its own list so files and issues keep path order.
+  const paths = await walk(root, limits, issues);
+  for (let i = 0; i < paths.length; i += READ_BATCH) {
+    const batch = await Promise.all(
+      paths.slice(i, i + READ_BATCH).map(async (file) => {
+        const own = new IssueList();
+        return { file, bytes: await readBytes(root, file, limits, own, false), own };
+      }),
+    );
+    for (const { file, bytes, own } of batch) {
+      issues.issues.push(...own.issues);
+      if (bytes !== undefined) files.push({ file, bytes });
+    }
+  }
 
   const hash = createHash("sha256");
   for (const { file, bytes } of files) {

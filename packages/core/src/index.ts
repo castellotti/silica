@@ -6,11 +6,14 @@ export * from "./config.ts";
 export * from "./extract.ts";
 export * from "./fact-key.ts";
 export { sha256, sha256Hex, utf8Encode } from "./hash.ts";
+export * from "./lookup.ts";
 export * from "./markdown.ts";
 export * from "./model.ts";
 export { contentHash, normalise } from "./normalise.ts";
 export type * from "./ports.ts";
 export * from "./privacy.ts";
+export * from "./query.ts";
+export * from "./render.ts";
 export * from "./terms.ts";
 export {
   DEFAULT_DEADLINE_MS,

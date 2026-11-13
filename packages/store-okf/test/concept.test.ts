@@ -263,7 +263,21 @@ describe("loci", () => {
 
   it("warns about duplicate headings once each", () => {
     const { issues } = facts("{ id: run, at: { section: Run Locally } }");
-    expect(issues).toEqual(["warning duplicate-heading services/service-a.md"]);
+    expect(issues.filter((i) => i.includes("duplicate-heading"))).toEqual([
+      "warning duplicate-heading services/service-a.md",
+    ]);
+  });
+
+  it("warns about a fact with a value but no source", () => {
+    expect(facts("{ id: run, at: { section: Run Locally } }").issues).toContain(
+      "warning fact-source services/service-a.md x-silica.facts[0].source",
+    );
+    const attested = facts(
+      "{ id: run, at: { section: Run Locally }, mode: attested, attest: { by: 'human:team-x', at: '2026-11-01T10:00:00Z', expires: '2027-11-01T10:00:00Z' } }",
+    );
+    expect(attested.issues).toContain(
+      "warning fact-source services/service-a.md x-silica.facts[0].source",
+    );
   });
 });
 

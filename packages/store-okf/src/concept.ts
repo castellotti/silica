@@ -151,6 +151,16 @@ function checkFact(
   if (fact.state === "absent") {
     issues.warn("fact-locus", file, `the locus of fact '${fact.id}' does not exist`, `${path}.at`);
   }
+  if (fact.sourceId === undefined && fact.state === "present") {
+    issues.warn(
+      "fact-source",
+      file,
+      fact.mode === "attested"
+        ? `attested fact '${fact.id}' names no source; cite one of kind 'attested'`
+        : `fact '${fact.id}' names no source recipe, so it cannot be checked`,
+      `${path}.source`,
+    );
+  }
   if (fact.source !== undefined && fact.sourceRef === undefined) {
     issues.warn(
       "fact-source",

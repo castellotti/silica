@@ -1,6 +1,7 @@
+import { MAX_QUERY_TERMS, stem, searchTerms as terms } from "@silica/core";
 import { describe, expect, it } from "vitest";
 import { type Concept, parseConcept } from "../src/concept.ts";
-import { MAX_QUERY_TERMS, MAX_SEARCH_LIMIT, SearchIndex, stem, terms } from "../src/search.ts";
+import { MAX_SEARCH_LIMIT, SearchIndex } from "../src/search.ts";
 import { concept, defaultConfig, newIssues } from "./helpers.ts";
 
 function index(

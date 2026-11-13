@@ -11,9 +11,10 @@ store together with its source, as a reviewable change.
 ## Status
 
 **Pre-alpha.** Nothing here is usable yet. The repository contains the core library (fact model,
-extractors, verifier), a reader for Open Knowledge Format stores, and source fetchers for local
-files, git repositories over HTTPS and web pages; there is no command-line tool or server yet.
-Interfaces, file formats and package names will change without notice.
+extractors, verifier, read-only lookup pipeline), a reader for Open Knowledge Format stores, source
+fetchers for local files, git repositories over HTTPS and web pages, a JSON-file state store, and
+a runtime that assembles them from configuration. There is no command-line tool or server yet, and
+nothing writes to a store. Interfaces, file formats and package names will change without notice.
 
 ## Goals
 

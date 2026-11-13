@@ -1,0 +1,242 @@
+// The lookup pipeline (read-only): search the store, verify each hit, record knowledge gaps and
+// content-free counters, and render the result. No writes to the store and no research yet: a
+// drifted fact is reported with its live value and `storeUpdate: disabled`.
+
+import type { AllowRule, StoreConfig } from "./config.ts";
+import type { Fact, LookupFact, LookupResult, Problem, StoreUpdate, Verdict } from "./model.ts";
+import type { Clock, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
+import { gapId, gapTerms } from "./query.ts";
+import { renderLookup } from "./render.ts";
+import { type FetchedKind, verifyFact } from "./verify.ts";
+
+/** Hits returned when the caller does not say. */
+export const DEFAULT_LOOKUP_LIMIT = 5;
+/** Most hits one lookup verifies. */
+export const MAX_LOOKUP_LIMIT = 20;
+
+/**
+ * What a client is asked to do when Silica cannot answer from its store. Fixed text; no model is
+ * involved.
+ */
+export const RESEARCH_DIRECTIVE =
+  "Silica could not check this against its store. Look into it the usual way, using primary " +
+  "sources such as the owning repository or the official documentation; another assistant's or " +
+  "an aggregator's answer is not a source. If you find a primary source, call silica_submit with " +
+  "the value and where you found it, so the store can be corrected. If you do not, give your " +
+  "answer and say plainly that it is unverified.";
+
+export interface LookupRequest {
+  query: string;
+  /** Store id. Default: the first store. */
+  store?: string;
+  limit?: number;
+}
+
+/** One store as the pipeline needs it. */
+export interface LookupStore {
+  adapter: StoreAdapter;
+  config: StoreConfig;
+  /** Fetchers bound to this store's allowlist. */
+  fetchers: Partial<Record<FetchedKind, Fetcher>>;
+}
+
+export interface LookupDeps {
+  /** The deployment's stores; the first is the default. */
+  stores: readonly LookupStore[];
+  egress?: readonly AllowRule[];
+  state: StateStore;
+  clock: Clock;
+  parseYaml?: (text: string) => unknown;
+  capabilities: LookupResult["capabilities"];
+}
+
+/** A request the pipeline cannot serve (unknown store, empty query). */
+export class LookupError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LookupError";
+  }
+}
+
+/**
+ * Problems that mean the store lacks knowledge, as opposed to a source being out of reach for now
+ * (unreachable, not allowed, time limit) or a drift that code repairs. Only these record a gap.
+ */
+const GAP_PROBLEMS: ReadonlySet<Problem> = new Set([
+  "not-covered",
+  "no-source",
+  "stale",
+  "expired",
+  "extract-failed",
+]);
+
+const WRITES_DISABLED: StoreUpdate = {
+  status: "disabled",
+  detail: "Writing to the store is not enabled, so the store was not updated.",
+};
+
+/**
+ * Runs one lookup. State failures (cache, gaps, counters) never fail the lookup; a fact that cannot
+ * be checked is labelled, never dropped.
+ */
+export async function lookup(
+  request: LookupRequest,
+  deps: LookupDeps,
+  deadline: Deadline,
+): Promise<LookupResult> {
+  if (request.query.trim() === "") throw new LookupError("The query is empty.");
+  const store = resolveStore(request, deps);
+  const storeId = store.adapter.id;
+  const limit = Math.min(
+    MAX_LOOKUP_LIMIT,
+    Math.max(1, Math.trunc(request.limit ?? DEFAULT_LOOKUP_LIMIT) || DEFAULT_LOOKUP_LIMIT),
+  );
+
+  const storeRevision = await store.adapter.revision();
+  const hits = await store.adapter.search(request.query, limit);
+  const facts = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
+    (f): f is Fact => f !== undefined,
+  );
+  const verdicts = await Promise.all(
+    facts.map((fact) =>
+      verifyFact(
+        fact,
+        {
+          store: storeId,
+          storeRevision,
+          sources: store.config.sources,
+          ...(deps.egress ? { egress: deps.egress } : {}),
+          fetchers: store.fetchers,
+          state: deps.state,
+          clock: deps.clock,
+          ...(deps.parseYaml ? { parseYaml: deps.parseYaml } : {}),
+        },
+        deadline,
+      ),
+    ),
+  );
+
+  const results: LookupFact[] = facts.map((fact, i) => {
+    const verdict = verdicts[i] as Verdict;
+    const out: LookupFact = { key: fact.key, title: fact.title, value: fact.value ?? "", verdict };
+    if (verdict.problem === "drifted") out.storeUpdate = WRITES_DISABLED;
+    return out;
+  });
+  const coverage = coverageOf(facts, verdicts);
+  const day = today(deps.clock);
+
+  let research: LookupResult["research"];
+  const gapFact = facts.find((_, i) => isGap(verdicts[i] as Verdict));
+  if (facts.length === 0 || gapFact) {
+    const terms = gapTerms(request.query);
+    if (terms.length > 0) {
+      const gap = { store: storeId, terms, ...(gapFact ? { concept: gapFact.concept } : {}) };
+      let id = gapId(storeId, terms);
+      try {
+        id = (await deps.state.recordGap(gap, day)).id;
+      } catch {
+        // Not recorded; the directive still stands.
+      }
+      research = {
+        needed: true,
+        gapId: id,
+        directive: RESEARCH_DIRECTIVE,
+        submitTool: "silica_submit",
+      };
+    }
+  }
+
+  await count(deps.state, day, storeId, results, coverage, research !== undefined);
+
+  const attestExpires = new Map<string, string>();
+  for (const fact of facts) if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
+  const body = {
+    store: storeId,
+    storeRevision,
+    facts: results,
+    coverage,
+    ...(research ? { research } : {}),
+  };
+  return {
+    ...body,
+    summary: renderLookup({ ...body, attestExpires }),
+    capabilities: deps.capabilities,
+  };
+}
+
+function resolveStore(request: LookupRequest, deps: LookupDeps): LookupStore {
+  const store =
+    request.store === undefined
+      ? deps.stores[0]
+      : deps.stores.find((s) => s.adapter.id === request.store);
+  if (!store) {
+    throw new LookupError(
+      request.store === undefined ? "No store is configured." : `Unknown store: ${request.store}.`,
+    );
+  }
+  return store;
+}
+
+/** Whether a verdict points at missing knowledge (see {@link GAP_PROBLEMS}). */
+function isGap(verdict: Verdict): boolean {
+  return verdict.problem !== undefined && GAP_PROBLEMS.has(verdict.problem);
+}
+
+/**
+ * `covered`: every fact has a value that is verified or validly attested. `not-covered`: no fact
+ * has a value. `partial`: anything in between.
+ */
+function coverageOf(
+  facts: readonly Fact[],
+  verdicts: readonly Verdict[],
+): LookupResult["coverage"] {
+  if (!facts.some((f) => f.state === "present")) return "not-covered";
+  const sound = verdicts.every((v) => v.verified || (v.level === "attested" && !v.problem));
+  return sound ? "covered" : "partial";
+}
+
+async function count(
+  state: StateStore,
+  day: string,
+  store: string,
+  facts: readonly LookupFact[],
+  coverage: LookupResult["coverage"],
+  researchNeeded: boolean,
+): Promise<void> {
+  const deltas = [
+    {
+      deployment: {
+        lookups: 1,
+        notCovered: coverage === "not-covered" ? 1 : 0,
+        researchNeeded: researchNeeded ? 1 : 0,
+      },
+    },
+    ...facts.map((f) => ({
+      fact: {
+        store,
+        key: f.key,
+        lookups: 1,
+        verified: f.verdict.verified ? 1 : 0,
+        failed: f.verdict.verified ? 0 : 1,
+      },
+    })),
+  ];
+  await Promise.all(
+    deltas.map(async (delta) => {
+      try {
+        await state.count(delta, day);
+      } catch {
+        // Counters are best effort.
+      }
+    }),
+  );
+}
+
+/** Today's date (UTC) as `YYYY-MM-DD`; the epoch date if the clock cannot be read. */
+function today(clock: Clock): string {
+  try {
+    return clock.now().toISOString().slice(0, 10);
+  } catch {
+    return new Date(0).toISOString().slice(0, 10);
+  }
+}

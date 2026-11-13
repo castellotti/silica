@@ -3,20 +3,12 @@
 import type { IncomingMessage } from "node:http";
 import { type RequestOptions, request } from "node:https";
 import type { LookupFunction } from "node:net";
-import { rootCertificates } from "node:tls";
+import { createSecureContext, rootCertificates, type SecureContext } from "node:tls";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import type { FetchCtx, Fetched, Fetcher, FetchFailure, Probed, SourceRecipe } from "@silica/core";
-import {
-  type AddressPolicy,
-  isPublicAddress,
-  type ResolvedAddress,
-  type Resolver,
-  resolvePublic,
-  systemResolver,
-} from "./address.ts";
+import { type AddressOptions, type ResolvedAddress, resolvePublic } from "./address.ts";
 import {
   type AllowOptions,
-  type Budget,
   budget,
   checkAllowed,
   contentRev,
@@ -24,16 +16,11 @@ import {
   DEFAULT_TIMEOUT_MS,
   decodeText,
   failure,
-  timedOut,
   withinBudget,
 } from "./common.ts";
 import { htmlToText } from "./html.ts";
 
-export interface HttpFetcherOptions extends AllowOptions {
-  /** Host name resolver. Default: the system resolver. */
-  resolve?: Resolver;
-  /** Which resolved addresses may be connected to. Default: public addresses only. */
-  addressAllowed?: AddressPolicy;
+export interface HttpFetcherOptions extends AllowOptions, AddressOptions {
   /** Extra trusted certificate authorities (PEM), added to Node's default roots. */
   ca?: readonly string[];
   /** Largest response body, in bytes, before and after decompression. Default 5 MiB. */
@@ -74,13 +61,16 @@ interface Body {
 export class HttpFetcher implements Fetcher {
   readonly kind = "http" as const;
   readonly #options: HttpFetcherOptions;
-  readonly #ca: string[] | undefined;
+  /** Node's default roots plus the extra authorities, built once; undefined without extras. */
+  readonly #tls: SecureContext | undefined;
   readonly #validators = new Map<string, Validators>();
 
   constructor(options: HttpFetcherOptions) {
     this.#options = options;
-    this.#ca =
-      options.ca && options.ca.length > 0 ? [...rootCertificates, ...options.ca] : undefined;
+    this.#tls =
+      options.ca && options.ca.length > 0
+        ? createSecureContext({ ca: [...rootCertificates, ...options.ca] })
+        : undefined;
   }
 
   async probe(src: SourceRecipe, ctx: FetchCtx): Promise<Probed | FetchFailure> {
@@ -131,14 +121,13 @@ export class HttpFetcher implements Fetcher {
       this.#options.now ?? Date.now,
     );
     const known = conditional ? this.#validators.get(src.url) : undefined;
-    return withinBudget(time, (signal) => this.#follow(new URL(src.url), known, signal, time));
+    return withinBudget(time, (signal) => this.#follow(new URL(src.url), known, signal));
   }
 
   async #follow(
     start: URL,
     known: Validators | undefined,
     signal: AbortSignal,
-    time: Budget,
   ): Promise<{ ok: true; body: Body } | { ok: true; rev: string } | FetchFailure> {
     const maxRedirects = this.#options.maxRedirects ?? 5;
     let url = start;
@@ -148,20 +137,17 @@ export class HttpFetcher implements Fetcher {
         if (refused)
           return failure("not-allowed", `redirected to a source that is not on the allowlist`);
       }
-      const resolved = await resolvePublic(
-        url.hostname,
-        this.#options.resolve ?? systemResolver,
-        this.#options.addressAllowed ?? isPublicAddress,
-      );
+      const resolved = await resolvePublic(url.hostname, this.#options);
       if (!resolved.ok) return resolved;
 
+      // A timeout during the request or the body is reported by `withinBudget`, whatever this returns.
       const response = await this.#request(url, resolved.address, known, signal);
-      if (!response.ok) return signal.aborted ? timedOut(time) : response;
+      if (!response.ok) return response;
       const res = response.res;
       const status = res.statusCode ?? 0;
+      if (status !== 200) res.resume();
 
       if (REDIRECTS.has(status)) {
-        res.resume();
         const location = res.headers.location;
         if (location === undefined)
           return failure("unreachable", `HTTP ${status} without a location`);
@@ -175,20 +161,10 @@ export class HttpFetcher implements Fetcher {
         // The allowlist check at the top of the next hop refuses anything but https.
         continue;
       }
-      if (status === 304 && known) {
-        res.resume();
-        return { ok: true, rev: known.rev };
-      }
-      if (status === 404 || status === 410) {
-        res.resume();
-        return failure("not-found", `HTTP ${status}`);
-      }
-      if (status !== 200) {
-        res.resume();
-        return failure("unreachable", `HTTP ${status}`);
-      }
-      const body = await this.#body(res);
-      return body.ok || !signal.aborted ? body : timedOut(time);
+      if (status === 304 && known) return { ok: true, rev: known.rev };
+      if (status === 404 || status === 410) return failure("not-found", `HTTP ${status}`);
+      if (status !== 200) return failure("unreachable", `HTTP ${status}`);
+      return this.#body(res);
     }
   }
 
@@ -221,7 +197,7 @@ export class HttpFetcher implements Fetcher {
       family: address.family,
       agent: false,
       signal,
-      ...(this.#ca ? { ca: this.#ca } : {}),
+      ...(this.#tls ? { secureContext: this.#tls } : {}),
     };
     return new Promise((done) => {
       const req = request(options, (res) => done({ ok: true, res }));
@@ -259,7 +235,7 @@ export class HttpFetcher implements Fetcher {
     } catch (e) {
       return failure("unreachable", `the response was interrupted: ${(e as Error).message}`);
     }
-    const decoded = decompress(Buffer.concat(chunks), res.headers["content-encoding"], max);
+    const decoded = decompress(Buffer.concat(chunks, size), res.headers["content-encoding"], max);
     if (!decoded.ok) return decoded;
     const etag = res.headers.etag;
     const lastModified = res.headers["last-modified"];

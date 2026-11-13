@@ -94,12 +94,12 @@ export class FileFetcher implements Fetcher {
       if (!stat.isFile()) return failure("not-found", "the path is not a regular file");
       // Read to the end of the file, or one byte past the limit. The size from stat only sizes the
       // first buffer: the file may have grown since, and some file systems report 0.
-      let buffer = Buffer.alloc(Math.min(max + 1, Math.max(stat.size + 1, 64 * 1024)));
+      let buffer = Buffer.allocUnsafe(Math.min(max + 1, Math.max(stat.size + 1, 64 * 1024)));
       let length = 0;
       for (;;) {
         if (length === buffer.length) {
           if (length > max) break;
-          const bigger = Buffer.alloc(Math.min(max + 1, buffer.length * 2));
+          const bigger = Buffer.allocUnsafe(Math.min(max + 1, buffer.length * 2));
           buffer.copy(bigger, 0, 0, length);
           buffer = bigger;
         }

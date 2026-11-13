@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AllowRule, FetchCtx, SourceRecipe } from "@silica/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { ResolvedAddress } from "../src/address.ts";
 import { classifyGitError, GitFetcher, type GitFetcherOptions } from "../src/git.ts";
 import {
   git,
   gitBackend,
   makeCert,
   removeDir,
+  resolver,
   startServer,
   type TestCert,
   type TestServer,
@@ -122,17 +122,6 @@ afterEach(async () => {
   }
   await removeDir(cacheDir);
 });
-
-function resolver(map: Record<string, string>) {
-  const calls: string[] = [];
-  const resolve = async (name: string): Promise<ResolvedAddress[]> => {
-    calls.push(name);
-    const address = map[name];
-    if (address === undefined) throw new Error("ENOTFOUND");
-    return [{ address, family: 4 }];
-  };
-  return { calls, resolve };
-}
 
 function fetcher(options: Partial<GitFetcherOptions> = {}) {
   const r = resolver({ "git.example.com": "127.0.0.1" });

@@ -8,6 +8,7 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ResolvedAddress } from "../src/address.ts";
 
 export interface TestCert {
   key: string;
@@ -69,6 +70,18 @@ export async function makeCert(): Promise<TestCert> {
     certFile,
     dir,
   };
+}
+
+/** A resolver for the test names; it records each lookup. */
+export function resolver(map: Record<string, string>) {
+  const calls: string[] = [];
+  const resolve = async (host: string): Promise<ResolvedAddress[]> => {
+    calls.push(host);
+    const address = map[host];
+    if (address === undefined) throw new Error("ENOTFOUND");
+    return [{ address, family: address.includes(":") ? 6 : 4 }];
+  };
+  return { calls, resolve };
 }
 
 export type Handler = (req: IncomingMessage, res: ServerResponse) => void;

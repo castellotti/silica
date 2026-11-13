@@ -3,6 +3,8 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import type { FetchFailure } from "@silica/core";
+import { failure } from "./common.ts";
 
 export interface ResolvedAddress {
   address: string;
@@ -14,6 +16,14 @@ export type Resolver = (host: string) => Promise<ResolvedAddress[]>;
 
 /** Whether a fetcher may connect to an address. */
 export type AddressPolicy = (address: string) => boolean;
+
+/** How a network fetcher resolves host names and which addresses it may connect to. */
+export interface AddressOptions {
+  /** Host name resolver. Default: the system resolver. */
+  resolve?: Resolver;
+  /** Which resolved addresses may be connected to. Default: public addresses only. */
+  addressAllowed?: AddressPolicy;
+}
 
 /** The system resolver (`getaddrinfo`), returning every address. */
 export const systemResolver: Resolver = async (host) => {
@@ -146,13 +156,6 @@ function parseV6(text: string): number[] | undefined {
   return out;
 }
 
-/** Failure of {@link resolvePublic}: the host did not resolve, or resolved to a refused address. */
-export interface ResolveRefusal {
-  ok: false;
-  reason: "unreachable" | "not-allowed";
-  detail: string;
-}
-
 /**
  * Resolves `host` and returns one address to connect to. Refuses the host if any of its addresses
  * fails the policy, so a name with one public and one private address cannot be used to reach the
@@ -160,25 +163,19 @@ export interface ResolveRefusal {
  */
 export async function resolvePublic(
   host: string,
-  resolve: Resolver,
-  allowed: AddressPolicy,
-): Promise<{ ok: true; address: ResolvedAddress } | ResolveRefusal> {
+  options: AddressOptions,
+): Promise<{ ok: true; address: ResolvedAddress } | FetchFailure> {
+  const { resolve = systemResolver, addressAllowed = isPublicAddress } = options;
   let addresses: ResolvedAddress[];
   try {
     addresses = await resolve(host);
   } catch {
-    return { ok: false, reason: "unreachable", detail: `the host ${host} did not resolve` };
+    addresses = [];
   }
   const first = addresses[0];
-  if (first === undefined) {
-    return { ok: false, reason: "unreachable", detail: `the host ${host} did not resolve` };
-  }
-  if (!addresses.every((a) => allowed(a.address))) {
-    return {
-      ok: false,
-      reason: "not-allowed",
-      detail: `the host ${host} resolves to an address that is not public`,
-    };
+  if (first === undefined) return failure("unreachable", `the host ${host} did not resolve`);
+  if (!addresses.every((a) => addressAllowed(a.address))) {
+    return failure("not-allowed", `the host ${host} resolves to an address that is not public`);
   }
   return { ok: true, address: first };
 }

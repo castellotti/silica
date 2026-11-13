@@ -80,39 +80,39 @@ describe("resolvePublic", () => {
   const allow = isPublicAddress;
 
   it("returns the first address when every address is public", async () => {
-    const result = await resolvePublic(
-      "example.com",
-      async () => [
+    const result = await resolvePublic("example.com", {
+      resolve: async () => [
         { address: "93.184.215.14", family: 4 },
         { address: "2606:2800:21f:cb07:6820:80da:af6b:8b2c", family: 6 },
       ],
-      allow,
-    );
+      addressAllowed: allow,
+    });
     expect(result).toEqual({ ok: true, address: { address: "93.184.215.14", family: 4 } });
   });
 
   it("refuses a host when any one of its addresses is private", async () => {
-    const result = await resolvePublic(
-      "example.com",
-      async () => [
+    const result = await resolvePublic("example.com", {
+      resolve: async () => [
         { address: "93.184.215.14", family: 4 },
         { address: "10.0.0.5", family: 4 },
       ],
-      allow,
-    );
+      addressAllowed: allow,
+    });
     expect(result).toMatchObject({ ok: false, reason: "not-allowed" });
   });
 
   it("reports a host that does not resolve as unreachable", async () => {
-    const failed = await resolvePublic(
-      "example.com",
-      async () => {
+    const failed = await resolvePublic("example.com", {
+      resolve: async () => {
         throw new Error("ENOTFOUND");
       },
-      allow,
-    );
+      addressAllowed: allow,
+    });
     expect(failed).toMatchObject({ ok: false, reason: "unreachable" });
-    const empty = await resolvePublic("example.com", async () => [], allow);
+    const empty = await resolvePublic("example.com", {
+      resolve: async () => [],
+      addressAllowed: allow,
+    });
     expect(empty).toMatchObject({ ok: false, reason: "unreachable" });
   });
 });

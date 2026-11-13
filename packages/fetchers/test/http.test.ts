@@ -3,9 +3,15 @@ import type { ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import type { AllowRule, FetchCtx } from "@silica/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { ResolvedAddress } from "../src/address.ts";
 import { HttpFetcher, type HttpFetcherOptions, isTextType } from "../src/http.ts";
-import { makeCert, removeDir, startServer, type TestCert, type TestServer } from "./servers.ts";
+import {
+  makeCert,
+  removeDir,
+  resolver,
+  startServer,
+  type TestCert,
+  type TestServer,
+} from "./servers.ts";
 
 const ctx = (ms = 10_000): FetchCtx => ({ deadline: { expiresAt: Date.now() + ms } });
 const sha = (bytes: string | Buffer) =>
@@ -139,18 +145,6 @@ beforeEach(() => {
   server.requests.length = 0;
   version = "v1";
 });
-
-/** A resolver for the test names; it records each lookup. */
-function resolver(map: Record<string, string>) {
-  const calls: string[] = [];
-  const resolve = async (host: string): Promise<ResolvedAddress[]> => {
-    calls.push(host);
-    const address = map[host];
-    if (address === undefined) throw new Error("ENOTFOUND");
-    return [{ address, family: address.includes(":") ? 6 : 4 }];
-  };
-  return { calls, resolve };
-}
 
 const NAMES = {
   "docs.example.com": "127.0.0.1",

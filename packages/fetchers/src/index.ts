@@ -2,6 +2,7 @@
 export const PACKAGE_NAME = "@silica/fetchers";
 
 export {
+  type AddressOptions,
   type AddressPolicy,
   isPublicAddress,
   type ResolvedAddress,

@@ -91,6 +91,11 @@ export function htmlToText(html: string): string {
       lines.push(LOOKS_STRUCTURAL.test(text) ? `\\${text}` : text);
     }
   };
+  /** Ends a block: the current line, then a blank line unless inside a list. */
+  const endBlock = () => {
+    endLine();
+    if (lists.length === 0) blank();
+  };
   const languageOf = (attribs: Record<string, string>) =>
     /(?:^|\s)lang(?:uage)?-([A-Za-z0-9_+.#-]+)/.exec(attribs.class ?? "")?.[1] ?? "";
 
@@ -114,8 +119,7 @@ export function htmlToText(html: string): string {
         endLine();
         pre = { depth: 1, text: "", info: languageOf(attribs) };
       } else if (name === "ul" || name === "ol") {
-        endLine();
-        if (lists.length === 0) blank();
+        endBlock();
         const start = Number.parseInt(attribs.start ?? "", 10);
         lists.push({ ordered: name === "ol", next: Number.isInteger(start) ? start : 1 });
       } else if (name === "li") {
@@ -131,8 +135,7 @@ export function htmlToText(html: string): string {
       } else if (name === "br") {
         endLine();
       } else if (BLOCKS.has(name)) {
-        endLine();
-        if (lists.length === 0) blank();
+        endBlock();
       }
     },
     ontext(text) {
@@ -148,10 +151,14 @@ export function htmlToText(html: string): string {
       if (pre) {
         if (name === "pre" && --pre.depth === 0) {
           const body = pre.text.replace(/^\r?\n/, "").replace(/\s+$/, "");
-          const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map((run) => run.length));
+          // Loops, not spreads: a large block would exceed the argument limit.
+          let longest = 0;
+          for (const [run] of body.matchAll(/`+/g)) longest = Math.max(longest, run.length);
           const fence = "`".repeat(Math.max(3, longest + 1));
           blank();
-          lines.push(`${fence}${pre.info}`, ...body.split(/\r?\n/), fence);
+          lines.push(`${fence}${pre.info}`);
+          for (const line of body.split(/\r?\n/)) lines.push(line);
+          lines.push(fence);
           blank();
           pre = undefined;
         }
@@ -167,8 +174,7 @@ export function htmlToText(html: string): string {
       } else if (name === "li" || name === "tr") {
         endLine();
       } else if (BLOCKS.has(name)) {
-        endLine();
-        if (lists.length === 0) blank();
+        endBlock();
       }
     },
   });

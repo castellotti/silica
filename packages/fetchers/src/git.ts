@@ -2,6 +2,7 @@
 // shallow, partial clones. Uses the `git` command without a shell. HTTPS remotes only.
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { access, chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join } from "node:path";
@@ -14,20 +15,11 @@ import {
   parseGitRepo,
   type SourceRecipe,
 } from "@silica/core";
-import {
-  type AddressPolicy,
-  isPublicAddress,
-  type ResolvedAddress,
-  type Resolver,
-  resolvePublic,
-  systemResolver,
-} from "./address.ts";
+import { type AddressOptions, type ResolvedAddress, resolvePublic } from "./address.ts";
 import {
   type AllowOptions,
-  type Budget,
   budget,
   checkAllowed,
-  contentRev,
   DEFAULT_MAX_BYTES,
   DEFAULT_TIMEOUT_MS,
   decodeText,
@@ -47,14 +39,10 @@ export interface GitCredential {
   username?: string;
 }
 
-export interface GitFetcherOptions extends AllowOptions {
+export interface GitFetcherOptions extends AllowOptions, AddressOptions {
   /** Directory for the clone cache (under the deployment's state directory). */
   cacheDir: string;
   credentials?: readonly GitCredential[];
-  /** Host name resolver. Default: the system resolver. */
-  resolve?: Resolver;
-  /** Which resolved addresses may be connected to. Default: public addresses only. */
-  addressAllowed?: AddressPolicy;
   /** Extra trusted certificate authorities, as a PEM file path (`http.sslCAInfo`). */
   caFile?: string;
   /** Largest file returned, in bytes. Default 5 MiB. */
@@ -103,7 +91,6 @@ interface Session {
   args: string[];
   env: Record<string, string>;
   signal: AbortSignal;
-  time: Budget;
 }
 
 /**
@@ -126,7 +113,8 @@ export class GitFetcher implements Fetcher {
   async probe(src: SourceRecipe, ctx: FetchCtx): Promise<Probed | FetchFailure> {
     const target = this.#target(src);
     if ("ok" in target) return target;
-    if (target.ref !== undefined && FULL_SHA.test(target.ref)) return { ok: true, rev: target.ref };
+    const pinned = pinnedCommit(target);
+    if (pinned !== undefined) return { ok: true, rev: pinned };
     return this.#session(target, ctx, async (s) => {
       const remote = await lsRemote(s);
       return remote.ok ? { ok: true, rev: remote.sha } : remote;
@@ -136,7 +124,7 @@ export class GitFetcher implements Fetcher {
   async fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure> {
     const target = this.#target(src);
     if ("ok" in target) return target;
-    const name = contentRev(new TextEncoder().encode(target.key)).slice("sha256:".length, 39);
+    const name = createHash("sha256").update(target.key).digest("hex").slice(0, 32);
     const cache = join(this.#options.cacheDir, `${name}.git`);
     // The fetcher's own time limit starts once it is this operation's turn; the caller's deadline
     // applies to the wait as well.
@@ -153,17 +141,12 @@ export class GitFetcher implements Fetcher {
     if (ready) return ready;
 
     // The commit: a full id as given, or what the ref names on the remote now.
-    let sha: string;
-    let want: string;
-    if (s.target.ref !== undefined && FULL_SHA.test(s.target.ref)) {
-      sha = s.target.ref;
-      want = sha;
-    } else {
-      const remote = await lsRemote(s);
-      if (!remote.ok) return remote;
-      sha = remote.sha;
-      want = remote.name;
-    }
+    const pinned = pinnedCommit(s.target);
+    const remote =
+      pinned !== undefined ? { ok: true as const, sha: pinned, name: pinned } : await lsRemote(s);
+    if (!remote.ok) return remote;
+    let sha = remote.sha;
+    const want = remote.name;
     // Without lazy fetching: in a partial clone, asking for a missing commit would otherwise
     // download it with its whole history back to the shallow boundary.
     const have = await git(s, cache, ["cat-file", "-e", `${sha}^{commit}`], { lazy: false });
@@ -178,20 +161,20 @@ export class GitFetcher implements Fetcher {
         s.target.url,
         `+${want}:refs/silica/fetched`,
       ]);
-      if (fetched.code !== 0) return gitFailure(fetched, s);
+      if (fetched.code !== 0) return gitFailure(fetched);
       const resolved = await git(s, cache, [
         "rev-parse",
         "--verify",
         "refs/silica/fetched^{commit}",
       ]);
-      if (resolved.code !== 0) return gitFailure(resolved, s);
+      if (resolved.code !== 0) return gitFailure(resolved);
       sha = resolved.stdout.toString("utf8").trim();
     }
 
     const listed = await git(s, cache, ["ls-tree", "-z", sha, "--", s.target.path], {
       lazy: false,
     });
-    if (listed.code !== 0) return gitFailure(listed, s);
+    if (listed.code !== 0) return gitFailure(listed);
     const entry = /^(\d+) (\w+) ([0-9a-f]+)\t/.exec(listed.stdout.toString("utf8"));
     if (!entry) return failure("not-found", `no file ${s.target.path} at ${sha.slice(0, 12)}`);
     if (entry[2] !== "blob" || (entry[1] !== "100644" && entry[1] !== "100755")) {
@@ -201,7 +184,7 @@ export class GitFetcher implements Fetcher {
     // The one blob is fetched lazily from the remote here.
     const blob = await git(s, cache, ["cat-file", "blob", entry[3] as string], { maxStdout: max });
     if (blob.overflow) return failure("too-large", `the file is larger than ${max} bytes`);
-    if (blob.code !== 0) return gitFailure(blob, s);
+    if (blob.code !== 0) return gitFailure(blob);
     const text = decodeText(blob.stdout);
     if (text === undefined) return failure("unsupported-media-type", "the file is not UTF-8 text");
     return { ok: true, rev: sha, text, mediaType: mediaTypeOf(s.target.path) };
@@ -249,12 +232,10 @@ export class GitFetcher implements Fetcher {
       this.#options.now ?? Date.now,
     );
     return withinBudget(time, async (signal) => {
-      const resolved = await resolvePublic(
-        target.host,
-        this.#options.resolve ?? systemResolver,
-        this.#options.addressAllowed ?? isPublicAddress,
-      );
-      if (!resolved.ok || signal.aborted) return resolved.ok ? timedOut(time) : resolved;
+      const resolved = await resolvePublic(target.host, this.#options);
+      if (!resolved.ok) return resolved;
+      // Out of time: `withinBudget` reports it; this only keeps any process from starting.
+      if (signal.aborted) return timedOut(time);
       const askpass = await this.#askpass();
       return work({
         target,
@@ -262,7 +243,6 @@ export class GitFetcher implements Fetcher {
         args: this.#configArgs(target, resolved.address, askpass),
         env: this.#env(target, askpass),
         signal,
-        time,
       });
     });
   }
@@ -334,7 +314,7 @@ export class GitFetcher implements Fetcher {
     } catch {
       await mkdir(this.#options.cacheDir, { recursive: true, mode: 0o700 });
       const init = await git(s, this.#options.cacheDir, ["init", "--quiet", "--bare", cache]);
-      return init.code === 0 ? undefined : gitFailure(init, s);
+      return init.code === 0 ? undefined : gitFailure(init);
     }
   }
 
@@ -430,7 +410,7 @@ async function lsRemote(
         : [`refs/heads/${ref}`, `refs/tags/${ref}`];
   const patterns = candidates.flatMap((name) => [name, `${name}^{}`]);
   const listed = await git(s, devNullDir(), ["ls-remote", s.target.url, ...patterns]);
-  if (listed.code !== 0) return gitFailure(listed, s);
+  if (listed.code !== 0) return gitFailure(listed);
   const refs = new Map<string, string>();
   for (const line of listed.stdout.toString("utf8").split("\n")) {
     const [sha, name] = line.split("\t");
@@ -449,9 +429,14 @@ function devNullDir(): string {
   return process.platform === "win32" ? (process.env.TEMP ?? ".") : "/";
 }
 
-function gitFailure(result: GitResult, s: Session): FetchFailure {
-  if (s.signal.aborted) return timedOut(s.time);
+function gitFailure(result: GitResult): FetchFailure {
+  // A command killed by the time limit fails too, but `withinBudget` reports the timeout instead.
   return classifyGitError(result.stderr, result.code);
+}
+
+/** The commit a full-id ref names, known without asking the remote. */
+function pinnedCommit(target: Target): string | undefined {
+  return target.ref !== undefined && FULL_SHA.test(target.ref) ? target.ref : undefined;
 }
 
 /**

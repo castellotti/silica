@@ -1,6 +1,7 @@
 // The `silica` command. `main` takes its arguments and surroundings as parameters and returns the
 // exit code, so tests can run it in-process; `bin.ts` connects it to the real process.
 
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { GapStatus } from "@silica/core";
@@ -40,7 +41,8 @@ const USAGE = `Usage: silica <command> [options]
 Commands:
   init <dir> [--title <text>]     Create a minimal store in <dir>.
   check-store [<dir>]             Check a store against the OKF and Silica rules.
-  lookup <query> [--limit <n>]    Search the store and check each fact found.
+  lookup <query> [--limit <n>]    Search the store and check each fact found. Put -- before a
+                                  query word that starts with -.
   verify <fact-key>... | --all    Check facts against their sources now. Exit code 1 if any
          [--deadline <ms>]        fact is not verified or validly attested.
   gaps list [--status <status>]   List recorded knowledge gaps.
@@ -162,6 +164,9 @@ function storeOf(values: Values): string | undefined {
 async function init(args: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args, { title: { type: "string" } });
   if (helped(values, io)) return EXIT.ok;
+  if (values.config !== undefined || values.store !== undefined) {
+    throw new UsageError("init does not use --config or --store.");
+  }
   if (positionals.length !== 1) throw new UsageError("init needs exactly one directory.");
   const dir = resolve(io.cwd, positionals[0] as string);
   const title = typeof values.title === "string" ? values.title : undefined;
@@ -184,7 +189,10 @@ async function checkStore(args: readonly string[], io: Io): Promise<number> {
   let check: Awaited<ReturnType<Engine["check"]>>;
   if (positionals[0] !== undefined) {
     if (values.store !== undefined) throw new UsageError("Give a directory or --store, not both.");
+    if (values.config !== undefined)
+      throw new UsageError("Give a directory or --config, not both.");
     const root = resolve(io.cwd, positionals[0]);
+    if (!(await isDirectory(root))) throw new Error(`${root} is not a directory.`);
     const store = new OkfStore({ id: "main", root });
     check = { store: root, ...(await store.check()) };
   } else {
@@ -263,9 +271,12 @@ async function status(args: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args);
   if (helped(values, io)) return EXIT.ok;
   if (positionals.length > 0) throw new UsageError("status takes no arguments.");
+  const only = storeOf(values);
   const report = await withEngine(values, io, async (engine, source): Promise<StatusReport> => {
+    const shown = engine.stores().filter((s) => only === undefined || s.id === only);
+    if (shown.length === 0) throw new Error(`Unknown store: ${only}.`);
     const stores = await Promise.all(
-      engine.stores().map(async (s): Promise<StoreReport> => {
+      shown.map(async (s): Promise<StoreReport> => {
         try {
           const check = await engine.check(s.id);
           return {
@@ -300,6 +311,14 @@ async function status(args: readonly string[], io: Io): Promise<number> {
   });
   print(io, values, report, () => renderStatus(report));
   return EXIT.ok;
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function positiveInt(text: string | boolean, flag: string): number {

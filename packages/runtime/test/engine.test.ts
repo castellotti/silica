@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LookupResult } from "@silica/core";
@@ -427,6 +427,17 @@ describe("verify", () => {
       ["guides/onboarding#body", "no-source", false],
     ]);
     expect(report.unknown).toEqual(["nope#x"]);
+  });
+
+  it("does not pass `all` when there was no fact to check", async () => {
+    const { engine } = await deploy({
+      edit: async (s) => {
+        await rm(s, { recursive: true });
+        await mkdir(s);
+      },
+    });
+    const report = await engine.verify({ facts: "all" });
+    expect([report.facts, report.ok]).toEqual([[], false]);
   });
 
   it("reports an unknown key even when every other fact passes", async () => {

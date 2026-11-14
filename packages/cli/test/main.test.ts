@@ -64,6 +64,9 @@ describe("usage", () => {
       ["check-store", "a", "b"],
       ["check-store", ".", "--store", "main"],
       ["status", "extra"],
+      ["init", "x", "--store", "main"],
+      ["init", "x", "--config", "c.yaml"],
+      ["check-store", ".", "--config", "c.yaml"],
     ]) {
       const result = await run(args);
       expect(result.code, args.join(" ")).toBe(EXIT.error);
@@ -115,7 +118,39 @@ describe("init", () => {
   });
 });
 
+describe("init title", () => {
+  it("refuses an empty title, which would make a store that fails check-store", async () => {
+    for (const title of ["", "  \n "]) {
+      const result = await run(["init", join(root, "e"), "--title", title]);
+      expect([result.code, result.err]).toEqual([
+        EXIT.error,
+        expect.stringContaining("title must not be empty"),
+      ]);
+    }
+    await expect(readdir(join(root, "e"))).rejects.toThrow();
+  });
+});
+
 describe("check-store", () => {
+  it("exits 2, not 1, for a directory that does not exist or is a file", async () => {
+    await writeFile(join(root, "file"), "x");
+    for (const dir of [join(root, "missing"), join(root, "file")]) {
+      const result = await run(["check-store", dir]);
+      expect([result.code, result.err]).toEqual([
+        EXIT.error,
+        expect.stringContaining("is not a directory"),
+      ]);
+    }
+  });
+
+  it("status --store shows only that store and rejects an unknown id", async () => {
+    expect(
+      JSON.parse((await run(["status", "--json", "--store", "main"])).out).stores,
+    ).toHaveLength(1);
+    const result = await run(["status", "--store", "other"]);
+    expect([result.code, result.err]).toEqual([EXIT.error, "silica: Unknown store: other.\n"]);
+  });
+
   it("reports warnings with exit code 0 and errors with exit code 1", async () => {
     const ok = await run(["check-store"]);
     expect(ok.code).toBe(EXIT.ok);

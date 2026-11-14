@@ -78,7 +78,7 @@ export interface CheckedFact {
 export interface VerifyReport {
   store: string;
   storeRevision: string;
-  /** True when every checked fact is ok and every requested key exists. */
+  /** True when every checked fact is ok, every requested key exists, and `all` checked something. */
   ok: boolean;
   facts: CheckedFact[];
   /** Requested keys the store does not have. */
@@ -282,7 +282,9 @@ export class Engine {
 
   /**
    * Checks facts against their sources now, for a scheduled drift check: every source is fetched
-   * again, no cached verdict is used, and nothing is written to the state directory.
+   * again, no cached verdict is used, and no verdict or counter is written to the state directory (a
+   * git source may still fill its fetch cache there). With `all`, a store with no fact to check
+   * is not `ok`: a drift check that looked at nothing must not pass.
    */
   async verify(request: VerifyRequest): Promise<VerifyReport> {
     const runtime = pickStore(this.#stores, request.store, (s) => s.status.id);
@@ -326,7 +328,10 @@ export class Engine {
     return {
       store: store.adapter.id,
       storeRevision,
-      ok: unknown.length === 0 && checked.every((f) => f.ok),
+      ok:
+        unknown.length === 0 &&
+        (request.facts !== "all" || checked.length > 0) &&
+        checked.every((f) => f.ok),
       facts: checked,
       unknown,
       unchecked,

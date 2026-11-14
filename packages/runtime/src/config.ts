@@ -70,7 +70,7 @@ export interface FindOptions {
 export async function findDeployment(options: FindOptions = {}): Promise<FoundDeployment> {
   const env = options.env ?? process.env;
   const cwd = resolve(options.cwd ?? process.cwd());
-  const named = options.config ?? (env.SILICA_CONFIG || undefined);
+  const named = options.config || env.SILICA_CONFIG || undefined;
   if (named !== undefined) {
     const path = resolve(cwd, named);
     return { ...(await loadDeploymentConfig(path, env)), source: path };

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { STORE_CONFIG } from "@silica/runtime";
 
-/** The directory is already a store. */
+/** The directory cannot become a store: it is one already, or the title is empty. */
 export class InitError extends Error {
   constructor(message: string) {
     super(message);
@@ -21,6 +21,9 @@ export interface InitResult {
 
 /** Creates `.silica/config.yaml` and, if missing, `index.md` in `dir` (created if needed). */
 export async function initStore(dir: string, title = basename(dir)): Promise<InitResult> {
+  if (oneLine(title) === "") {
+    throw new InitError("The store title must not be empty; pass --title <text>.");
+  }
   await mkdir(join(dir, ".silica"), { recursive: true });
   const result: InitResult = { created: [], kept: [] };
   if (!(await create(join(dir, STORE_CONFIG), storeConfig(title)))) {

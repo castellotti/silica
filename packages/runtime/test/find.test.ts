@@ -74,6 +74,12 @@ describe("findDeployment", () => {
     expect(found.source).toBe(root);
   });
 
+  it("treats an empty --config like no flag, as it does an empty SILICA_CONFIG", async () => {
+    await storeDir(root);
+    const found = await findDeployment({ config: "", env: { SILICA_STATE_DIR: "/s" }, cwd: root });
+    expect(found.source).toBe(root);
+  });
+
   it("uses the default state directory for an enclosing store", async () => {
     await storeDir(root);
     const found = await findDeployment({ env: { XDG_STATE_HOME: join(root, "xdg") }, cwd: root });

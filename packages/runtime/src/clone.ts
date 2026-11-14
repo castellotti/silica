@@ -9,14 +9,22 @@ import { join } from "node:path";
 
 const GIT_TIMEOUT_MS = 120_000;
 
-/** git without inherited `GIT_*` variables, prompts, hooks or fsmonitor. */
+/**
+ * git without inherited `GIT_*` variables, prompts, hooks, fsmonitor or automatic maintenance
+ * (`git fetch` would otherwise start a detached `git maintenance` that outlives the call).
+ */
 function git(cwd: string, args: string[]): Promise<void> {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (!k.toUpperCase().startsWith("GIT_")) env[k] = v;
   }
   env.GIT_TERMINAL_PROMPT = "0";
-  const config = ["core.fsmonitor=false", `core.hooksPath=${devNull}`, "gc.auto=0"];
+  const config = [
+    "core.fsmonitor=false",
+    `core.hooksPath=${devNull}`,
+    "gc.auto=0",
+    "maintenance.auto=false",
+  ];
   return new Promise((done, fail) => {
     execFile(
       "git",

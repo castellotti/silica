@@ -7,7 +7,7 @@ import type { Fact, LookupFact, LookupResult, Problem, StoreUpdate, Verdict } fr
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
 import { renderLookup } from "./render.ts";
-import { type FetchedKind, type VerifyDeps, verifyFact } from "./verify.ts";
+import { type FetchedKind, isSound, type VerifyDeps, verifyFact } from "./verify.ts";
 
 /** Hits returned when the caller does not say. */
 export const DEFAULT_LOOKUP_LIMIT = 5;
@@ -44,7 +44,7 @@ export interface LookupDeps {
   /** The store to search (see {@link pickStore}). */
   store: LookupStore;
   egress?: readonly AllowRule[];
-  state: StateStore;
+  state: Pick<StateStore, "getVerdict" | "putVerdict" | "recordGap" | "count">;
   clock: Clock;
   parseYaml?: (text: string) => unknown;
   capabilities: LookupResult["capabilities"];
@@ -193,8 +193,7 @@ function coverageOf(
   verdicts: readonly Verdict[],
 ): LookupResult["coverage"] {
   if (!facts.some((f) => f.state === "present")) return "not-covered";
-  const sound = verdicts.every((v) => v.verified || (v.level === "attested" && !v.problem));
-  return sound ? "covered" : "partial";
+  return verdicts.every(isSound) ? "covered" : "partial";
 }
 
 /** One counter update for the whole lookup. */

@@ -1,0 +1,36 @@
+{
+  "name": "@silica/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The silica command: check, search and verify a knowledge store.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "bin": {
+    "silica": "./dist/silica.mjs"
+  },
+  "exports": {
+    ".": {
+      "@silica/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "bundle": "node scripts/bundle.ts"
+  },
+  "dependencies": {
+    "@silica/core": "0.0.0",
+    "@silica/runtime": "0.0.0",
+    "@silica/store-okf": "0.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

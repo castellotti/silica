@@ -27,6 +27,8 @@ export interface OkfSnapshot {
   config: StoreConfig;
   search(query: string, limit: number): FactHit[];
   getFact(key: FactKey): Fact | undefined;
+  /** Every fact, in bundle order. */
+  listFacts(): Fact[];
 }
 
 export interface OkfStoreOptions {
@@ -107,6 +109,7 @@ export class OkfStore implements StoreAdapter {
       config: bundle.config,
       search: (query, limit) => bundle.index.search(query, limit),
       getFact: (key) => bundle.facts.get(key),
+      listFacts: () => [...bundle.facts.values()],
     };
   }
 

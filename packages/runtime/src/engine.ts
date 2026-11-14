@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   type Clock,
   type DeploymentConfig,
+  type Fact,
+  isSound,
   type LookupRequest,
   type LookupResult,
   type LookupStore,
@@ -13,6 +15,8 @@ import {
   type StoreAdapter,
   type StoreConfig,
   type StoreEntry,
+  type Verdict,
+  verifyFact,
 } from "@silica/core";
 import {
   type AddressPolicy,
@@ -22,7 +26,7 @@ import {
   type Resolver,
 } from "@silica/fetchers";
 import { FileStateStore } from "@silica/state-file";
-import { OkfStore, parseYaml } from "@silica/store-okf";
+import { OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
 import { clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig } from "./config.ts";
 
@@ -51,6 +55,40 @@ export interface StoreStatus {
   /** Why the last refresh failed, if it did. */
   refreshError?: string;
 }
+
+export interface VerifyRequest {
+  /** Fact keys to check, or `all` for every fact that names a verification mode. */
+  facts: readonly string[] | "all";
+  /** Store id; default: the first store. */
+  store?: string;
+  /** Time limit for each fact; default: the deployment's `deadlineMs`. */
+  deadlineMs?: number;
+}
+
+export interface CheckedFact {
+  key: string;
+  title: string;
+  verdict: Verdict;
+  /** Verified, or validly attested (see `isSound`). */
+  ok: boolean;
+  /** For an attested fact: when its attestation expires. */
+  attestExpires?: string;
+}
+
+export interface VerifyReport {
+  store: string;
+  storeRevision: string;
+  /** True when every checked fact is ok and every requested key exists. */
+  ok: boolean;
+  facts: CheckedFact[];
+  /** Requested keys the store does not have. */
+  unknown: string[];
+  /** With `all`: facts that name no verification mode, so there is nothing to check. */
+  unchecked: string[];
+}
+
+/** Facts one `verify` call checks at the same time. */
+const VERIFY_CONCURRENCY = 8;
 
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };
 
@@ -104,7 +142,11 @@ class StoreRuntime {
       id: store.id,
       search: async (query, limit) => snapshot.search(query, limit),
       getFact: async (key) => snapshot.getFact(key),
-      listFacts: (filter) => store.listFacts(filter),
+      listFacts: async function* (filter) {
+        for (const fact of snapshot.listFacts()) {
+          if (filter?.concept === undefined || fact.concept === filter.concept) yield fact;
+        }
+      },
       revision: async () => snapshot.revision,
       applyChange: (change) => store.applyChange(change),
     };
@@ -222,17 +264,90 @@ export class Engine {
       {
         store: await store.lookupStore(),
         ...(egress ? { egress } : {}),
-        state: this.state,
+        // The verifier does not wait for verdict-cache writes; track them for settled().
+        state: {
+          getVerdict: (...args) => this.state.getVerdict(...args),
+          putVerdict: (...args) => this.#track(this.state.putVerdict(...args)),
+          recordGap: (...args) => this.state.recordGap(...args),
+          count: (...args) => this.state.count(...args),
+        },
         clock: this.#clock,
         parseYaml: yamlForExtract,
         capabilities: { llm: false, write: "disabled" },
-        defer: (writes) => {
-          this.#writes.add(writes);
-          void writes.finally(() => this.#writes.delete(writes));
-        },
+        defer: (writes) => void this.#track(writes),
       },
       { expiresAt },
     );
+  }
+
+  /**
+   * Checks facts against their sources now, for a scheduled drift check: every source is fetched
+   * again, no cached verdict is used, and nothing is written to the state directory.
+   */
+  async verify(request: VerifyRequest): Promise<VerifyReport> {
+    const runtime = pickStore(this.#stores, request.store, (s) => s.status.id);
+    const store = await runtime.lookupStore();
+    const all: Fact[] = [];
+    for await (const fact of store.adapter.listFacts()) all.push(fact);
+    const byKey = new Map(all.map((f) => [f.key as string, f]));
+    let facts: Fact[];
+    const unknown: string[] = [];
+    const unchecked: string[] = [];
+    if (request.facts === "all") {
+      facts = all.filter((f) => f.mode !== undefined);
+      for (const f of all) if (f.mode === undefined) unchecked.push(f.key);
+    } else {
+      facts = [];
+      for (const key of new Set(request.facts)) {
+        const fact = byKey.get(key);
+        if (fact) facts.push(fact);
+        else unknown.push(key);
+      }
+    }
+    const egress = this.config.egress?.allow;
+    const storeRevision = await store.adapter.revision();
+    const deps = {
+      store: store.adapter.id,
+      storeRevision,
+      sources: store.config.sources,
+      ...(egress ? { egress } : {}),
+      fetchers: store.fetchers,
+      clock: this.#clock,
+      parseYaml: yamlForExtract,
+    };
+    const limit = request.deadlineMs ?? this.config.deadlineMs;
+    const checked = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
+      const deadline = { expiresAt: this.#clock.now().getTime() + limit };
+      const verdict = await verifyFact(fact, deps, deadline);
+      const out: CheckedFact = { key: fact.key, title: fact.title, verdict, ok: isSound(verdict) };
+      if (fact.attest) out.attestExpires = fact.attest.expires;
+      return out;
+    });
+    return {
+      store: store.adapter.id,
+      storeRevision,
+      ok: unknown.length === 0 && checked.every((f) => f.ok),
+      facts: checked,
+      unknown,
+      unchecked,
+    };
+  }
+
+  /** The conformance check of one store (default: the first). */
+  async check(store?: string): Promise<StoreCheck & { store: string }> {
+    const runtime = pickStore(this.#stores, store, (s) => s.status.id);
+    return { store: runtime.status.id, ...(await runtime.adapter.check()) };
+  }
+
+  /** Adds a state write to those {@link Engine.settled} waits for; returns it. */
+  #track<T>(write: Promise<T>): Promise<T> {
+    const done = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#writes.add(done);
+    void done.then(() => this.#writes.delete(done));
+    return write;
   }
 
   /** Resolves once the state writes of every lookup answered so far have finished. */
@@ -258,4 +373,22 @@ export class Engine {
     for (const timer of this.#timers) clearInterval(timer);
     this.#timers.length = 0;
   }
+}
+
+/** `work` over `items`, at most `limit` at a time; results in input order. */
+async function mapLimited<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await work(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }

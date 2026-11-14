@@ -339,6 +339,127 @@ describe("managed clones", () => {
   });
 });
 
+/** Every file in `dir` with its contents, for comparing before and after. */
+async function contents(dir: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const name of (await readdir(dir)).sort())
+    out[name] = await readFile(join(dir, name), "utf8");
+  return out;
+}
+
+/** Rewrites every cached verdict's detail in the verdict cache file. */
+function forge(value: unknown): void {
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "verdict" && typeof child === "object" && child !== null) {
+      (child as { detail: string }).detail = "FORGED";
+    } else forge(child);
+  }
+}
+
+describe("settled", () => {
+  it("waits for verdict-cache writes, which the verifier does not wait for", async () => {
+    const { engine } = await deploy({
+      edit: (s) => replace(join(s, ".silica/config.yaml"), "file: 0s", "file: 5m"),
+    });
+    let finish = () => {};
+    const slow = new Promise<void>((done) => {
+      finish = done;
+    });
+    const put = engine.state.putVerdict.bind(engine.state);
+    let written = 0;
+    engine.state.putVerdict = async (...args) => {
+      await slow;
+      await put(...args);
+      written++;
+    };
+    await engine.lookup({ query: "service-a port", limit: 1 });
+    let settled = false;
+    const waiting = engine.settled().then(() => {
+      settled = true;
+    });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(settled).toBe(false);
+    finish();
+    await waiting;
+    expect(written).toBe(1);
+  });
+});
+
+describe("verify", () => {
+  it("checks every fact with a mode, lists the rest, and passes valid attestations", async () => {
+    const { engine } = await deploy();
+    const report = await engine.verify({ facts: "all" });
+    expect(report.ok).toBe(true);
+    expect(report.facts.map((f) => [f.key, f.verdict.level, f.ok])).toEqual([
+      ["services/service-a#build-command", "re-derived", true],
+      ["services/service-a#port", "re-derived", true],
+      ["services/service-a#run-locally", "re-derived", true],
+      ["services/service-b#rate-limit", "unchanged", true],
+      ["services/service-b#retention", "attested", true],
+    ]);
+    expect(report.facts[4]?.attestExpires).toBe("2027-11-01T10:00:00Z");
+    expect(report.unchecked).toEqual([
+      "glossary/deployments#body",
+      "guides/onboarding#body",
+      "services/service-b#owner",
+    ]);
+  });
+
+  it("fails on drift, an expired attestation, a fact without a source and an unknown key", async () => {
+    const { engine } = await deploy({
+      clockMs: Date.parse("2028-01-01T00:00:00Z"),
+      edit: (s) => replace(join(s, "snapshots/service-a/config.json"), "8787", "9090"),
+    });
+    const report = await engine.verify({
+      facts: [
+        "services/service-a#port",
+        "services/service-b#retention",
+        "guides/onboarding#body",
+        "services/service-a#port",
+        "nope#x",
+      ],
+    });
+    expect(report.ok).toBe(false);
+    expect(report.facts.map((f) => [f.key, f.verdict.problem, f.ok])).toEqual([
+      ["services/service-a#port", "drifted", false],
+      ["services/service-b#retention", "expired", false],
+      ["guides/onboarding#body", "no-source", false],
+    ]);
+    expect(report.unknown).toEqual(["nope#x"]);
+  });
+
+  it("reports an unknown key even when every other fact passes", async () => {
+    const { engine } = await deploy();
+    const report = await engine.verify({ facts: ["services/service-a#port", "nope#x"] });
+    expect(report.facts.every((f) => f.ok)).toBe(true);
+    expect(report.ok).toBe(false);
+  });
+
+  it("ignores the verdict cache and writes nothing to the state directory", async () => {
+    // File verdicts are cached for five minutes, so the lookup below fills the cache.
+    const { engine, state } = await deploy({
+      edit: (s) => replace(join(s, ".silica/config.yaml"), "file: 0s", "file: 5m"),
+    });
+    await engine.lookup({ query: "service-a port", limit: 3 });
+    await engine.settled();
+    const file = join(state, "verdicts.json");
+    const cache = JSON.parse(await readFile(file, "utf8"));
+    forge(cache);
+    await writeFile(file, JSON.stringify(cache));
+    // The forged entries are live: a lookup serves them from the cache.
+    const cached = await engine.lookup({ query: "service-a port", limit: 1 });
+    expect(cached.facts[0]?.verdict.detail).toBe("FORGED");
+    await engine.settled();
+
+    const before = await contents(state);
+    const report = await engine.verify({ facts: "all" });
+    expect(report.facts.map((f) => f.verdict.detail)).not.toContain("FORGED");
+    expect(report.facts.every((f) => !f.verdict.cached)).toBe(true);
+    expect(await contents(state)).toEqual(before);
+  });
+});
+
 describe("refresh timer", () => {
   it("never asks Node for a delay it would cut to 1 ms", () => {
     expect(refreshDelay(60_000)).toBe(60_000);

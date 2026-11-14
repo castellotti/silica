@@ -101,7 +101,7 @@ function oneLine(text: string): string {
 }
 
 /** A commit id or `sha256:` content hash, shortened to 12 hex digits. */
-function shortRev(rev: string): string {
+export function shortRev(rev: string): string {
   const hash = /^(sha256:)?([0-9a-f]{40,64})$/.exec(rev);
   return hash ? `${hash[1] ?? ""}${(hash[2] as string).slice(0, 12)}` : rev;
 }

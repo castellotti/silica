@@ -31,16 +31,17 @@ All packages are marked `private` while the project is pre-alpha; nothing is pub
 
 ## Scripts
 
-| Script                  | What it does                                                    |
-| ----------------------- | --------------------------------------------------------------- |
-| `npm run check`         | Lint, typecheck and test. **This is the merge gate.**           |
-| `npm run lint`          | Biome lint and format check.                                    |
-| `npm run format`        | Apply Biome formatting and safe fixes.                          |
-| `npm run typecheck`     | Type-check every package, including tests, without emitting.    |
-| `npm test`              | Run the Vitest suite once (`npm run test:watch` to watch).      |
-| `npm run build`         | Compile packages to `dist/` with TypeScript project references. |
-| `npm run clean`         | Remove build output.                                            |
-| `npm run hooks:install` | Opt in to a git pre-push hook that runs `npm run check`.        |
+| Script                          | What it does                                                    |
+| ------------------------------- | --------------------------------------------------------------- |
+| `npm run check`                 | Lint, typecheck and test. **This is the merge gate.**           |
+| `npm run lint`                  | Biome lint and format check.                                    |
+| `npm run format`                | Apply Biome formatting and safe fixes.                          |
+| `npm run typecheck`             | Type-check every package, including tests, without emitting.    |
+| `npm test`                      | Run the Vitest suite once (`npm run test:watch` to watch).      |
+| `npm run build`                 | Compile packages to `dist/` with TypeScript project references. |
+| `npm run clean`                 | Remove build output.                                            |
+| `npm run bundle -w @silica/cli` | Bundle the CLI into one file, `packages/cli/dist/silica.mjs`.   |
+| `npm run hooks:install`         | Opt in to a git pre-push hook that runs `npm run check`.        |
 
 Remove the hook with `npm run hooks:install -- --remove`. The hook checks your working tree as it
 is, including uncommitted changes.

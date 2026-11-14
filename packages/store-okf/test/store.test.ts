@@ -23,6 +23,7 @@ describe("snapshot", () => {
     expect(snapshot.search("alpha", 5).map((h) => h.key)).toEqual(["a#body"]);
     expect(snapshot.getFact("a#body")?.value).toContain("Alpha body.");
     expect(snapshot.getFact("b#body")).toBeUndefined();
+    expect(snapshot.listFacts().map((f) => f.key)).toEqual(["a#body"]);
     expect(snapshot.config.format).toBe("okf");
     expect(await store.revision()).not.toBe(snapshot.revision);
   });

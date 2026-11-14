@@ -5,5 +5,11 @@
     "noEmit": true,
     "customConditions": ["@silica/source"]
   },
-  "include": ["packages/*/src", "packages/*/test", "scripts", "vitest.config.ts"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "packages/*/scripts",
+    "scripts",
+    "vitest.config.ts"
+  ]
 }

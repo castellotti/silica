@@ -1,7 +1,8 @@
-// Loading the deployment configuration: from `silica.config.yaml`, or from environment variables
-// for a single store. Relative paths are resolved against the configuration file's directory.
+// Loading the deployment configuration: from `silica.config.yaml`, from environment variables for
+// a single store, or from the store directory a command runs in. Relative paths are resolved
+// against the configuration file's directory.
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { type DeploymentConfig, type Issue, validateDeploymentConfig } from "@silica/core";
@@ -20,11 +21,82 @@ export class ConfigError extends Error {
   }
 }
 
+/** No deployment configuration was found (see {@link findDeployment}). */
+export class NoDeploymentError extends Error {
+  constructor(cwd: string) {
+    super(
+      `No Silica configuration was found for ${cwd}: pass --config <file>, set SILICA_CONFIG or ` +
+        `SILICA_STORE_PATH, add ${DEPLOYMENT_FILE}, or run inside a store (a directory with ` +
+        `${STORE_CONFIG}).`,
+    );
+    this.name = "NoDeploymentError";
+  }
+}
+
+/** The deployment file looked for in the working directory. */
+export const DEPLOYMENT_FILE = "silica.config.yaml";
+/** The file that marks a directory as a store. */
+export const STORE_CONFIG = ".silica/config.yaml";
+
 /** A deployment configuration with every path absolute. */
 export interface LoadedConfig {
   config: DeploymentConfig;
   /** Absolute state directory. */
   stateDir: string;
+}
+
+/** A deployment and where it was found, for messages. */
+export interface FoundDeployment extends LoadedConfig {
+  /** The configuration file, the store directory, or the environment variables used. */
+  source: string;
+}
+
+export interface FindOptions {
+  /** A configuration file named on the command line. */
+  config?: string;
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+}
+
+/**
+ * Finds the deployment a command runs against. The first of these wins:
+ *
+ * 1. `config` (a command-line flag), or the file named by `SILICA_CONFIG`;
+ * 2. `silica.config.yaml` in the working directory;
+ * 3. the `SILICA_STORE_*` variables (see {@link deploymentFromEnv});
+ * 4. the nearest directory, from the working directory up, that holds `.silica/config.yaml`, as
+ *    the only store (state directory: `SILICA_STATE_DIR` or the default).
+ */
+export async function findDeployment(options: FindOptions = {}): Promise<FoundDeployment> {
+  const env = options.env ?? process.env;
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const named = options.config ?? (env.SILICA_CONFIG || undefined);
+  if (named !== undefined) {
+    const path = resolve(cwd, named);
+    return { ...(await loadDeploymentConfig(path, env)), source: path };
+  }
+  const local = join(cwd, DEPLOYMENT_FILE);
+  if (await isFile(local)) return { ...(await loadDeploymentConfig(local, env)), source: local };
+  const fromEnv = deploymentFromEnv(env, cwd);
+  if (fromEnv) return { ...fromEnv, source: ENV_SOURCE };
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (await isFile(join(dir, STORE_CONFIG))) {
+      const raw: Record<string, unknown> = { stores: [{ id: "main", path: dir }] };
+      if (env.SILICA_STATE_DIR) raw.state = env.SILICA_STATE_DIR;
+      return { ...finish(raw, join(dir, STORE_CONFIG), cwd, env), source: dir };
+    }
+    if (dirname(dir) === dir) throw new NoDeploymentError(cwd);
+  }
+}
+
+const ENV_SOURCE = "the SILICA_* environment variables";
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** Reads and validates `silica.config.yaml`. */
@@ -33,7 +105,15 @@ export async function loadDeploymentConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<LoadedConfig> {
   const absolute = resolve(path);
-  const parsed = parseYaml(await readFile(absolute, "utf8"));
+  let text: string;
+  try {
+    text = await readFile(absolute, "utf8");
+  } catch (e) {
+    const reason =
+      (e as NodeJS.ErrnoException).code === "ENOENT" ? "does not exist" : "cannot be read";
+    throw new ConfigError(absolute, [{ path: "", message: `the file ${reason}` }]);
+  }
+  const parsed = parseYaml(text);
   if (!parsed.ok) throw new ConfigError(absolute, [{ path: "", message: parsed.message }]);
   return finish(parsed.value, absolute, dirname(absolute), env);
 }
@@ -56,7 +136,7 @@ export function deploymentFromEnv(
   if (env.SILICA_STORE_BRANCH) store.branch = env.SILICA_STORE_BRANCH;
   const raw: Record<string, unknown> = { stores: [store] };
   if (env.SILICA_STATE_DIR) raw.state = env.SILICA_STATE_DIR;
-  return finish(raw, "the SILICA_* environment variables", cwd, env);
+  return finish(raw, ENV_SOURCE, cwd, env);
 }
 
 function finish(raw: unknown, source: string, base: string, env: NodeJS.ProcessEnv): LoadedConfig {

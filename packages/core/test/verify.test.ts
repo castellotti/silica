@@ -3,6 +3,7 @@ import {
   type Deadline,
   type Fact,
   factFingerprint,
+  isSound,
   type Verdict,
   type VerifyDeps,
   validateVerdict,
@@ -541,5 +542,15 @@ describe("7. deadline", () => {
       },
     };
     expect(await verify(fact())).toMatchObject({ level: "unverified" });
+  });
+});
+
+describe("isSound", () => {
+  it("accepts verified levels and attestations without a problem, nothing else", () => {
+    expect(isSound({ verified: true, level: "re-derived" })).toBe(true);
+    expect(isSound({ verified: false, level: "attested" })).toBe(true);
+    expect(isSound({ verified: false, level: "attested", problem: "expired" })).toBe(false);
+    expect(isSound({ verified: false, level: "terms-present" })).toBe(false);
+    expect(isSound({ verified: false, level: "unverified", problem: "no-source" })).toBe(false);
   });
 });

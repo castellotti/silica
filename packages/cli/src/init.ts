@@ -2,6 +2,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { oneLine } from "@silica/core";
 import { STORE_CONFIG } from "@silica/runtime";
 
 /** The directory cannot become a store: it is one already, or the title is empty. */
@@ -70,8 +71,4 @@ okf_version: "0.2"
 
 # ${oneLine(title)}
 `;
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }

@@ -1,6 +1,6 @@
 // Plain-text output of the commands. JSON output is the report objects themselves.
 
-import { type GapRecord, labelOf, shortRev } from "@silica/core";
+import { type GapRecord, labelOf, oneLine, shortRev } from "@silica/core";
 import type { StoreStatus, VerifyReport } from "@silica/runtime";
 import type { StoreCheck } from "@silica/store-okf";
 
@@ -117,8 +117,4 @@ export function renderStatus(status: StatusReport): string {
 
 function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }

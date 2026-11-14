@@ -96,7 +96,7 @@ function indent(text: string, by = "  "): string[] {
   return lines.slice(start, end).map((line) => `${by}${line}`);
 }
 
-function oneLine(text: string): string {
+export function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 

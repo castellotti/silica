@@ -2,7 +2,9 @@ import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-okf");
+import { FIXTURE } from "../../runtime/test/repos.ts";
+
+export { FIXTURE };
 
 /**
  * A copy of the fixture store in a new temporary directory, with the attestation's expiry moved far

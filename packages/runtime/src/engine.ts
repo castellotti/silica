@@ -204,7 +204,7 @@ class StoreRuntime {
     };
   }
 
-  /** The remote and branch a store of a directory was cloned for. */
+  /** Whether the store is the one at this remote and branch. */
   sameListing(remote: string, branch: string | undefined): boolean {
     return this.#entry.remote === remote && this.#entry.branch === branch;
   }
@@ -253,14 +253,6 @@ class StoreRuntime {
     return { adapter: view, config, fetchers: this.#fetchers.fetchers };
   }
 
-  get entryRemote(): string | undefined {
-    return this.#entry.remote;
-  }
-
-  get entryBranch(): string | undefined {
-    return this.#entry.branch;
-  }
-
   /** The refresh interval of a managed store, if it has one. */
   get refreshMs(): number | undefined {
     const ms = this.#entry.refresh;
@@ -298,12 +290,7 @@ class StoreRuntime {
         delete this.status.refreshError;
       } catch (e) {
         const code = (e as NodeJS.ErrnoException).code;
-        this.status.refreshError =
-          code === "ENOENT"
-            ? "the path does not exist"
-            : e instanceof Error
-              ? e.message
-              : String(e);
+        this.status.refreshError = code === "ENOENT" ? "the path does not exist" : errorMessage(e);
       } finally {
         if (!this.#refused) {
           this.status.state = (await readable(this.status)) ? "available" : "unreachable";
@@ -367,7 +354,7 @@ class DirectoryRuntime {
         status.lastRefresh = clock.now().toISOString();
         delete status.problem;
       } catch (e) {
-        status.problem = e instanceof Error ? e.message : String(e);
+        status.problem = errorMessage(e);
       }
       try {
         await access(join(this.root, ".git"));
@@ -382,7 +369,7 @@ class DirectoryRuntime {
       } catch (e) {
         status.state = "unreachable";
         this.listings = [];
-        status.problem ??= e instanceof Error ? e.message : String(e);
+        status.problem ??= errorMessage(e);
       } finally {
         status.entries = this.listings.length;
         this.#refreshing = undefined;
@@ -515,7 +502,12 @@ export class Engine {
             const here = this.#stores.find((s) => s.status.id === entry.id);
             if (here?.status.origin === "configured" || claimed.has(entry.id)) {
               // The same store in the deployment and in a directory is no clash.
-              if (here && here.status.origin === "configured" && isSameStore(here, entry)) continue;
+              if (
+                here &&
+                here.status.origin === "configured" &&
+                here.sameListing(entry.remote, entry.branch)
+              )
+                continue;
               const other = claimed.get(entry.id);
               clashes.push({
                 id: entry.id,
@@ -680,6 +672,10 @@ export class Engine {
     };
   }
 
+  #expiresAt(deadlineMs: number | undefined): number {
+    return this.#clock.now().getTime() + (deadlineMs ?? this.config.deadlineMs);
+  }
+
   async #lookupIn(
     runtime: StoreRuntime,
     request: LookupRequest,
@@ -698,7 +694,7 @@ export class Engine {
   async lookup(request: LookupRequest, deadlineMs?: number): Promise<LookupResult> {
     request = withoutEmptyStore(request);
     const store = this.#one(request.store);
-    const expiresAt = this.#clock.now().getTime() + (deadlineMs ?? this.config.deadlineMs);
+    const expiresAt = this.#expiresAt(deadlineMs);
     // Without an explicit store, a query nothing answered may point at a listed store.
     const listed = request.store === undefined ? this.#candidates() : undefined;
     return this.#lookupIn(store, request, expiresAt, listed);
@@ -716,7 +712,7 @@ export class Engine {
   ): Promise<LookupResult | CrossLookupResult> {
     const stores = this.#select(request.store);
     if (stores.length === 1) return this.lookup(request, deadlineMs);
-    const expiresAt = this.#clock.now().getTime() + (deadlineMs ?? this.config.deadlineMs);
+    const expiresAt = this.#expiresAt(deadlineMs);
     // One store that cannot be read must not hide what the others know.
     const settled = await Promise.allSettled(
       stores.map((s) => this.#lookupIn(s, request, expiresAt)),
@@ -726,11 +722,7 @@ export class Engine {
     settled.forEach((r, i) => {
       const id = (stores[i] as StoreRuntime).status.id;
       if (r.status === "fulfilled") results.push(r.value);
-      else
-        skipped.push({
-          id,
-          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
-        });
+      else skipped.push({ id, error: errorMessage(r.reason) });
     });
     if (results.length === 0) {
       const first = settled[0];
@@ -868,9 +860,8 @@ function withoutEmptyStore(request: LookupRequest): LookupRequest {
   return rest;
 }
 
-/** The store a directory entry describes is the one configured here: same remote and branch. */
-function isSameStore(runtime: StoreRuntime, entry: DirectoryListing): boolean {
-  return runtime.entryRemote === entry.remote && runtime.entryBranch === entry.branch;
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 /** `work` over `items`, at most `limit` at a time; results in input order. */

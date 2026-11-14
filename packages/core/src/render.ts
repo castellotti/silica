@@ -1,7 +1,7 @@
 // The plain-text rendering of a lookup. Every fact leads with its label, so an unverified value is
 // never shown without one.
 
-import type { LookupResult, Problem, Verdict } from "./model.ts";
+import type { ListedHint, LookupResult, Problem, Verdict } from "./model.ts";
 
 /** What each problem means, in the label of an unverified fact. */
 const PROBLEM_LABELS: Readonly<Record<Problem, string>> = {
@@ -80,7 +80,21 @@ export function renderLookup(input: RenderInput): string {
   if (input.research) {
     lines.push("", `Research needed (${input.research.gapId}): ${input.research.directive}`);
   }
+  if (input.listed) lines.push(...renderListed(input.listed));
   return `${lines.join("\n")}\n`;
+}
+
+/** Lines naming listed stores that may cover a query but are not available here. */
+export function renderListed(listed: readonly ListedHint[]): string[] {
+  if (listed.length === 0) return [];
+  return [
+    "",
+    "Not available here, but listed in a directory and possibly relevant:",
+    ...listed.map(
+      (s) =>
+        `  ${oneLine(s.id)}: ${oneLine(s.title)} (${s.audience}) — access: ${oneLine(s.access)}`,
+    ),
+  ];
 }
 
 /**

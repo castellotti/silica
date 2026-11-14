@@ -13,6 +13,7 @@ export { contentHash, normalise } from "./normalise.ts";
 export type * from "./ports.ts";
 export * from "./privacy.ts";
 export * from "./query.ts";
+export * from "./registry.ts";
 export * from "./render.ts";
 export * from "./terms.ts";
 export {
@@ -41,6 +42,7 @@ export {
   validateXSilica,
   XSILICA_VERSION,
 } from "./validate/model.ts";
+export { validateProjectFile, validateRegistry } from "./validate/registry.ts";
 export {
   type FetchedKind,
   factFingerprint,

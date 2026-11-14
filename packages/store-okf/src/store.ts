@@ -14,6 +14,7 @@ import {
   type BundleLimits,
   buildBundle,
   DEFAULT_LIMITS,
+  type DirectoryListing,
   isBundlePath,
   readSnapshot,
   type Snapshot,
@@ -29,6 +30,8 @@ export interface OkfSnapshot {
   getFact(key: FactKey): Fact | undefined;
   /** Every fact, in bundle order. */
   listFacts(): Fact[];
+  /** The stores this directory lists (empty unless the store's role is `directory`). */
+  listings(): DirectoryListing[];
 }
 
 export interface OkfStoreOptions {
@@ -110,6 +113,7 @@ export class OkfStore implements StoreAdapter {
       search: (query, limit) => bundle.index.search(query, limit),
       getFact: (key) => bundle.facts.get(key),
       listFacts: () => [...bundle.facts.values()],
+      listings: () => bundle.listings,
     };
   }
 

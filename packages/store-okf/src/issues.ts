@@ -18,7 +18,8 @@ export type IssueRule =
   | "fact-source"
   | "fact-locus"
   | "fact-extract"
-  | "duplicate-heading";
+  | "duplicate-heading"
+  | "directory-entry";
 
 export interface StoreIssue {
   severity: Severity;

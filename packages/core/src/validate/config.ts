@@ -17,6 +17,7 @@ import {
 } from "../config.ts";
 import {
   bool,
+  branchName,
   type Ctx,
   duration,
   enumOf,
@@ -32,13 +33,13 @@ import {
   req,
   run,
   section,
+  storeId,
   str,
   type Validation,
 } from "./kit.ts";
 import { checkLocation, checkRelativePath } from "./model.ts";
 
 const REPO_GLOB = /^[A-Za-z0-9_.*-]+(?:\/[A-Za-z0-9_.*-]+){1,20}$/;
-const STORE_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TOKEN_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
@@ -182,24 +183,12 @@ export function validateStoreConfig(value: unknown, path = ""): Validation<Store
   return run(value, path, checkStoreConfig);
 }
 
-/**
- * A branch name git cannot read as an option or a refspec: no leading `-`, no `:`, `..`, `@{`,
- * `^`, `~`, spaces or control characters.
- */
-const BRANCH =
-  /^(?![-/])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)(?!.*[/.]$)[A-Za-z0-9._/+-]{1,255}$/;
-
-const branchName = matching(
-  BRANCH,
-  "a branch name (letters, digits, '.', '_', '/', '+', '-'; not starting with '-')",
-);
-
-function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undefined {
+export function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["id", "path", "remote", "branch", "refresh"]);
   const before = ctx.errors.length;
-  const id = req(ctx, o, "id", path, matching(STORE_ID, "lowercase letters, digits and '-'"));
+  const id = req(ctx, o, "id", path, storeId);
   const p = opt(ctx, o, "path", path, str);
   const r = opt(ctx, o, "remote", path, checkLocation);
   const branch = opt(ctx, o, "branch", path, branchName);
@@ -215,7 +204,11 @@ function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undef
   return out;
 }
 
-function checkDirectoryEntry(ctx: Ctx, v: unknown, path: string): DirectoryEntry | undefined {
+export function checkDirectoryEntry(
+  ctx: Ctx,
+  v: unknown,
+  path: string,
+): DirectoryEntry | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["remote", "branch", "autoClone"]);

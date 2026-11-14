@@ -6,6 +6,7 @@ import type { AllowRule, StoreConfig } from "./config.ts";
 import type { Fact, LookupFact, LookupResult, Problem, StoreUpdate, Verdict } from "./model.ts";
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
+import { type ListedCandidate, matchListed } from "./registry.ts";
 import { renderLookup } from "./render.ts";
 import { type FetchedKind, isSound, type VerifyDeps, verifyFact } from "./verify.ts";
 
@@ -53,6 +54,11 @@ export interface LookupDeps {
    * caller owns them from then on. Without it they are awaited before the lookup returns.
    */
   defer?: (writes: Promise<void>) => void;
+  /**
+   * Stores a directory lists but this instance does not serve. When no fact matches the query,
+   * the result names those that match it (and what reading them takes).
+   */
+  listed?: readonly ListedCandidate[];
 }
 
 /** A request the pipeline cannot serve (unknown store, empty query). */
@@ -152,11 +158,13 @@ export async function lookup(
   if (deps.defer) deps.defer(settled);
   else await settled;
 
+  const listed = facts.length === 0 && deps.listed ? matchListed(request.query, deps.listed) : [];
   const body = {
     store: storeId,
     storeRevision,
     facts: results,
     coverage,
+    ...(listed.length > 0 ? { listed } : {}),
     ...(research ? { research } : {}),
   };
   return {

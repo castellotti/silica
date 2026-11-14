@@ -1,0 +1,151 @@
+// What every command shares: the process surroundings, exit codes, argument parsing and output.
+
+import { parseArgs } from "node:util";
+import {
+  Engine,
+  type FoundDeployment,
+  findDeployment,
+  type LoadedConfig,
+  type ScopeDefaults,
+} from "@silica/runtime";
+
+export interface Io {
+  stdout(text: string): void;
+  stderr(text: string): void;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+}
+
+/** Exit codes. */
+export const EXIT = {
+  ok: 0,
+  /** A check found a problem (`verify`, `check-store`). */
+  failed: 1,
+  /** The command could not run (usage, configuration, unreadable store). */
+  error: 2,
+} as const;
+
+export const USAGE = `Usage: silica <command> [options]
+
+Commands:
+  init <dir> [--title <text>]     Create a minimal store in <dir>.
+  check-store [<dir>]             Check a store against the OKF and Silica rules.
+  lookup <query> [--limit <n>]    Search the store(s) and check each fact found. With several
+                                  stores and no default, every available store is searched.
+                                  Put -- before a query word that starts with -.
+  verify <fact-key>... | --all    Check facts against their sources now. Exit code 1 if any
+         [--deadline <ms>]        fact is not verified or validly attested.
+  gaps list [--status <status>]   List recorded knowledge gaps.
+  status                          Show the stores, directories, state directory and counters.
+  store add <id> [--path <dir> | --remote <url>] [--branch <name>]
+                                  Add a store to your registry. With neither flag the store is
+                                  taken from a directory that lists it.
+  store list                      List stores and the stores directories list.
+  store use <id>                  Make a registered store the default.
+  store remove <id>               Remove a store from your registry.
+  store which                     Show which store(s) a lookup without --store uses.
+  directory add <remote> [--branch <name>] [--auto-clone]
+                                  Subscribe to a directory of stores.
+  directory list                  List your directories and their state.
+  directory remove <remote> [--branch <name>]
+                                  Unsubscribe from a directory.
+
+Options:
+  --config <file>   Deployment file. Without it: SILICA_CONFIG, ./silica.config.yaml, the
+                    SILICA_STORE_* variables, your registry, or the store around the
+                    working directory.
+  --store <id>      Store to use. Without it: SILICA_STORE, ./.silica.yaml, the registry's
+                    default, the only store; with several, lookup searches them all.
+  --json            Print a JSON report.
+  -h, --help        Show this help.
+  --version         Show the version.
+
+Exit codes: 0 success; 1 a check found a problem; 2 the command could not run.
+`;
+
+/** A mistake in the command line. */
+export class UsageError extends Error {}
+
+export type Values = Record<string, string | boolean | undefined>;
+
+const COMMON = {
+  config: { type: "string" },
+  store: { type: "string" },
+  json: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+export type Spec = Record<string, { type: "string" | "boolean"; short?: string }>;
+
+export function parse(args: readonly string[], extra: Spec = {}) {
+  try {
+    const { values, positionals } = parseArgs({
+      args: [...args],
+      options: { ...COMMON, ...extra },
+      allowPositionals: true,
+      strict: true,
+    });
+    return { values: values as Values, positionals };
+  } catch (e) {
+    throw new UsageError(e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** Prints the help and returns true if `--help` was given. */
+export function helped(values: Values, io: Io): boolean {
+  if (values.help) io.stdout(USAGE);
+  return values.help === true;
+}
+
+export function print(io: Io, values: Values, report: unknown, text: () => string): void {
+  io.stdout(values.json ? `${JSON.stringify(report, null, 2)}\n` : text());
+}
+
+export function positiveInt(text: string | boolean, flag: string): number {
+  const n = typeof text === "string" && /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(n)) throw new UsageError(`${flag} must be a positive whole number.`);
+  return n;
+}
+
+/** Runs `work` with the engine of the deployment found for this command. */
+export async function withEngine<T>(
+  values: Values,
+  io: Io,
+  work: (engine: Engine, found: FoundDeployment) => Promise<T>,
+): Promise<T> {
+  const found = await findDeployment({
+    ...(typeof values.config === "string" ? { config: values.config } : {}),
+    env: io.env,
+    cwd: io.cwd,
+  });
+  return runEngine(found, io, (engine) => work(engine, found));
+}
+
+/**
+ * Whether a directory may point at a local path or a non-https remote
+ * (`SILICA_ALLOW_LOCAL_REMOTES=1`). Off by default: a directory is shared content, and its
+ * entries must not make this machine clone a repository of its own. For tests and for a
+ * directory you keep on your own disk.
+ */
+export function allowLocalRemotes(io: Io): boolean {
+  return io.env.SILICA_ALLOW_LOCAL_REMOTES === "1";
+}
+
+/** Starts an engine over a deployment, runs `work`, and always stops the engine. */
+export async function runEngine<T>(
+  deployment: LoadedConfig & { defaults?: ScopeDefaults },
+  io: Io,
+  work: (engine: Engine) => Promise<T>,
+): Promise<T> {
+  const engine = await Engine.start({ ...deployment, allowLocalRemotes: allowLocalRemotes(io) });
+  try {
+    return await work(engine);
+  } finally {
+    await engine.settled();
+    engine.close();
+  }
+}
+
+export function storeOf(values: Values): string | undefined {
+  return typeof values.store === "string" ? values.store : undefined;
+}

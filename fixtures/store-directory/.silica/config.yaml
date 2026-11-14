@@ -1,0 +1,8 @@
+# Store config for the test fixture directory: a store that lists other stores.
+format: okf
+role: directory
+title: Fixture directory
+sources:
+  allow: []
+write: { mode: disabled, attribution: none, confirm: never, automerge: never, gate: manual }
+research: { inline: false }

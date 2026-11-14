@@ -2,7 +2,7 @@
 // the fixture store.
 
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -53,6 +53,27 @@ describe("the bundled CLI", () => {
     ) as { version: string };
     expect(await readFile(bin, "utf8")).toMatch(/^#!\/usr\/bin\/env node\n/);
     expect(await silica(["--version"])).toMatchObject({ code: 0, out: `${pkg.version}\n` });
+  });
+
+  it("keeps a registry: add two stores, search both, pick one with the default", async () => {
+    // The helper runs with HOME=root, so the registry is ~/.config/silica under the test root.
+    const other = join(root, "other");
+    await mkdir(join(other, ".silica"), { recursive: true });
+    await writeFile(join(other, ".silica", "config.yaml"), "format: okf\n");
+    await writeFile(
+      join(other, "note.md"),
+      "---\ntype: Note\ntitle: Port notes\n---\n\nThe port is 1.\n",
+    );
+    expect((await silica(["store", "add", "main", "--path", store], root)).code).toBe(0);
+    expect((await silica(["store", "add", "other", "--path", other], root)).code).toBe(0);
+    const both = await silica(["lookup", "port", "--json"], root);
+    expect(both.code).toBe(0);
+    expect(JSON.parse(both.out).stores.map((s: { id: string }) => s.id)).toEqual(["main", "other"]);
+    expect((await silica(["store", "use", "other"], root)).code).toBe(0);
+    const one = await silica(["lookup", "port", "--json"], root);
+    expect(JSON.parse(one.out)).toMatchObject({ store: "other" });
+    const registry = await readFile(join(root, ".config", "silica", "registry.yaml"), "utf8");
+    expect(registry).toContain('active: "other"');
   });
 
   it("creates a store and checks it", async () => {

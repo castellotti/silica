@@ -37,7 +37,10 @@ async function run(
     stderr: (t) => {
       err += t;
     },
-    env: options.env ?? { SILICA_STATE_DIR: join(root, "state") },
+    env: options.env ?? {
+      SILICA_STATE_DIR: join(root, "state"),
+      SILICA_HOME: join(root, "no-registry"),
+    },
     cwd: options.cwd ?? store,
   });
   return { code, out, err };
@@ -243,7 +246,10 @@ describe("verify", () => {
 
 describe("configuration", () => {
   it("explains how to point at a store when none is found", async () => {
-    const result = await run(["status"], { cwd: root, env: {} });
+    const result = await run(["status"], {
+      cwd: root,
+      env: { SILICA_HOME: join(root, "no-registry") },
+    });
     expect(result.code).toBe(EXIT.error);
     expect(result.err).toContain("No Silica configuration was found");
   });

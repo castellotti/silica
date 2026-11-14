@@ -58,6 +58,34 @@ export interface DirectoryEntry {
   autoClone: boolean;
 }
 
+/** Who may read a listed store (C.14). */
+export const AUDIENCES = ["public", "restricted"] as const;
+export type Audience = (typeof AUDIENCES)[number];
+
+/** The store a directory concept describes (`x-silica.store`). Listing is not access. */
+export interface StoreListing {
+  id: string;
+  remote: string;
+  branch?: string;
+  format: "okf" | "obsidian";
+  audience: Audience;
+  /** A short human-readable prerequisite, e.g. "none" or "a team-x account". */
+  access: string;
+}
+
+/** The user registry (`registry.yaml`): the stores and directories one user has added. */
+export interface RegistryFile {
+  /** The default store (the `silica store use` pointer). */
+  active?: string;
+  stores: StoreEntry[];
+  directories: DirectoryEntry[];
+}
+
+/** A project's `.silica.yaml`: the stores that project uses, by id. */
+export interface ProjectFile {
+  stores: string[];
+}
+
 export type GithubCredentials =
   | { tokenEnv: string }
   | { app: { idEnv: string; keyEnv: string; installationEnv: string } };

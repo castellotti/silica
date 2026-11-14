@@ -9,6 +9,7 @@ import {
   type MdBlocks,
   type SourceRef,
   type StoreConfig,
+  type StoreListing,
   scanMarkdown,
   validateXSilica,
   type XSilica,
@@ -33,7 +34,12 @@ export interface Concept {
   aliases: string[];
   /** Declared facts in declaration order, or the single body fact. */
   facts: Fact[];
+  /** The store this concept lists: `x-silica.store` of a `Knowledge Store` concept. */
+  listing?: StoreListing;
 }
+
+/** The OKF type of a directory entry. */
+export const KNOWLEDGE_STORE_TYPE = "Knowledge Store";
 
 /** Reads a frontmatter block: undefined when there is none or it is not a YAML mapping. */
 export function readFrontmatter(
@@ -99,6 +105,9 @@ export function parseConcept(
   reportDuplicateHeadings(blocks, file, issues);
 
   const xs = fm === undefined ? undefined : readXSilica(fm, file, issues);
+  // An invalid x-silica block was reported already; do not report a missing listing on top.
+  const invalidBlock = xs === undefined && fm !== undefined && Object.hasOwn(fm, "x-silica");
+  if (!invalidBlock) checkListing(concept, xs, file, config, issues);
   const declared = xs !== undefined && xs.facts.length > 0;
   const specs: FactSpec[] = declared ? xs.facts : [{ id: BODY_FACT_ID, at: { body: true } }];
   specs.forEach((spec, i) => {
@@ -107,6 +116,51 @@ export function parseConcept(
     concept.facts.push(fact);
   });
   return concept;
+}
+
+/**
+ * A directory entry is a `Knowledge Store` concept with `x-silica.store`, in a store whose role is
+ * `directory`. Anything else that lists a store, or a Knowledge Store concept without a listing,
+ * is reported; only a complete entry is kept as `concept.listing`.
+ */
+function checkListing(
+  concept: Concept,
+  xs: XSilica | undefined,
+  file: string,
+  config: StoreConfig,
+  issues: IssueList,
+): void {
+  const isEntryType = concept.type === KNOWLEDGE_STORE_TYPE;
+  if (xs?.store === undefined) {
+    if (isEntryType && config.role === "directory") {
+      issues.error(
+        "directory-entry",
+        file,
+        "a Knowledge Store concept needs x-silica.store",
+        "x-silica",
+      );
+    }
+    return;
+  }
+  if (config.role !== "directory") {
+    issues.warn(
+      "directory-entry",
+      file,
+      "lists a store, but this store's role is not 'directory'; the entry is ignored",
+      "x-silica.store",
+    );
+    return;
+  }
+  if (!isEntryType) {
+    issues.error(
+      "directory-entry",
+      file,
+      `a concept that lists a store must have type '${KNOWLEDGE_STORE_TYPE}'`,
+      "type",
+    );
+    return;
+  }
+  concept.listing = xs.store;
 }
 
 function buildFact(

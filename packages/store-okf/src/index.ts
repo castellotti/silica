@@ -5,10 +5,11 @@ export {
   type Bundle,
   type BundleLimits,
   DEFAULT_LIMITS,
+  type DirectoryListing,
   loadBundle,
   STORE_CONFIG_FILE,
 } from "./bundle.ts";
-export { BODY_FACT_ID, type Concept, parseConcept } from "./concept.ts";
+export { BODY_FACT_ID, type Concept, KNOWLEDGE_STORE_TYPE, parseConcept } from "./concept.ts";
 export type { IssueRule, Severity, StoreIssue } from "./issues.ts";
 export { type ResolvedLocus, resolveLocus } from "./locus.ts";
 export { MAX_SEARCH_LIMIT, SearchIndex } from "./search.ts";

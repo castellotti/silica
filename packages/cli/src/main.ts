@@ -3,10 +3,21 @@
 
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { parseArgs } from "node:util";
 import type { GapStatus } from "@silica/core";
-import { Engine, findDeployment } from "@silica/runtime";
+import type { Engine } from "@silica/runtime";
 import { OkfStore } from "@silica/store-okf";
+import {
+  EXIT,
+  helped,
+  type Io,
+  parse,
+  positiveInt,
+  print,
+  storeOf,
+  USAGE,
+  UsageError,
+  withEngine,
+} from "./common.ts";
 import {
   renderCheck,
   renderGaps,
@@ -16,76 +27,12 @@ import {
   type StoreReport,
 } from "./format.ts";
 import { initStore } from "./init.ts";
+import { directoryCommand, storeCommand } from "./stores.ts";
 
-export interface Io {
-  stdout(text: string): void;
-  stderr(text: string): void;
-  env: NodeJS.ProcessEnv;
-  cwd: string;
-}
-
-/** Exit codes. */
-export const EXIT = {
-  ok: 0,
-  /** A check found a problem (`verify`, `check-store`). */
-  failed: 1,
-  /** The command could not run (usage, configuration, unreadable store). */
-  error: 2,
-} as const;
+export { EXIT, type Io };
 
 /** Set by the bundle; undefined when run from source. */
 declare const SILICA_VERSION: string | undefined;
-
-const USAGE = `Usage: silica <command> [options]
-
-Commands:
-  init <dir> [--title <text>]     Create a minimal store in <dir>.
-  check-store [<dir>]             Check a store against the OKF and Silica rules.
-  lookup <query> [--limit <n>]    Search the store and check each fact found. Put -- before a
-                                  query word that starts with -.
-  verify <fact-key>... | --all    Check facts against their sources now. Exit code 1 if any
-         [--deadline <ms>]        fact is not verified or validly attested.
-  gaps list [--status <status>]   List recorded knowledge gaps.
-  status                          Show the stores, the state directory and the counters.
-
-Options:
-  --config <file>   Deployment file. Without it: SILICA_CONFIG, ./silica.config.yaml, the
-                    SILICA_STORE_* variables, or the store around the working directory.
-  --store <id>      Store to use (default: the first one configured).
-  --json            Print a JSON report.
-  -h, --help        Show this help.
-  --version         Show the version.
-
-Exit codes: 0 success; 1 a check found a problem; 2 the command could not run.
-`;
-
-/** A mistake in the command line. */
-class UsageError extends Error {}
-
-type Values = Record<string, string | boolean | undefined>;
-
-const COMMON = {
-  config: { type: "string" },
-  store: { type: "string" },
-  json: { type: "boolean" },
-  help: { type: "boolean", short: "h" },
-} as const;
-
-type Spec = Record<string, { type: "string" | "boolean"; short?: string }>;
-
-function parse(args: readonly string[], extra: Spec = {}) {
-  try {
-    const { values, positionals } = parseArgs({
-      args: [...args],
-      options: { ...COMMON, ...extra },
-      allowPositionals: true,
-      strict: true,
-    });
-    return { values: values as Values, positionals };
-  } catch (e) {
-    throw new UsageError(e instanceof Error ? e.message : String(e));
-  }
-}
 
 const GAP_STATUSES: readonly GapStatus[] = ["open", "in-progress", "resolved", "abandoned"];
 
@@ -117,6 +64,10 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await gaps(rest, io);
       case "status":
         return await status(rest, io);
+      case "store":
+        return await storeCommand(rest, io);
+      case "directory":
+        return await directoryCommand(rest, io);
       default:
         throw new UsageError(`Unknown command: ${command}.`);
     }
@@ -125,40 +76,6 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
     io.stderr(`silica: ${e instanceof Error ? e.message : String(e)}\n${hint}`);
     return EXIT.error;
   }
-}
-
-/** Prints the help and returns true if `--help` was given. */
-function helped(values: Values, io: Io): boolean {
-  if (values.help) io.stdout(USAGE);
-  return values.help === true;
-}
-
-function print(io: Io, values: Values, report: unknown, text: () => string): void {
-  io.stdout(values.json ? `${JSON.stringify(report, null, 2)}\n` : text());
-}
-
-/** Runs `work` with the engine of the deployment found for this command. */
-async function withEngine<T>(
-  values: Values,
-  io: Io,
-  work: (engine: Engine, source: string) => Promise<T>,
-): Promise<T> {
-  const found = await findDeployment({
-    ...(typeof values.config === "string" ? { config: values.config } : {}),
-    env: io.env,
-    cwd: io.cwd,
-  });
-  const engine = await Engine.start(found);
-  try {
-    return await work(engine, found.source);
-  } finally {
-    await engine.settled();
-    engine.close();
-  }
-}
-
-function storeOf(values: Values): string | undefined {
-  return typeof values.store === "string" ? values.store : undefined;
 }
 
 async function init(args: readonly string[], io: Io): Promise<number> {
@@ -210,7 +127,7 @@ async function lookupCommand(args: readonly string[], io: Io): Promise<number> {
   const limit = values.limit === undefined ? undefined : positiveInt(values.limit, "--limit");
   const store = storeOf(values);
   const result = await withEngine(values, io, (engine) =>
-    engine.lookup({
+    engine.lookupAny({
       query,
       ...(store !== undefined ? { store } : {}),
       ...(limit !== undefined ? { limit } : {}),
@@ -272,11 +189,12 @@ async function status(args: readonly string[], io: Io): Promise<number> {
   if (helped(values, io)) return EXIT.ok;
   if (positionals.length > 0) throw new UsageError("status takes no arguments.");
   const only = storeOf(values);
-  const report = await withEngine(values, io, async (engine, source): Promise<StatusReport> => {
+  const report = await withEngine(values, io, async (engine, found): Promise<StatusReport> => {
     const shown = engine.stores().filter((s) => only === undefined || s.id === only);
     if (shown.length === 0) throw new Error(`Unknown store: ${only}.`);
     const stores = await Promise.all(
       shown.map(async (s): Promise<StoreReport> => {
+        if (s.state === "unreachable") return s;
         try {
           const check = await engine.check(s.id);
           return {
@@ -296,9 +214,12 @@ async function status(args: readonly string[], io: Io): Promise<number> {
     ]);
     const days = Object.values(counters.days);
     return {
-      config: source,
+      config: found.source,
       stateDir: engine.config.state ?? "",
       stores,
+      directories: engine.directories(),
+      listed: engine.listed(),
+      clashes: engine.clashes(),
       lookups: {
         total: sum(days.map((d) => d.lookups)),
         notCovered: sum(days.map((d) => d.notCovered)),
@@ -319,12 +240,6 @@ async function isDirectory(path: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-function positiveInt(text: string | boolean, flag: string): number {
-  const n = typeof text === "string" && /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN;
-  if (!Number.isSafeInteger(n)) throw new UsageError(`${flag} must be a positive whole number.`);
-  return n;
 }
 
 function sum(values: readonly number[]): number {

@@ -1,5 +1,6 @@
 // Runtime validators for the fact model: `x-silica` v1 and verdicts.
 
+import { AUDIENCES, type StoreListing } from "../config.ts";
 import { FACT_ID_HINT, FACT_ID_PATTERN } from "../fact-key.ts";
 import type {
   Attest,
@@ -16,6 +17,7 @@ import type {
 import { FACT_MODES, LEVELS, PROBLEMS, VERIFIED_LEVELS } from "../model.ts";
 import {
   bool,
+  branchName,
   type Ctx,
   datetime,
   describe,
@@ -33,6 +35,7 @@ import {
   req,
   run,
   section,
+  storeId,
   str,
   type Validation,
 } from "./kit.ts";
@@ -381,6 +384,34 @@ export function checkFactSpec(ctx: Ctx, v: unknown, path: string): FactSpec | un
   return out;
 }
 
+/** Longest `access` text of a listed store. */
+const MAX_ACCESS_LENGTH = 200;
+
+/** `x-silica.store` on a directory concept: the store it lists. Unknown keys are errors. */
+export function checkStoreListing(ctx: Ctx, v: unknown, path: string): StoreListing | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  knownKeys(ctx, o, path, ["id", "remote", "branch", "format", "audience", "access"], "error");
+  const before = ctx.errors.length;
+  const id = req(ctx, o, "id", path, storeId);
+  const remote = req(ctx, o, "remote", path, checkLocation);
+  const branch = opt(ctx, o, "branch", path, branchName);
+  const format = opt(ctx, o, "format", path, enumOf(["okf", "obsidian"]), "okf");
+  const audience = req(ctx, o, "audience", path, enumOf(AUDIENCES));
+  const access = req(ctx, o, "access", path, (c, x, p) => {
+    const text = str(c, x, p, { maxLength: MAX_ACCESS_LENGTH });
+    if (text !== undefined && hasControlChar(text, true)) {
+      return c.error(p, "must not contain control characters");
+    }
+    return text;
+  });
+  if (ctx.errors.length > before || id === undefined || remote === undefined) return undefined;
+  if (audience === undefined || access === undefined) return undefined;
+  const out: StoreListing = { id, remote, format: format.value, audience, access };
+  if (branch.value !== undefined) out.branch = branch.value;
+  return out;
+}
+
 export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
@@ -392,7 +423,7 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
       `version ${version} is not supported; this Silica reads version ${XSILICA_VERSION}`,
     );
   }
-  knownKeys(ctx, o, path, ["v", "sources", "facts"]);
+  knownKeys(ctx, o, path, ["v", "sources", "facts", "store"]);
   const errorsBefore = ctx.errors.length;
 
   const sources: Record<string, SourceRecipe> = {};
@@ -411,6 +442,7 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
   }
 
   const facts = opt(ctx, o, "facts", path, listOf(checkFactSpec), []);
+  const store = opt(ctx, o, "store", path, checkStoreListing);
   if (ctx.errors.length > errorsBefore) return undefined;
 
   const fp = join(path, "facts");
@@ -424,7 +456,9 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
     }
   });
   if (ctx.errors.length > errorsBefore) return undefined;
-  return { v: XSILICA_VERSION, sources, facts: facts.value };
+  const out: XSilica = { v: XSILICA_VERSION, sources, facts: facts.value };
+  if (store.value !== undefined) out.store = store.value;
+  return out;
 }
 
 /** Validates an `x-silica` block. The path prefix defaults to `x-silica`. */

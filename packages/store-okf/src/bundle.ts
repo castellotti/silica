@@ -11,6 +11,7 @@ import {
   type Fact,
   type FactKey,
   type StoreConfig,
+  type StoreListing,
   validateStoreConfig,
 } from "@silica/core";
 import { type Concept, parseConcept } from "./concept.ts";
@@ -62,6 +63,8 @@ export interface Bundle {
   concepts: Map<string, Concept>;
   /** Facts by key, in key order. */
   facts: Map<FactKey, Fact>;
+  /** The stores a directory lists, in concept order; empty unless `config.role` is `directory`. */
+  listings: DirectoryListing[];
   index: SearchIndex;
   issues: StoreIssue[];
   /** {@link Snapshot.contentHash} of the snapshot the bundle was built from. */
@@ -161,15 +164,55 @@ export function buildBundle(snapshot: Snapshot): Bundle {
   }
   concepts.sort((a, b) => compare(a.id, b.id));
 
+  const listings = collectListings(concepts, issues);
   const facts = concepts.flatMap((c) => c.facts).sort((a, b) => compare(a.key, b.key));
   return {
     config,
     concepts: new Map(concepts.map((c) => [c.id, c])),
     facts: new Map(facts.map((f) => [f.key, f])),
+    listings,
     index: new SearchIndex(concepts),
     issues: issues.issues,
     contentHash: snapshot.contentHash,
   };
+}
+
+/** A directory entry: the store a concept lists, with the concept's own words for search. */
+export interface DirectoryListing extends StoreListing {
+  /** The concept (bundle-relative id) that lists the store. */
+  concept: string;
+  title: string;
+  description?: string;
+  tags: string[];
+}
+
+/** Store ids are unique within a directory; a later entry with the same id is an error and skipped. */
+function collectListings(concepts: readonly Concept[], issues: IssueList): DirectoryListing[] {
+  const out: DirectoryListing[] = [];
+  const firstFile = new Map<string, string>();
+  for (const c of concepts) {
+    if (c.listing === undefined) continue;
+    const earlier = firstFile.get(c.listing.id);
+    if (earlier !== undefined) {
+      issues.error(
+        "directory-entry",
+        c.file,
+        `store id '${c.listing.id}' is already listed by ${earlier}`,
+        "x-silica.store.id",
+      );
+      continue;
+    }
+    firstFile.set(c.listing.id, c.file);
+    const entry: DirectoryListing = {
+      ...c.listing,
+      concept: c.id,
+      title: c.title,
+      tags: c.tags,
+    };
+    if (c.description !== undefined) entry.description = c.description;
+    out.push(entry);
+  }
+  return out;
 }
 
 function compare(a: string, b: string): number {

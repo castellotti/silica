@@ -142,6 +142,22 @@ export function matching(pattern: RegExp, hint: string): Checker<string> {
   return (ctx, v, path) => str(ctx, v, path, { pattern, patternHint: hint });
 }
 
+/**
+ * A branch name git cannot read as an option or a refspec: no leading `-`, no `:`, `..`, `@{`,
+ * `^`, `~`, spaces or control characters.
+ */
+export const BRANCH =
+  /^(?![-/])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)(?!.*[/.]$)[A-Za-z0-9._/+-]{1,255}$/;
+
+export const branchName = matching(
+  BRANCH,
+  "a branch name (letters, digits, '.', '_', '/', '+', '-'; not starting with '-')",
+);
+
+/** A store id: lowercase letters, digits and `-`, starting with a letter or digit. */
+export const STORE_ID = /^[a-z0-9][a-z0-9-]*$/;
+export const storeId = matching(STORE_ID, "lowercase letters, digits and '-'");
+
 export function isOneOf<T extends string>(values: readonly T[], v: unknown): v is T {
   return typeof v === "string" && (values as readonly string[]).includes(v);
 }

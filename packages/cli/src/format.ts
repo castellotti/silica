@@ -1,7 +1,13 @@
 // Plain-text output of the commands. JSON output is the report objects themselves.
 
 import { type GapRecord, labelOf, oneLine, shortRev } from "@silica/core";
-import type { StoreStatus, VerifyReport } from "@silica/runtime";
+import type {
+  Clash,
+  DirectoryStatus,
+  ListedStore,
+  StoreStatus,
+  VerifyReport,
+} from "@silica/runtime";
 import type { StoreCheck } from "@silica/store-okf";
 
 export function renderVerify(report: VerifyReport): string {
@@ -78,6 +84,11 @@ export interface StatusReport {
   config: string;
   stateDir: string;
   stores: StoreReport[];
+  directories: DirectoryStatus[];
+  /** Stores a directory lists that are not available here. */
+  listed: ListedStore[];
+  /** Directory entries ignored because another store has their id. */
+  clashes: Clash[];
   lookups: { total: number; notCovered: number; researchNeeded: number; days: number };
   gaps: { open: number; total: number };
   /** State files that could not be read. */
@@ -87,8 +98,11 @@ export interface StatusReport {
 export function renderStatus(status: StatusReport): string {
   const lines = [`Configuration: ${status.config}`, `State: ${status.stateDir}`, "", "Stores:"];
   for (const store of status.stores) {
-    const kind = store.managed ? "managed clone" : "local";
-    lines.push(`  ${store.id}  ${store.root} (${kind})`);
+    lines.push(`  ${store.id}  ${storeLine(store)}`);
+    if (store.state === "unreachable") {
+      lines.push(`    unreachable: ${oneLine(store.refreshError ?? "unknown reason")}`);
+      continue;
+    }
     if (store.readError !== undefined) {
       lines.push(`    cannot be read: ${oneLine(store.readError)}`);
     } else if (store.revision !== undefined) {
@@ -102,6 +116,7 @@ export function renderStatus(status: StatusReport): string {
       lines.push(`    refresh failed: ${oneLine(store.refreshError)}`);
     }
   }
+  lines.push(...directoryLines(status.directories, status.listed, status.clashes));
   const { lookups, gaps } = status;
   lines.push(
     "",
@@ -115,6 +130,108 @@ export function renderStatus(status: StatusReport): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** `available, managed clone from a directory`-style description of a store. */
+function storeLine(store: StoreStatus): string {
+  const kind = store.managed ? "managed clone" : "local";
+  const origin = store.origin === "directory" ? ", from a directory" : "";
+  return `${store.state} (${kind}${origin}) ${store.root}`;
+}
+
+function directoryLines(
+  directories: readonly DirectoryStatus[],
+  listed: readonly ListedStore[],
+  clashes: readonly Clash[],
+): string[] {
+  const lines: string[] = [];
+  if (directories.length > 0) {
+    lines.push("", "Directories:");
+    for (const d of directories) {
+      const branch = d.branch === undefined ? "" : ` (${d.branch})`;
+      const auto = d.autoClone ? ", clones what it lists" : "";
+      lines.push(`  ${d.remote}${branch}  ${d.state}, ${count(d.entries, "entry")}${auto}`);
+      if (d.problem !== undefined) lines.push(`    ${oneLine(d.problem)}`);
+    }
+  }
+  if (listed.length > 0) {
+    lines.push("", "Listed, not available here:");
+    for (const l of listed) {
+      lines.push(
+        `  ${oneLine(l.id)}  ${oneLine(l.title)} (${l.audience}) — access: ${oneLine(l.access)}`,
+      );
+    }
+  }
+  for (const c of clashes) {
+    lines.push("", `Ignored entry of ${c.directory}: ${oneLine(c.message)}`);
+  }
+  return lines;
+}
+
+export interface StoreListReport {
+  config: string;
+  /** The ids a call without a store uses; empty when it searches every available store. */
+  default: string[];
+  stores: Array<StoreStatus & { default: boolean }>;
+  listed: ListedStore[];
+  clashes: Clash[];
+}
+
+export function renderStoreList(report: StoreListReport): string {
+  const lines = [`Configuration: ${report.config}`, "", "Stores:"];
+  if (report.stores.length === 0) lines.push("  (none)");
+  for (const store of report.stores) {
+    lines.push(`${store.default ? "*" : " "} ${store.id}  ${storeLine(store)}`);
+    if (store.refreshError !== undefined) {
+      lines.push(`    ${oneLine(store.refreshError)}`);
+    }
+  }
+  if (report.listed.length > 0) {
+    lines.push("", "Listed in a directory, not available here:");
+    for (const l of report.listed) {
+      lines.push(
+        `  ${oneLine(l.id)}  ${oneLine(l.title)} (${l.audience}) — access: ${oneLine(l.access)}`,
+        `    add it with: silica store add ${oneLine(l.id)}`,
+      );
+    }
+  }
+  for (const c of report.clashes) {
+    lines.push("", `Ignored entry of ${c.directory}: ${oneLine(c.message)}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export interface WhichReport {
+  config: string;
+  stores: string[];
+  source: "argument" | "SILICA_STORE" | "project" | "registry" | "only-store" | "all-available";
+}
+
+const SOURCE_TEXT: Record<WhichReport["source"], string> = {
+  argument: "--store",
+  SILICA_STORE: "SILICA_STORE",
+  project: "the project's .silica.yaml",
+  registry: "the registry's active store",
+  "only-store": "the only store",
+  "all-available": "no default is set, so every available store",
+};
+
+export function renderWhich(report: WhichReport): string {
+  const names = report.stores.length === 0 ? "(none)" : report.stores.join(", ");
+  return `${names} — from ${SOURCE_TEXT[report.source]}.\n`;
+}
+
+export interface DirectoryListReport {
+  config: string;
+  directories: DirectoryStatus[];
+  listed: ListedStore[];
+}
+
+export function renderDirectories(report: DirectoryListReport): string {
+  if (report.directories.length === 0) return "No directories.\n";
+  const lines = directoryLines(report.directories, report.listed, []).slice(1);
+  return `${lines.join("\n")}\n`;
+}
+
 function count(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+  if (n === 1) return `${n} ${noun}`;
+  return `${n} ${noun.endsWith("y") ? `${noun.slice(0, -1)}ies` : `${noun}s`}`;
 }

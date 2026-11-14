@@ -1,9 +1,16 @@
-import { access, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CrossLookupResult, LookupError, type LookupResult } from "@silica/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Engine, type EngineOptions, loadDeploymentConfig } from "../src/index.ts";
+import { OkfStore } from "@silica/store-okf";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DIRECTORY_REFRESH_MS,
+  Engine,
+  type EngineOptions,
+  isHttpsRemote,
+  loadDeploymentConfig,
+} from "../src/index.ts";
 import {
   directoryStore,
   FIXTURE,
@@ -25,6 +32,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const e of engines.splice(0)) {
     await e.settled();
     e.close();
@@ -37,7 +45,7 @@ const q = (s: string) => JSON.stringify(s);
 interface Setup {
   /** `stores:` lines, e.g. `{ id: main, path: store }`. */
   stores?: string[];
-  directories?: Array<{ remote: string; autoClone?: boolean }>;
+  directories?: Array<{ remote: string; branch?: string; autoClone?: boolean }>;
   options?: Partial<EngineOptions>;
 }
 
@@ -47,7 +55,8 @@ async function start(setup: Setup): Promise<Engine> {
   if ((setup.stores ?? []).length === 0) lines[0] = "stores: []";
   lines.push(setup.directories?.length ? "directories:" : "directories: []");
   for (const d of setup.directories ?? []) {
-    lines.push(`  - { remote: ${q(d.remote)}, autoClone: ${d.autoClone ?? false} }`);
+    const branch = d.branch ? `, branch: ${d.branch}` : "";
+    lines.push(`  - { remote: ${q(d.remote)}${branch}, autoClone: ${d.autoClone ?? false} }`);
   }
   lines.push("state: state");
   await writeFile(join(root, "silica.config.yaml"), `${lines.join("\n")}\n`);
@@ -444,3 +453,337 @@ describe("directory clones", () => {
     expect((await engine.lookup({ query: "port" })).facts).toHaveLength(1);
   });
 });
+
+describe("directories: rules that guard against a hostile or changing directory", () => {
+  const entry = (remote: string, extra: Partial<ListingSpec> = {}): ListingSpec[] => [
+    { id: "service-c-ops", remote, title: "Service C operations", tags: ["service-c"], ...extra },
+  ];
+
+  it("takes only https remotes without credentials, a host and a path, in any case", () => {
+    for (const ok of ["https://example.com/a.git", "HTTPS://EXAMPLE.COM/a/b"]) {
+      expect(isHttpsRemote(ok)).toBe(true);
+    }
+    for (const bad of [
+      "http://example.com/a.git",
+      "ssh://example.com/a.git",
+      "git@example.com:a/b.git",
+      "file:///srv/a.git",
+      "/srv/a.git",
+      "https://user@example.com/a.git",
+      "https://user:pw@example.com/a.git",
+      "https:///a.git",
+      "https://example.com",
+      "https://exa mple.com/a.git",
+      " https://example.com/a.git",
+    ]) {
+      expect(isHttpsRemote(bad), bad).toBe(false);
+    }
+  });
+
+  it("is a clash, not the same store, when only the branch differs", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C port 9000."));
+    const directory = await repoWith(
+      root,
+      "directory",
+      directoryStore(entry(ops.remote, { branch: "main" })),
+    );
+    const engine = await start({
+      stores: [`{ id: service-c-ops, remote: ${q(ops.remote)} }`],
+      directories: [{ remote: directory.remote }],
+    });
+    expect(engine.clashes()).toMatchObject([{ id: "service-c-ops" }]);
+    expect(engine.listed()).toEqual([]);
+  });
+
+  it("does not serve a store a directory lists before its first clone is done", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C port 9000."));
+    const directory = await repoWith(root, "directory", directoryStore(entry(ops.remote)));
+    const engine = await start({ directories: [{ remote: directory.remote, autoClone: true }] });
+    const more = await repoWith(root, "more", noteStore("More", "Service D port 9100."));
+    await writeFiles(
+      directory.work,
+      directoryStore([...entry(ops.remote), { id: "service-d", remote: more.remote }]),
+    );
+    git(directory.work, "add", "-A");
+    git(directory.work, "commit", "-q", "-m", "more");
+    git(directory.work, "push", "-q", directory.remote, "main");
+    let done = false;
+    const refreshing = engine.refresh().finally(() => {
+      done = true;
+    });
+    const seen: string[] = [];
+    while (!done) {
+      const d = engine.stores().find((s) => s.id === "service-d");
+      if (d && seen.at(-1) !== d.state) seen.push(d.state);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await refreshing;
+    expect(seen[0]).toBe("unreachable");
+    expect(engine.stores().find((s) => s.id === "service-d")?.state).toBe("available");
+  });
+
+  it("reports a store of a directory whose clone fails as unreachable", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C port 9000."));
+    const directory = await repoWith(root, "directory", directoryStore(entry(ops.remote)));
+    const engine = await start({ directories: [{ remote: directory.remote, autoClone: true }] });
+    await rm(ops.remote, { recursive: true, force: true });
+    await rm(join(root, "state", "stores", "service-c-ops"), { recursive: true, force: true });
+    await engine.refresh("service-c-ops");
+    expect(engine.stores()[0]).toMatchObject({ state: "unreachable" });
+    expect(engine.stores()[0]?.refreshError).toBeTruthy();
+  });
+
+  it("stops serving a cloned store its directory no longer lists, and serves it again if it returns", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C listens on port 9000."));
+    const directory = await repoWith(root, "directory", directoryStore(entry(ops.remote)));
+    const engine = await start({ directories: [{ remote: directory.remote, autoClone: true }] });
+    expect((await engine.lookup({ query: "port" })).facts).toHaveLength(1);
+    const push = async (files: Record<string, string>, message: string) => {
+      await rm(join(directory.work, "stores"), { recursive: true, force: true });
+      await writeFiles(directory.work, files);
+      git(directory.work, "add", "-A");
+      git(directory.work, "commit", "-q", "--allow-empty", "-m", message);
+      git(directory.work, "push", "-q", directory.remote, "main");
+      await engine.refresh();
+    };
+    await push(directoryStore([]), "remove");
+    expect(engine.stores()[0]).toMatchObject({ state: "unreachable" });
+    expect(engine.stores()[0]?.refreshError).toContain("no longer lists");
+    await expect(engine.lookup({ query: "port", store: "service-c-ops" })).rejects.toThrow(
+      /unreachable/,
+    );
+    await push(directoryStore(entry(ops.remote)), "restore");
+    expect(engine.stores()[0]).toMatchObject({ state: "available" });
+    expect((await engine.lookup({ query: "port" })).facts).toHaveLength(1);
+  });
+
+  it("does not keep serving a clone when the directory points the id at another remote", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C listens on port 9000."));
+    const other = await repoWith(root, "other", noteStore("Other", "Service C listens on 1."));
+    const directory = await repoWith(root, "directory", directoryStore(entry(ops.remote)));
+    const first = await start({ directories: [{ remote: directory.remote, autoClone: true }] });
+    expect(first.stores()[0]).toMatchObject({ state: "available" });
+    first.close();
+    await rm(join(directory.work, "stores"), { recursive: true, force: true });
+    await writeFiles(directory.work, directoryStore(entry(other.remote)));
+    git(directory.work, "add", "-A");
+    git(directory.work, "commit", "-q", "-m", "repoint");
+    git(directory.work, "push", "-q", directory.remote, "main");
+    // A new process, the old clone is still in the state directory.
+    const second = await start({ directories: [{ remote: directory.remote, autoClone: true }] });
+    expect(second.stores()[0]).toMatchObject({ state: "unreachable" });
+    expect(second.stores()[0]?.refreshError).toContain("another remote");
+    await expect(second.lookup({ query: "port", store: "service-c-ops" })).rejects.toThrow(
+      /unreachable/,
+    );
+  });
+
+  it("follows a directory that repoints an entry while the engine runs", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C listens on port 9000."));
+    const other = await repoWith(root, "other", noteStore("Other", "Service C listens on 1."));
+    const directory = await repoWith(root, "directory", directoryStore(entry(ops.remote)));
+    const engine = await start({ directories: [{ remote: directory.remote, autoClone: true }] });
+    await rm(join(directory.work, "stores"), { recursive: true, force: true });
+    await writeFiles(directory.work, directoryStore(entry(other.remote)));
+    git(directory.work, "add", "-A");
+    git(directory.work, "commit", "-q", "-m", "repoint");
+    git(directory.work, "push", "-q", directory.remote, "main");
+    await engine.refresh();
+    expect(engine.stores()[0]).toMatchObject({ state: "unreachable" });
+    expect(engine.stores()[0]?.refreshError).toContain("another remote or branch");
+  });
+
+  it("keeps serving a cloned store while its directory cannot be read", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C listens on port 9000."));
+    const directory = await repoWith(root, "directory", directoryStore(entry(ops.remote)));
+    const engine = await start({ directories: [{ remote: directory.remote, autoClone: true }] });
+    await rm(directory.remote, { recursive: true, force: true });
+    await rm(join(root, "state", "directories"), { recursive: true, force: true });
+    await engine.refresh();
+    expect(engine.directories()[0]).toMatchObject({ state: "unreachable" });
+    expect(engine.stores()[0]).toMatchObject({ state: "available" });
+    expect((await engine.lookup({ query: "port" })).facts).toHaveLength(1);
+  });
+
+  it("forgets what a directory listed when it can no longer be read", async () => {
+    const { directory } = await twoListedIn(root);
+    const engine = await start({ directories: [{ remote: directory.remote }] });
+    expect(engine.listed()).toHaveLength(2);
+    await rm(directory.remote, { recursive: true, force: true });
+    await rm(join(root, "state", "directories"), { recursive: true, force: true });
+    await engine.refresh();
+    expect(engine.directories()[0]).toMatchObject({ state: "unreachable", entries: 0 });
+    expect(engine.directories()[0]?.problem).toBeTruthy();
+    expect(engine.listed()).toEqual([]);
+  });
+
+  it("refreshes one store without fetching the directories", async () => {
+    const { directory } = await twoListedIn(root);
+    const main = await fixtureStore();
+    const engine = await start({ stores: [main], directories: [{ remote: directory.remote }] });
+    await writeFiles(
+      directory.work,
+      directoryStore([{ id: "service-d", remote: "https://example.com/d.git" }]),
+    );
+    git(directory.work, "add", "-A");
+    git(directory.work, "commit", "-q", "-m", "add");
+    git(directory.work, "push", "-q", directory.remote, "main");
+    await engine.refresh("main");
+    expect(engine.listed().map((l) => l.id)).not.toContain("service-d");
+    await engine.refresh();
+    expect(engine.listed().map((l) => l.id)).toContain("service-d");
+  });
+
+  it("keeps the clones of one remote on two branches apart", async () => {
+    const directory = await repoWith(
+      root,
+      "directory",
+      directoryStore([{ id: "service-a-ops", remote: "https://example.com/a.git" }]),
+    );
+    git(directory.work, "checkout", "-q", "-b", "alt");
+    await rm(join(directory.work, "stores"), { recursive: true, force: true });
+    await writeFiles(
+      directory.work,
+      directoryStore([{ id: "service-b-ops", remote: "https://example.com/b.git" }]),
+    );
+    git(directory.work, "add", "-A");
+    git(directory.work, "commit", "-q", "-m", "alt");
+    git(directory.work, "push", "-q", directory.remote, "alt");
+    const engine = await start({
+      directories: [{ remote: directory.remote }, { remote: directory.remote, branch: "alt" }],
+    });
+    expect(engine.listed().map((l) => l.id)).toEqual(["service-a-ops", "service-b-ops"]);
+  });
+
+  it("clones what a directory lists over https only", async () => {
+    // A local path is allowed by the test settings but not once httpsOnly is on.
+    const { ensureClone } = await import("../src/clone.ts");
+    const repo = await repoWith(root, "ops", noteStore("Ops", "x"));
+    await mkdir(join(root, "clones"), { recursive: true });
+    await expect(
+      ensureClone(join(root, "clones", "a"), repo.remote, undefined, { httpsOnly: true }),
+    ).rejects.toThrow(/not allowed|protocol/i);
+    await ensureClone(join(root, "clones", "b"), repo.remote, undefined);
+    await expect(access(join(root, "clones", "b", ".git"))).resolves.toBeUndefined();
+  });
+
+  it("searches the other stores when one cannot be read, and says which was skipped", async () => {
+    await mkdir(join(root, "broken"), { recursive: true });
+    const engine = await start({
+      stores: [await fixtureStore(), `{ id: broken, path: ${q(join(root, "broken"))} }`],
+    });
+    expect(engine.stores().map((s) => s.state)).toEqual(["available", "available"]);
+    failToRead("broken");
+    const result = await engine.lookupAny({ query: "service-a port" });
+    expect(isCross(result)).toBe(true);
+    const cross = result as CrossLookupResult;
+    expect(cross.facts.length).toBeGreaterThan(0);
+    expect(cross.skipped).toMatchObject([{ id: "broken" }]);
+    expect(cross.summary).toContain("Not searched: broken");
+  });
+
+  it("fails when no searched store can be read", async () => {
+    for (const id of ["broken-a", "broken-b"]) await mkdir(join(root, id), { recursive: true });
+    const engine = await start({
+      stores: [
+        `{ id: broken-a, path: ${q(join(root, "broken-a"))} }`,
+        `{ id: broken-b, path: ${q(join(root, "broken-b"))} }`,
+      ],
+    });
+    failToRead("broken-a", "broken-b");
+    await expect(engine.lookupAny({ query: "port" })).rejects.toThrow();
+  });
+
+  /** Directory snapshots whose entries throw when their title is read, until `heal()`. */
+  function poisonListings(): () => void {
+    const original = OkfStore.prototype.snapshot;
+    let poisoned = true;
+    vi.spyOn(OkfStore.prototype, "snapshot").mockImplementation(async function (this: OkfStore) {
+      const snapshot = await original.call(this);
+      if (!poisoned) return snapshot;
+      return {
+        ...snapshot,
+        listings: () =>
+          snapshot.listings().map((l) =>
+            Object.defineProperty({ ...l }, "title", {
+              get() {
+                throw new Error("unexpected entry");
+              },
+            }),
+          ),
+      };
+    });
+    return () => {
+      poisoned = false;
+    };
+  }
+
+  it("works out the listed stores again after a failed pass", async () => {
+    const { directory } = await twoListedIn(root);
+    const engine = await start({ directories: [{ remote: directory.remote }] });
+    expect(engine.listed()).toHaveLength(2);
+    const heal = poisonListings();
+    await expect(engine.refresh()).rejects.toThrow("unexpected entry");
+    heal();
+    await engine.refresh();
+    expect(engine.listed()).toHaveLength(2);
+  });
+
+  it("survives a failed pass in its refresh timer", async () => {
+    const { directory } = await twoListedIn(root);
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+    try {
+      const engine = await start({ directories: [{ remote: directory.remote }] });
+      poisonListings();
+      await vi.advanceTimersByTimeAsync(DIRECTORY_REFRESH_MS);
+      await new Promise((r) => setTimeout(r, 500)); // the real git fetch behind the timer
+      expect(engine.directories()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats an empty store name as none: the default applies and hints are given", async () => {
+    const { directory } = await twoListedIn(root);
+    const engine = await start({
+      stores: [await fixtureStore()],
+      directories: [{ remote: directory.remote }],
+    });
+    for (const named of [
+      await engine.lookupAny({ query: "handbook", store: "" }),
+      await engine.lookup({ query: "handbook", store: "" }),
+    ]) {
+      expect((named as LookupResult).store).toBe("main");
+      expect((named as LookupResult).listed?.map((l) => l.id)).toEqual(["team-x-handbook"]);
+    }
+  });
+});
+
+/** Makes reading these stores fail, as an I/O error would. */
+function failToRead(...ids: string[]): void {
+  const original = OkfStore.prototype.snapshot;
+  vi.spyOn(OkfStore.prototype, "snapshot").mockImplementation(function (this: OkfStore) {
+    if (ids.includes(this.id)) return Promise.reject(new Error("disk on fire"));
+    return original.call(this);
+  });
+}
+
+async function twoListedIn(dir: string) {
+  const ops = await repoWith(dir, "ops", noteStore("Ops", "Service C listens on port 9000."));
+  const handbook = await repoWith(dir, "hb", noteStore("Handbook", "Team X onboarding."));
+  const directory = await repoWith(
+    dir,
+    "directory",
+    directoryStore([
+      {
+        id: "service-c-ops",
+        remote: ops.remote,
+        title: "Service C operations",
+        description: "Ports and limits of service C.",
+        tags: ["service-c"],
+      },
+      { id: "team-x-handbook", remote: handbook.remote, title: "Team X handbook" },
+    ]),
+  );
+  return { ops, handbook, directory };
+}

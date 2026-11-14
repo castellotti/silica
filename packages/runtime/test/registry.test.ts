@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -111,6 +111,44 @@ describe("registry file", () => {
   });
 });
 
+describe("writing the registry", () => {
+  it("creates its directory for its owner only", async () => {
+    const path = join(root, "new", "silica", "registry.yaml");
+    await writeRegistry(path, { stores: [], directories: [] });
+    expect((await stat(join(root, "new", "silica"))).mode & 0o077).toBe(0);
+    expect((await stat(path)).mode & 0o077).toBe(0);
+  });
+
+  it("replaces the file by renaming a finished one into place", async () => {
+    const path = join(root, "registry.yaml");
+    await writeRegistry(path, { stores: [], directories: [] });
+    const before = (await stat(path)).ino;
+    await writeRegistry(path, { stores: [{ id: "service-a", path: "/a" }], directories: [] });
+    expect((await stat(path)).ino).not.toBe(before);
+    expect(await readFile(path, "utf8")).toContain("service-a");
+  });
+
+  it("leaves no temporary file when the file cannot be put in place", async () => {
+    const path = join(root, "registry.yaml");
+    await mkdir(path); // a directory where the file should go: the rename fails
+    await expect(writeRegistry(path, { stores: [], directories: [] })).rejects.toThrow();
+    expect(await readdir(root)).toEqual(["registry.yaml"]);
+  });
+
+  it("does not follow a link or reuse a file left at the temporary name", async () => {
+    const path = join(root, "registry.yaml");
+    const victim = join(root, "victim");
+    await writeFile(victim, "keep");
+    await symlink(victim, `${path}.${process.pid}.tmp`);
+    await writeRegistry(path, { stores: [], directories: [] });
+    expect(await readFile(victim, "utf8")).toBe("keep");
+    const stale = `${path}.${process.pid}.tmp`;
+    await writeFile(stale, "old", { mode: 0o644 });
+    await writeRegistry(path, { stores: [], directories: [] });
+    expect((await stat(path)).mode & 0o077).toBe(0);
+  });
+});
+
 describe("project file", () => {
   it("is read from the working directory", async () => {
     expect(await readProjectFile(root)).toBeUndefined();
@@ -192,6 +230,38 @@ describe("findDeployment with a registry", () => {
     await writeFile(join(cwd, "silica.config.yaml"), "stores:\n  - { id: local, path: /s }\n");
     const local = await findDeployment({ env: { ...env, SILICA_STORE: "x" }, cwd });
     expect(local.defaults).toEqual({ env: "x", project: ["reg-a"] });
+  });
+
+  it("takes no default from an empty SILICA_STORE", async () => {
+    const { env, cwd } = await setup();
+    const found = await findDeployment({ env: { ...env, SILICA_STORE: "" }, cwd });
+    expect(found.defaults).toEqual({ active: "reg-b" });
+  });
+
+  it("does not hide the store around the working directory when it holds nothing", async () => {
+    const { env, cwd } = await setup();
+    await writeRegistry(join(env.SILICA_HOME, "registry.yaml"), { stores: [], directories: [] });
+    await mkdir(join(cwd, ".silica"));
+    await writeFile(join(cwd, ".silica", "config.yaml"), "format: okf\n");
+    const found = await findDeployment({ env, cwd });
+    expect(ids(found)).toEqual(["main"]);
+    // With no store around, the (empty) registry is what the commands work on.
+    const bare = join(root, "bare");
+    await mkdir(bare);
+    const empty = await findDeployment({ env, cwd: bare });
+    expect(ids(empty)).toEqual([]);
+    expect(empty.source).toBe(join(env.SILICA_HOME, "registry.yaml"));
+  });
+
+  it("uses a registry that has only directories", async () => {
+    const { env, cwd } = await setup();
+    await writeRegistry(join(env.SILICA_HOME, "registry.yaml"), {
+      stores: [],
+      directories: [{ remote: "https://example.com/dir.git", autoClone: false }],
+    });
+    await mkdir(join(cwd, ".silica"));
+    await writeFile(join(cwd, ".silica", "config.yaml"), "format: okf\n");
+    expect(ids(await findDeployment({ env, cwd }))).toEqual([]);
   });
 
   it("fails clearly on an invalid registry rather than falling back", async () => {

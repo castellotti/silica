@@ -2,7 +2,7 @@
 
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { resolveScope, type Scope, type StoreEntry } from "@silica/core";
+import { oneLine, resolveScope, type Scope, type StoreEntry } from "@silica/core";
 import {
   type Clash,
   type DirectoryStatus,
@@ -106,11 +106,14 @@ async function storeAdd(args: readonly string[], io: Io): Promise<number> {
   if (values.path !== undefined && values.remote !== undefined) {
     throw new UsageError("Give --path or --remote, not both.");
   }
-  if (values.path !== undefined && values.branch !== undefined) {
-    throw new UsageError("--branch goes with --remote or a directory entry, not --path.");
+  if (values.branch !== undefined && typeof values.remote !== "string") {
+    throw new UsageError("--branch goes with --remote; a store from a directory has its own.");
   }
   const path = registryPath(io.env);
   const registry = await readRegistry(path);
+  if (registry.stores.some((s) => s.id === id)) {
+    throw new Error(`A store with the id '${id}' is already in the registry; remove it first.`);
+  }
   const branch = typeof values.branch === "string" ? values.branch : undefined;
   let entry: StoreEntry;
   let from: string;
@@ -123,7 +126,16 @@ async function storeAdd(args: readonly string[], io: Io): Promise<number> {
     entry = { id, remote: values.remote, ...(branch !== undefined ? { branch } : {}) };
     from = values.remote;
   } else {
-    const listed = await inRegistry(io, async (engine) => engine.listed().find((l) => l.id === id));
+    const { listed, served } = await inRegistry(io, async (engine) => ({
+      listed: engine.listed().find((l) => l.id === id),
+      served: engine.stores().find((s) => s.id === id && s.origin === "directory"),
+    }));
+    if (served !== undefined) {
+      throw new Error(
+        `The store '${id}' is already served from a directory that clones what it lists. ` +
+          `To keep it for good, add it with --remote.`,
+      );
+    }
     if (listed === undefined) {
       throw new Error(
         `No directory in your registry lists a store '${id}'. Give --path or --remote, or ` +
@@ -141,7 +153,7 @@ async function storeAdd(args: readonly string[], io: Io): Promise<number> {
       remote: listed.remote,
       ...(listed.branch !== undefined ? { branch: listed.branch } : {}),
     };
-    from = `${listed.remote} (listed by a directory; access: ${listed.access})`;
+    from = oneLine(`${listed.remote} (listed by a directory; access: ${listed.access})`);
   }
   await writeRegistry(path, withStore(registry, entry));
   const status = await inRegistry(io, async (engine) => engine.stores().find((s) => s.id === id));
@@ -154,7 +166,7 @@ async function storeAdd(args: readonly string[], io: Io): Promise<number> {
   print(io, values, report, () =>
     report.state === "available"
       ? `Added store '${id}' from ${from}; it is available.\n`
-      : `Added store '${id}' from ${from}, but it is unreachable: ${report.error ?? "unknown reason"}\n`,
+      : `Added store '${id}' from ${from}, but it is unreachable: ${oneLine(report.error ?? "unknown reason")}\n`,
   );
   return report.state === "available" ? EXIT.ok : EXIT.failed;
 }
@@ -219,6 +231,7 @@ async function storeList(args: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args);
   if (helped(values, io)) return EXIT.ok;
   if (positionals.length > 0) throw new UsageError("store list takes no arguments.");
+  if (values.store !== undefined) throw new UsageError("store list does not use --store.");
   const report = await withEngine(values, io, async (engine, found): Promise<StoreListReport> => {
     const stores: StoreStatus[] = engine.stores();
     const scope = resolveScope({ ...found.defaults, stores: stores.map((s) => s.id) });
@@ -264,7 +277,7 @@ async function directoryAdd(args: readonly string[], io: Io): Promise<number> {
   print(io, values, report, () =>
     status?.state === "available"
       ? `Added directory ${remote}: it lists ${status.entries} ${status.entries === 1 ? "store" : "stores"}.\n`
-      : `Added directory ${remote}, but it is unreachable: ${status?.problem ?? "unknown reason"}\n`,
+      : `Added directory ${remote}, but it is unreachable: ${oneLine(status?.problem ?? "unknown reason")}\n`,
   );
   return status?.state === "available" ? EXIT.ok : EXIT.failed;
 }
@@ -295,6 +308,7 @@ async function directoryList(args: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args);
   if (helped(values, io)) return EXIT.ok;
   if (positionals.length > 0) throw new UsageError("directory list takes no arguments.");
+  if (values.store !== undefined) throw new UsageError("directory list does not use --store.");
   const report = await withEngine(
     values,
     io,

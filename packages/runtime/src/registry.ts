@@ -122,7 +122,9 @@ export async function writeRegistry(path: string, registry: RegistryFile): Promi
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temp = `${path}.${process.pid}.tmp`;
   try {
-    await writeFile(temp, text, { mode: 0o600 });
+    // A stale temp file (or a link planted at its name) must not decide the mode or the target.
+    await rm(temp, { force: true });
+    await writeFile(temp, text, { mode: 0o600, flag: "wx" });
     await rename(temp, path);
   } finally {
     await rm(temp, { force: true });

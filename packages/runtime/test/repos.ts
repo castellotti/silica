@@ -84,6 +84,7 @@ export function noteStore(title: string, text: string): Record<string, string> {
 export interface ListingSpec {
   id: string;
   remote: string;
+  branch?: string;
   title?: string;
   description?: string;
   tags?: string[];
@@ -108,6 +109,7 @@ export function directoryStore(listings: readonly ListingSpec[]): Record<string,
       "  store:",
       `    id: ${l.id}`,
       `    remote: ${JSON.stringify(l.remote)}`,
+      ...(l.branch ? [`    branch: ${l.branch}`] : []),
       `    audience: ${l.audience ?? "public"}`,
       `    access: ${JSON.stringify(l.access ?? "none")}`,
       "---",

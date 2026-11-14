@@ -150,6 +150,14 @@ describe("silica store", () => {
     expect((await run(["store", "add", "x", "--path", extra, "--branch", "b"])).err).toContain(
       "--branch goes with --remote",
     );
+    for (const args of [
+      ["store", "list", "--store", "y"],
+      ["directory", "list", "--store", "y"],
+    ]) {
+      const result = await run(args);
+      expect(result.code, args.join(" ")).toBe(EXIT.error);
+      expect(result.err).toContain("does not use --store");
+    }
     expect((await run(["store", "bogus"])).err).toContain("silica store add|list|use|remove|which");
     expect((await run(["directory", "bogus"])).err).toContain("silica directory add|list|remove");
   });
@@ -429,6 +437,35 @@ describe("silica directory", () => {
     expect(text).toContain("gone  unreachable");
     expect(text).toContain("Listed, not available here:");
     expect(text).toContain("Directories:");
+  });
+});
+
+describe("silica store add from a directory", () => {
+  it("takes no --branch: the directory's entry has its own", async () => {
+    const result = await run(["store", "add", "service-c-ops", "--branch", "main"]);
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain("--branch goes with --remote");
+  });
+
+  it("says a store is already in the registry before looking at any directory", async () => {
+    await ok(["store", "add", "main", "--path", store]);
+    const result = await run(["store", "add", "main"]);
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain("already in the registry");
+  });
+
+  it("says a store is already served by an auto-cloning directory, not that none lists it", async () => {
+    const ops = await repoWith(root, "ops", noteStore("Ops", "Service C listens on port 9000."));
+    const directory = await repoWith(
+      root,
+      "directory",
+      directoryStore([{ id: "service-c-ops", remote: ops.remote }]),
+    );
+    await ok(["directory", "add", directory.remote, "--auto-clone"]);
+    const result = await run(["store", "add", "service-c-ops"]);
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain("already served from a directory");
+    expect(result.err).not.toContain("No directory in your registry lists");
   });
 });
 

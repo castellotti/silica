@@ -111,7 +111,8 @@ function indent(text: string, by = "  "): string[] {
 }
 
 export function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+  // Control characters (escape sequences included) never reach a terminal or a log line.
+  return text.replace(/[\p{Cc}\s]+/gu, " ").trim();
 }
 
 /** A commit id or `sha256:` content hash, shortened to 12 hex digits. */

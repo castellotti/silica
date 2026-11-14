@@ -106,10 +106,15 @@ export async function findDeployment(options: FindOptions = {}): Promise<FoundDe
   const fromEnv = deploymentFromEnv(env, cwd);
   if (fromEnv) return found(fromEnv, ENV_SOURCE);
   const registry = registryPath(env);
+  // An empty registry (everything removed) must not hide the store around the working directory.
+  let empty: LoadedConfig | undefined;
   if (await registryExists(registry)) {
     const loaded = await deploymentFromRegistry(env);
-    if (loaded.active !== undefined) defaults.active = loaded.active;
-    return found(loaded, registry);
+    if (loaded.config.stores.length > 0 || loaded.config.directories.length > 0) {
+      if (loaded.active !== undefined) defaults.active = loaded.active;
+      return found(loaded, registry);
+    }
+    empty = loaded;
   }
   for (let dir = cwd; ; dir = dirname(dir)) {
     if (await isFile(join(dir, STORE_CONFIG))) {
@@ -117,7 +122,10 @@ export async function findDeployment(options: FindOptions = {}): Promise<FoundDe
       if (env.SILICA_STATE_DIR) raw.state = env.SILICA_STATE_DIR;
       return found(finish(raw, join(dir, STORE_CONFIG), cwd, env), dir);
     }
-    if (dirname(dir) === dir) throw new NoDeploymentError(cwd);
+    if (dirname(dir) === dir) {
+      if (empty !== undefined) return found(empty, registry);
+      throw new NoDeploymentError(cwd);
+    }
   }
 }
 

@@ -36,7 +36,7 @@ import {
 } from "@silica/fetchers";
 import { FileStateStore } from "@silica/state-file";
 import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
-import { clonePath, ensureClone, refreshClone } from "./clone.ts";
+import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
@@ -178,24 +178,45 @@ class StoreRuntime {
   #fetchers: { allow: string; fetchers: LookupStore["fetchers"] } | undefined;
   #refreshing: Promise<void> | undefined;
   #refused = false;
+  /** Why the store is set aside for now (its directory no longer lists it); may be lifted. */
+  #held: string | undefined;
+  readonly #clone: CloneOptions;
 
   constructor(
     entry: StoreEntry,
     root: string,
     build: (config: StoreConfig, root: string) => LookupStore["fetchers"],
-    origin: { directory: string } | undefined = undefined,
+    origin: { directory: string; httpsOnly: boolean } | undefined = undefined,
   ) {
     this.#entry = entry;
     this.#build = build;
+    this.#clone = { httpsOnly: origin?.httpsOnly ?? false };
     this.adapter = new OkfStore({ id: entry.id, root });
     this.status = {
       id: entry.id,
       root,
       managed: entry.path === undefined,
-      state: "available",
+      // A store a directory lists is not served until its first refresh has cloned it.
+      state: origin ? "unreachable" : "available",
       origin: origin ? "directory" : "configured",
       ...(origin ? { directory: origin.directory } : {}),
+      ...(origin ? { refreshError: "not cloned yet" } : {}),
     };
+  }
+
+  /** The remote and branch a store of a directory was cloned for. */
+  sameListing(remote: string, branch: string | undefined): boolean {
+    return this.#entry.remote === remote && this.#entry.branch === branch;
+  }
+
+  /** Sets the store aside (or, with undefined, serves it again) until its directory lists it. */
+  hold(reason: string | undefined, clock: Clock): Promise<void> {
+    if (this.#refused || this.#held === reason) return Promise.resolve();
+    this.#held = reason;
+    if (reason === undefined) return this.refresh(clock);
+    this.status.state = "unreachable";
+    this.status.refreshError = reason;
+    return Promise.resolve();
   }
 
   /** Marks the store unreachable without trying: the reason is shown to the user. */
@@ -252,13 +273,24 @@ class StoreRuntime {
    * are recorded, not thrown.
    */
   refresh(clock: Clock): Promise<void> {
-    if (this.#refused) return Promise.resolve();
+    if (this.#refused || this.#held !== undefined) return Promise.resolve();
     this.#refreshing ??= (async () => {
       try {
         if (this.status.managed) {
           if (this.#entry.remote === undefined) return;
-          await ensureClone(this.status.root, this.#entry.remote, this.#entry.branch);
-          await refreshClone(this.status.root, this.#entry.branch);
+          const { remote, branch } = this.#entry;
+          await ensureClone(this.status.root, remote, branch, this.#clone);
+          if (
+            this.status.origin === "directory" &&
+            (await cloneOrigin(this.status.root)) !== remote
+          ) {
+            // The clone is of a remote the directory no longer lists for this id.
+            this.refuse(
+              `the clone in ${this.status.root} is of another remote than the directory lists; remove it to clone again`,
+            );
+            return;
+          }
+          await refreshClone(this.status.root, branch, this.#clone);
           this.status.lastRefresh = clock.now().toISOString();
         } else if (!(await stat(this.status.root)).isDirectory()) {
           throw new Error("the path is not a directory");
@@ -273,7 +305,9 @@ class StoreRuntime {
               ? e.message
               : String(e);
       } finally {
-        this.status.state = (await readable(this.status)) ? "available" : "unreachable";
+        if (!this.#refused) {
+          this.status.state = (await readable(this.status)) ? "available" : "unreachable";
+        }
         if (this.status.state === "available") {
           const revision = await this.adapter.revision().catch(() => undefined);
           if (revision !== undefined) this.status.revision = revision;
@@ -345,9 +379,10 @@ class DirectoryRuntime {
         } else {
           this.listings = snapshot.listings();
         }
-      } catch {
+      } catch (e) {
         status.state = "unreachable";
         this.listings = [];
+        status.problem ??= e instanceof Error ? e.message : String(e);
       } finally {
         status.entries = this.listings.length;
         this.#refreshing = undefined;
@@ -450,7 +485,7 @@ export class Engine {
   }
 
   #timer(work: () => Promise<void>, ms: number): void {
-    const timer = setInterval(() => void work(), refreshDelay(ms));
+    const timer = setInterval(() => void work().catch(() => undefined), refreshDelay(ms));
     timer.unref();
     this.#timers.push(timer);
   }
@@ -467,69 +502,91 @@ export class Engine {
    * later ones. Runs one at a time.
    */
   #syncDirectories(): Promise<void> {
-    this.#sync = this.#sync.then(async () => {
-      const listed: ListedStore[] = [];
-      const clashes: Clash[] = [];
-      const started: StoreRuntime[] = [];
-      const claimed = new Map<string, string>();
-      for (const dir of this.#directories) {
-        for (const entry of dir.listings) {
-          const here = this.#stores.find((s) => s.status.id === entry.id);
-          if (here?.status.origin === "configured" || claimed.has(entry.id)) {
-            // The same store in the deployment and in a directory is no clash.
-            if (here && here.status.origin === "configured" && isSameStore(here, entry)) continue;
-            const other = claimed.get(entry.id);
-            clashes.push({
-              id: entry.id,
-              directory: dir.entry.remote,
-              message:
-                here?.status.origin === "configured"
-                  ? `the store '${entry.id}' configured here is used; the entry of this directory is ignored`
-                  : `the store '${entry.id}' is already listed by ${other}; this entry is ignored`,
-            });
-            continue;
-          }
-          claimed.set(entry.id, dir.entry.remote);
-          if (here) continue; // cloned by an earlier sync
-          if (dir.entry.autoClone) {
-            const runtime = new StoreRuntime(
-              {
+    this.#sync = this.#sync
+      .catch(() => undefined)
+      .then(async () => {
+        const listed: ListedStore[] = [];
+        const clashes: Clash[] = [];
+        const started: StoreRuntime[] = [];
+        const restored: Array<Promise<void>> = [];
+        const claimed = new Map<string, string>();
+        for (const dir of this.#directories) {
+          for (const entry of dir.listings) {
+            const here = this.#stores.find((s) => s.status.id === entry.id);
+            if (here?.status.origin === "configured" || claimed.has(entry.id)) {
+              // The same store in the deployment and in a directory is no clash.
+              if (here && here.status.origin === "configured" && isSameStore(here, entry)) continue;
+              const other = claimed.get(entry.id);
+              clashes.push({
                 id: entry.id,
-                remote: entry.remote,
-                ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
-              },
-              clonePath(this.#stateDir, entry.id),
-              this.#build,
-              { directory: dir.entry.remote },
-            );
-            if (!this.#allowLocalRemotes && !isHttpsRemote(entry.remote)) {
-              runtime.refuse("the directory lists a remote that is not an https URL; not cloned");
+                directory: dir.entry.remote,
+                message:
+                  here?.status.origin === "configured"
+                    ? `the store '${entry.id}' configured here is used; the entry of this directory is ignored`
+                    : `the store '${entry.id}' is already listed by ${other}; this entry is ignored`,
+              });
+              continue;
             }
-            this.#stores.push(runtime);
-            started.push(runtime);
-          } else {
-            const hint: ListedStore = {
-              state: "listed",
-              id: entry.id,
-              title: entry.title,
-              access: entry.access,
-              audience: entry.audience,
-              remote: entry.remote,
-              format: entry.format,
-              tags: entry.tags,
-              directory: dir.entry.remote,
-            };
-            if (entry.description !== undefined) hint.description = entry.description;
-            if (entry.branch !== undefined) hint.branch = entry.branch;
-            listed.push(hint);
+            claimed.set(entry.id, dir.entry.remote);
+            if (here) {
+              // Cloned by an earlier sync: it is served only while the directory lists what was cloned.
+              if (!here.sameListing(entry.remote, entry.branch)) {
+                here.refuse(
+                  "the directory now lists this store at another remote or branch; remove the clone to follow it",
+                );
+              } else {
+                restored.push(here.hold(undefined, this.#clock));
+              }
+              continue;
+            }
+            if (dir.entry.autoClone) {
+              const runtime = new StoreRuntime(
+                {
+                  id: entry.id,
+                  remote: entry.remote,
+                  ...(entry.branch !== undefined ? { branch: entry.branch } : {}),
+                },
+                clonePath(this.#stateDir, entry.id),
+                this.#build,
+                { directory: dir.entry.remote, httpsOnly: !this.#allowLocalRemotes },
+              );
+              if (!this.#allowLocalRemotes && !isHttpsRemote(entry.remote)) {
+                runtime.refuse("the directory lists a remote that is not an https URL; not cloned");
+              }
+              this.#stores.push(runtime);
+              started.push(runtime);
+            } else {
+              const hint: ListedStore = {
+                state: "listed",
+                id: entry.id,
+                title: entry.title,
+                access: entry.access,
+                audience: entry.audience,
+                remote: entry.remote,
+                format: entry.format,
+                tags: entry.tags,
+                directory: dir.entry.remote,
+              };
+              if (entry.description !== undefined) hint.description = entry.description;
+              if (entry.branch !== undefined) hint.branch = entry.branch;
+              listed.push(hint);
+            }
           }
         }
-      }
-      this.#listed = listed;
-      this.#clashes = clashes;
-      await Promise.all(started.map((s) => s.refresh(this.#clock)));
-      for (const s of started) this.#schedule(s);
-    });
+        // A store cloned from a directory that has stopped listing it is no longer served.
+        for (const s of this.#stores) {
+          const from = s.status.origin === "directory" ? s.status.directory : undefined;
+          if (from === undefined || claimed.get(s.status.id) !== undefined) continue;
+          const dirs = this.#directories.filter((d) => d.entry.remote === from);
+          if (dirs.length > 0 && dirs.every((d) => d.status.state === "available")) {
+            s.hold("its directory no longer lists this store", this.#clock);
+          }
+        }
+        this.#listed = listed;
+        this.#clashes = clashes;
+        await Promise.all([...restored, ...started.map((s) => s.refresh(this.#clock))]);
+        for (const s of started) this.#schedule(s);
+      });
     return this.#sync;
   }
 
@@ -639,6 +696,7 @@ export class Engine {
    * counters); {@link Engine.settled} does.
    */
   async lookup(request: LookupRequest, deadlineMs?: number): Promise<LookupResult> {
+    request = withoutEmptyStore(request);
     const store = this.#one(request.store);
     const expiresAt = this.#clock.now().getTime() + (deadlineMs ?? this.config.deadlineMs);
     // Without an explicit store, a query nothing answered may point at a listed store.
@@ -659,9 +717,28 @@ export class Engine {
     const stores = this.#select(request.store);
     if (stores.length === 1) return this.lookup(request, deadlineMs);
     const expiresAt = this.#clock.now().getTime() + (deadlineMs ?? this.config.deadlineMs);
-    const results = await Promise.all(stores.map((s) => this.#lookupIn(s, request, expiresAt)));
-    const hints = request.store === undefined ? matchListed(request.query, this.#candidates()) : [];
-    return mergeLookups(results, hints, { llm: false, write: "disabled" });
+    // One store that cannot be read must not hide what the others know.
+    const settled = await Promise.allSettled(
+      stores.map((s) => this.#lookupIn(s, request, expiresAt)),
+    );
+    const results: LookupResult[] = [];
+    const skipped: Array<{ id: string; error: string }> = [];
+    settled.forEach((r, i) => {
+      const id = (stores[i] as StoreRuntime).status.id;
+      if (r.status === "fulfilled") results.push(r.value);
+      else
+        skipped.push({
+          id,
+          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+        });
+    });
+    if (results.length === 0) {
+      const first = settled[0];
+      throw first?.status === "rejected" ? first.reason : new LookupError("No store answered.");
+    }
+    // An explicit store gives one store (above), so the hints are for an unnamed query.
+    const hints = matchListed(request.query, this.#candidates());
+    return mergeLookups(results, hints, { llm: false, write: "disabled" }, skipped);
   }
 
   /**
@@ -782,6 +859,13 @@ export class Engine {
     for (const timer of this.#timers) clearInterval(timer);
     this.#timers.length = 0;
   }
+}
+
+/** `store: ""` names no store. */
+function withoutEmptyStore(request: LookupRequest): LookupRequest {
+  if (request.store !== "") return request;
+  const { store: _store, ...rest } = request;
+  return rest;
 }
 
 /** The store a directory entry describes is the one configured here: same remote and branch. */

@@ -84,6 +84,8 @@ export interface CrossLookupResult {
   coverage: Coverage;
   /** Listed stores that match the query, when no searched store had a fact for it. */
   listed?: ListedHint[];
+  /** Stores that could not be searched (the others were); present only when there are some. */
+  skipped?: Array<{ id: string; error: string }>;
   /** The full result of each store that had facts, or that needs research. */
   results: LookupResult[];
   /** Plain-text rendering of everything above. */
@@ -99,6 +101,7 @@ export function mergeLookups(
   results: readonly LookupResult[],
   listed: readonly ListedHint[],
   capabilities: LookupResult["capabilities"],
+  skipped: ReadonlyArray<{ id: string; error: string }> = [],
 ): CrossLookupResult {
   const sorted = [...results].sort((a, b) => (a.store < b.store ? -1 : a.store > b.store ? 1 : 0));
   const facts: CrossLookupResult["facts"] = [];
@@ -133,6 +136,9 @@ export function mergeLookups(
     }
   }
   lines.push(...renderListed(hints));
+  for (const s of skipped) {
+    lines.push("", `Not searched: ${oneLine(s.id)} (${oneLine(s.error)})`);
+  }
   const out: CrossLookupResult = {
     stores: sorted.map((r) => ({
       id: r.store,
@@ -147,5 +153,6 @@ export function mergeLookups(
     capabilities,
   };
   if (hints.length > 0) out.listed = hints;
+  if (skipped.length > 0) out.skipped = skipped.map((s) => ({ ...s }));
   return out;
 }

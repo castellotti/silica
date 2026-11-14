@@ -4,6 +4,7 @@ import {
   type LookupResult,
   matchListed,
   mergeLookups,
+  oneLine,
   resolveScope,
   validateProjectFile,
   validateRegistry,
@@ -198,6 +199,36 @@ describe("mergeLookups", () => {
     expect(merged.listed).toEqual([hint]);
   });
 
+  it("lists the stores that could not be searched, on one line each and in the report", () => {
+    const merged = mergeLookups([result("service-a", ["a#1"])], [], caps, [
+      { id: "service-b", error: "disk\non fire\u001b[2J" },
+    ]);
+    expect(merged.skipped).toEqual([{ id: "service-b", error: "disk\non fire\u001b[2J" }]);
+    expect(merged.summary).toContain("Not searched: service-b (disk on fire [2J)");
+    expect(merged.summary).not.toContain("\u001b");
+    expect(mergeLookups([result("service-a", ["a#1"])], [], caps).skipped).toBeUndefined();
+  });
+
+  it("keeps the full result only of stores that had facts or need research", () => {
+    const research = {
+      needed: true as const,
+      gapId: "gap-b",
+      directive: "Look it up.",
+      submitTool: "silica_submit" as const,
+    };
+    const merged = mergeLookups(
+      [
+        result("service-a", ["a#1"]),
+        result("service-b", [], { research }),
+        result("service-c", []),
+      ],
+      [],
+      caps,
+    );
+    expect(merged.results.map((r) => r.store)).toEqual(["service-a", "service-b"]);
+    expect(merged.stores.map((s) => s.id)).toEqual(["service-a", "service-b", "service-c"]);
+  });
+
   it("names listed stores only when nothing was found", () => {
     const hint = {
       id: "team-x-handbook",
@@ -346,6 +377,22 @@ describe("x-silica.store (directory entries)", () => {
     }
   });
 
+  it("limits the access text and takes only a valid branch", () => {
+    expect(validateXSilica({ v: 1, store: { ...listing, access: "x".repeat(200) } }).ok).toBe(true);
+    expectError(
+      validateXSilica({ v: 1, store: { ...listing, access: "x".repeat(201) } }),
+      "x-silica.store.access",
+      "",
+    );
+    for (const branch of ["-x", "a..b", "a b", "a:b"]) {
+      expectError(
+        validateXSilica({ v: 1, store: { ...listing, branch } }),
+        "x-silica.store.branch",
+        "",
+      );
+    }
+  });
+
   it("rejects an unknown key, a bad audience, credentials and control characters", () => {
     expectError(
       validateXSilica({ v: 1, store: { ...listing, token: "x" } }),
@@ -372,5 +419,13 @@ describe("x-silica.store (directory entries)", () => {
       "x-silica.store.id",
       "",
     );
+  });
+});
+
+describe("oneLine", () => {
+  it("folds whitespace and drops control characters such as escape sequences", () => {
+    expect(oneLine("a\n  b\t c ")).toBe("a b c");
+    expect(oneLine("title\u001b[31m red\u0007\u0000 end")).toBe("title [31m red end");
+    expect(oneLine("x\u009b2J")).toBe("x 2J");
   });
 });

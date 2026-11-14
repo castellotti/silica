@@ -1,5 +1,12 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
   "files": [],
-  "references": [{ "path": "packages/core/tsconfig.build.json" }]
+  "references": [
+    { "path": "packages/core/tsconfig.build.json" },
+    { "path": "packages/store-okf/tsconfig.build.json" },
+    { "path": "packages/fetchers/tsconfig.build.json" },
+    { "path": "packages/state-file/tsconfig.build.json" },
+    { "path": "packages/runtime/tsconfig.build.json" },
+    { "path": "packages/cli/tsconfig.build.json" }
+  ]
 }

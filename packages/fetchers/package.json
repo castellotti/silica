@@ -1,0 +1,42 @@
+{
+  "name": "@silica/fetchers",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Silica source fetchers (file, git, http) with an allowlist and an SSRF guard.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "exports": {
+    ".": {
+      "@silica/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./file": {
+      "@silica/source": "./src/file.ts",
+      "types": "./dist/file.d.ts",
+      "default": "./dist/file.js"
+    },
+    "./git": {
+      "@silica/source": "./src/git.ts",
+      "types": "./dist/git.d.ts",
+      "default": "./dist/git.js"
+    },
+    "./http": {
+      "@silica/source": "./src/http.ts",
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "dependencies": {
+    "@silica/core": "0.0.0",
+    "htmlparser2": "12.0.0"
+  }
+}

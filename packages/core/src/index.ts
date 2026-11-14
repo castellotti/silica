@@ -6,11 +6,15 @@ export * from "./config.ts";
 export * from "./extract.ts";
 export * from "./fact-key.ts";
 export { sha256, sha256Hex, utf8Encode } from "./hash.ts";
+export * from "./lookup.ts";
 export * from "./markdown.ts";
 export * from "./model.ts";
 export { contentHash, normalise } from "./normalise.ts";
 export type * from "./ports.ts";
 export * from "./privacy.ts";
+export * from "./query.ts";
+export * from "./registry.ts";
+export * from "./render.ts";
 export * from "./terms.ts";
 export {
   DEFAULT_DEADLINE_MS,
@@ -22,6 +26,7 @@ export {
   type Issue,
   isDate,
   isDatetime,
+  isPlainObject,
   parseDuration,
   type Validation,
 } from "./validate/kit.ts";
@@ -37,4 +42,11 @@ export {
   validateXSilica,
   XSILICA_VERSION,
 } from "./validate/model.ts";
-export { type FetchedKind, factFingerprint, type VerifyDeps, verifyFact } from "./verify.ts";
+export { validateProjectFile, validateRegistry } from "./validate/registry.ts";
+export {
+  type FetchedKind,
+  factFingerprint,
+  isSound,
+  type VerifyDeps,
+  verifyFact,
+} from "./verify.ts";

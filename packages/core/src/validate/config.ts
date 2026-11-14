@@ -17,6 +17,7 @@ import {
 } from "../config.ts";
 import {
   bool,
+  branchName,
   type Ctx,
   duration,
   enumOf,
@@ -32,13 +33,13 @@ import {
   req,
   run,
   section,
+  storeId,
   str,
   type Validation,
 } from "./kit.ts";
 import { checkLocation, checkRelativePath } from "./model.ts";
 
 const REPO_GLOB = /^[A-Za-z0-9_.*-]+(?:\/[A-Za-z0-9_.*-]+){1,20}$/;
-const STORE_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TOKEN_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
@@ -182,15 +183,15 @@ export function validateStoreConfig(value: unknown, path = ""): Validation<Store
   return run(value, path, checkStoreConfig);
 }
 
-function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undefined {
+export function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["id", "path", "remote", "branch", "refresh"]);
   const before = ctx.errors.length;
-  const id = req(ctx, o, "id", path, matching(STORE_ID, "lowercase letters, digits and '-'"));
+  const id = req(ctx, o, "id", path, storeId);
   const p = opt(ctx, o, "path", path, str);
   const r = opt(ctx, o, "remote", path, checkLocation);
-  const branch = opt(ctx, o, "branch", path, str);
+  const branch = opt(ctx, o, "branch", path, branchName);
   const refresh = opt(ctx, o, "refresh", path, duration);
   if (id === undefined || ctx.errors.length > before) return undefined;
   if (p.value === undefined && r.value === undefined)
@@ -203,12 +204,16 @@ function checkStoreEntry(ctx: Ctx, v: unknown, path: string): StoreEntry | undef
   return out;
 }
 
-function checkDirectoryEntry(ctx: Ctx, v: unknown, path: string): DirectoryEntry | undefined {
+export function checkDirectoryEntry(
+  ctx: Ctx,
+  v: unknown,
+  path: string,
+): DirectoryEntry | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   strictKeys(ctx, o, path, ["remote", "branch", "autoClone"]);
   const r = req(ctx, o, "remote", path, checkLocation);
-  const branch = opt(ctx, o, "branch", path, str);
+  const branch = opt(ctx, o, "branch", path, branchName);
   const autoClone = opt(ctx, o, "autoClone", path, bool, false);
   if (r === undefined || !branch.ok || !autoClone.ok) return undefined;
   const out: DirectoryEntry = { remote: r, autoClone: autoClone.value };

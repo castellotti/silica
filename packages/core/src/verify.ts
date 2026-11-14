@@ -105,6 +105,11 @@ interface Run {
   step: () => void;
 }
 
+/** Whether a verdict can be relied on: verified, or a valid attestation (one with no problem). */
+export function isSound(verdict: Pick<Verdict, "verified" | "level" | "problem">): boolean {
+  return verdict.verified || (verdict.level === "attested" && verdict.problem === undefined);
+}
+
 /**
  * Checks one fact against its source (C.4). Never throws. Fetchers get the deadline and should
  * stop at it; the verifier also checks it after every step and answers `unverified / deadline`

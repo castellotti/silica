@@ -1,0 +1,49 @@
+/** Name of this package, as published. */
+export const PACKAGE_NAME = "@silica/runtime";
+
+export {
+  ConfigError,
+  DEPLOYMENT_FILE,
+  deploymentFromEnv,
+  deploymentFromRegistry,
+  type FindOptions,
+  type FoundDeployment,
+  findDeployment,
+  type LoadedConfig,
+  loadDeploymentConfig,
+  NoDeploymentError,
+  type ScopeDefaults,
+  STORE_CONFIG,
+} from "./config.ts";
+export {
+  type CheckedFact,
+  type Clash,
+  DIRECTORY_REFRESH_MS,
+  type DirectoryStatus,
+  Engine,
+  type EngineOptions,
+  type FetcherSettings,
+  isHttpsRemote,
+  type ListedStore,
+  refreshDelay,
+  type StoreState,
+  type StoreStatus,
+  type VerifyReport,
+  type VerifyRequest,
+} from "./engine.ts";
+export {
+  PROJECT_FILE,
+  REGISTRY_FILE,
+  RegistryError,
+  readProjectFile,
+  readRegistry,
+  registryExists,
+  registryPath,
+  renderRegistry,
+  withActive,
+  withDirectory,
+  withoutDirectory,
+  withoutStore,
+  withStore,
+  writeRegistry,
+} from "./registry.ts";

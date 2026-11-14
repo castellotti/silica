@@ -125,8 +125,18 @@ export interface GapRecord {
   status: GapStatus;
 }
 
+/** Counts for one fact. `failed`: the fact was returned with a problem. */
+export interface FactCountDelta {
+  store: string;
+  key: FactKey;
+  lookups?: number;
+  verified?: number;
+  failed?: number;
+}
+
+/** One update of the counters: the deployment's, and any number of facts'. */
 export interface CounterDelta {
-  fact?: { store: string; key: FactKey; lookups?: number; verified?: number; failed?: number };
+  facts?: FactCountDelta[];
   deployment?: { lookups?: number; notCovered?: number; researchNeeded?: number; submits?: number };
 }
 

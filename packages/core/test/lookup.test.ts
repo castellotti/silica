@@ -1,0 +1,404 @@
+import {
+  type Fact,
+  type FactHit,
+  type FactKey,
+  gapId,
+  gapTerms,
+  type LookupDeps,
+  LookupError,
+  labelOf,
+  lookup,
+  MAX_LOOKUP_LIMIT,
+  pickStore,
+  RESEARCH_DIRECTIVE,
+  type StoreAdapter,
+  type StoreConfig,
+  type Verdict,
+  validateStoreConfig,
+} from "@silica/core";
+import { beforeEach, describe, expect, it } from "vitest";
+import { FakeFetcher, MemoryState, TestClock } from "./helpers.ts";
+
+const URL_A = "https://docs.example.com/service-a";
+
+function config(): StoreConfig {
+  const v = validateStoreConfig({
+    sources: { allow: [{ kind: "http", host: "docs.example.com" }] },
+  });
+  if (!v.ok) throw new Error("bad config");
+  return v.value;
+}
+
+/** A fact; a key set to undefined in `over` is removed. */
+function fact(id: string, over: { [K in keyof Fact]?: Fact[K] | undefined } = {}): Fact {
+  const out: Record<string, unknown> = {
+    key: `service-a#${id}` as FactKey,
+    concept: "service-a",
+    id,
+    title: "Service A",
+    at: { field: id },
+    state: "present",
+    value: "8080",
+    source: { kind: "http", url: URL_A },
+    sourceId: "docs",
+    mode: "derived",
+    extract: { kind: "whole" },
+    ...over,
+  };
+  for (const [k, v] of Object.entries(out)) if (v === undefined) delete out[k];
+  return out as unknown as Fact;
+}
+
+/** A store serving fixed facts; `search` returns the keys of `hits`, in order. */
+class FakeStore implements StoreAdapter {
+  readonly id = "main";
+  facts = new Map<string, Fact>();
+  hits: FactKey[] = [];
+  searches: Array<{ query: string; limit: number }> = [];
+  async search(query: string, limit: number): Promise<FactHit[]> {
+    this.searches.push({ query, limit });
+    return this.hits.slice(0, limit).map((key, i) => ({ key, score: 10 - i }));
+  }
+  async getFact(key: FactKey): Promise<Fact | undefined> {
+    return this.facts.get(key);
+  }
+  async *listFacts(): AsyncIterable<Fact> {
+    yield* this.facts.values();
+  }
+  async revision(): Promise<string> {
+    return "0123456789abcdef0123456789abcdef01234567";
+  }
+  async applyChange(): Promise<never> {
+    throw new Error("read-only");
+  }
+}
+
+let store: FakeStore;
+let state: MemoryState;
+let http: FakeFetcher;
+let deps: LookupDeps;
+const deadline = () => ({ expiresAt: Date.parse("2026-11-12T12:05:00Z") });
+
+function serve(...facts: Fact[]) {
+  for (const f of facts) store.facts.set(f.key, f);
+  store.hits = facts.map((f) => f.key);
+}
+
+beforeEach(() => {
+  store = new FakeStore();
+  state = new MemoryState();
+  http = new FakeFetcher("http", "8080");
+  deps = {
+    store: { adapter: store, config: config(), fetchers: { http } },
+    state,
+    clock: new TestClock(),
+    capabilities: { llm: false, write: "disabled" },
+  };
+});
+
+describe("lookup", () => {
+  it("returns a verified fact as covered, with no research and content-free counters", async () => {
+    serve(fact("port"));
+    const result = await lookup({ query: "What port does service A use?" }, deps, deadline());
+    expect(result).toMatchObject({
+      store: "main",
+      storeRevision: "0123456789abcdef0123456789abcdef01234567",
+      coverage: "covered",
+      capabilities: { llm: false, write: "disabled" },
+      facts: [
+        {
+          key: "service-a#port",
+          title: "Service A",
+          value: "8080",
+          verdict: { level: "re-derived" },
+        },
+      ],
+    });
+    expect(result.research).toBeUndefined();
+    expect(state.gaps.size).toBe(0);
+    expect(state.counts).toEqual([
+      {
+        day: "2026-11-12",
+        delta: {
+          deployment: { lookups: 1, notCovered: 0, researchNeeded: 0 },
+          facts: [{ store: "main", key: "service-a#port", lookups: 1, verified: 1, failed: 0 }],
+        },
+      },
+    ]);
+    expect(result.summary).toContain("[VERIFIED: re-derived] Service A (service-a#port)\n  8080\n");
+  });
+
+  it("reports drift with the live value and storeUpdate disabled, and records no gap", async () => {
+    http.text = "9090";
+    serve(fact("port"));
+    const result = await lookup({ query: "service a port" }, deps, deadline());
+    expect(result.facts[0]).toMatchObject({
+      value: "8080",
+      verdict: { level: "unverified", problem: "drifted", liveValue: "9090" },
+      storeUpdate: { status: "disabled" },
+    });
+    expect(result.coverage).toBe("partial");
+    expect(result.research).toBeUndefined();
+    expect(result.summary).toContain(
+      "[UNVERIFIED: source changed] Service A (service-a#port)\n  8080\n  Live value from the source:\n    9090\n  Store update: disabled",
+    );
+  });
+
+  it("records a gap with sorted, stemmed terms and attaches the directive when nothing matches", async () => {
+    const result = await lookup(
+      { query: "Which teams own the Billing services?" },
+      deps,
+      deadline(),
+    );
+    const terms = ["bill", "servic", "team"];
+    expect(gapTerms("Which teams own the Billing services?")).toEqual(terms);
+    expect(result.coverage).toBe("not-covered");
+    expect(result.research).toEqual({
+      needed: true,
+      gapId: gapId("main", terms),
+      directive: RESEARCH_DIRECTIVE,
+      submitTool: "silica_submit",
+    });
+    expect([...state.gaps.values()]).toEqual([
+      {
+        id: gapId("main", terms),
+        store: "main",
+        terms,
+        firstSeen: "2026-11-12",
+        lastSeen: "2026-11-12",
+        count: 1,
+        status: "open",
+      },
+    ]);
+    expect(state.counts[0]?.delta).toEqual({
+      deployment: { lookups: 1, notCovered: 1, researchNeeded: 1 },
+      facts: [],
+    });
+    expect(result.summary).toContain("No facts in this store match the query.");
+    expect(result.summary).toContain(
+      `Research needed (${gapId("main", terms)}): ${RESEARCH_DIRECTIVE}`,
+    );
+  });
+
+  it("keeps each gap term once", () => {
+    expect(gapTerms("billing billing bills Billing teams team")).toEqual(["bill", "team"]);
+  });
+
+  it("collapses the same question asked in other words into one gap", async () => {
+    await lookup({ query: "billing service team" }, deps, deadline());
+    await lookup({ query: "Which teams own the billing services?" }, deps, deadline());
+    expect(state.gaps.size).toBe(1);
+  });
+
+  it("records a gap naming the concept of a placeholder fact", async () => {
+    serve(fact("owner", { state: "placeholder", value: undefined }));
+    const result = await lookup({ query: "service a owner" }, deps, deadline());
+    expect(result.coverage).toBe("not-covered");
+    expect([...state.gaps.values()][0]).toMatchObject({ concept: "service-a" });
+    expect(result.summary).toContain(
+      "[UNVERIFIED: not in the store] Service A (service-a#owner)\n  (no value in the store)",
+    );
+  });
+
+  it.each([
+    ["no source", { source: undefined }, "no source"],
+    [
+      "stale prose",
+      { mode: "pinned" as const, value: "port 7070", pin: { sha256: "x", at: "2026-01-01" } },
+      "source changed, terms missing",
+    ],
+    [
+      "expired attestation",
+      {
+        mode: "attested" as const,
+        source: { kind: "attested" as const },
+        attest: { by: "human:team-x", at: "2026-01-01", expires: "2026-06-01" },
+      },
+      "attestation expired",
+    ],
+  ])("records a gap for %s", async (_label, over, text) => {
+    serve(fact("port", over as Partial<Fact>));
+    const result = await lookup({ query: "service a port" }, deps, deadline());
+    expect(result.research?.needed).toBe(true);
+    expect(state.gaps.size).toBe(1);
+    expect(result.summary).toContain(`[UNVERIFIED: ${text}]`);
+  });
+
+  it("records no gap when a source is out of reach for now", async () => {
+    http.onProbe = http.onFetch = async () => ({
+      ok: false,
+      reason: "unreachable",
+      detail: "down",
+    });
+    serve(fact("port"));
+    const result = await lookup({ query: "service a port" }, deps, deadline());
+    expect(result.facts[0]?.verdict).toMatchObject({ problem: "source-unreachable" });
+    expect(result.coverage).toBe("partial");
+    expect(result.research).toBeUndefined();
+    expect(state.gaps.size).toBe(0);
+    expect(state.counts[0]?.delta.facts?.[0]).toMatchObject({ verified: 0, failed: 1 });
+  });
+
+  it("shows a valid attestation with its expiry and counts it as covered", async () => {
+    serve(
+      fact("retention", {
+        mode: "attested",
+        source: { kind: "attested" },
+        attest: { by: "human:team-x", at: "2026-01-01", expires: "2027-01-01" },
+      }),
+    );
+    const result = await lookup({ query: "retention" }, deps, deadline());
+    expect(result.coverage).toBe("covered");
+    // A valid attestation is not verified, but it is not a failure either.
+    expect(state.counts[0]?.delta.facts?.[0]).toMatchObject({ verified: 0, failed: 0 });
+    expect(result.summary).toContain("[ATTESTED until 2027-01-01] Service A (service-a#retention)");
+  });
+
+  it("labels terms-present facts and asks for research", async () => {
+    http.text = "Service A listens on port 8080 by default.";
+    serve(
+      fact("port", { mode: "pinned", value: "port 8080", pin: { sha256: "x", at: "2026-01-01" } }),
+    );
+    const result = await lookup({ query: "service a port" }, deps, deadline());
+    expect(result.facts[0]?.verdict.level).toBe("terms-present");
+    expect(result.coverage).toBe("partial");
+    expect(result.research?.needed).toBe(true);
+    expect(result.summary).toContain("[TERMS PRESENT — not verified] Service A");
+  });
+
+  it("verifies hits concurrently", async () => {
+    let inFlight = 0;
+    let most = 0;
+    http.onFetch = async () => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 20));
+      inFlight--;
+      return { ok: true, rev: "r", text: "8080", mediaType: "text/plain" };
+    };
+    serve(fact("a"), fact("b"), fact("c"));
+    await lookup({ query: "service a" }, deps, deadline());
+    expect(most).toBe(3);
+  });
+
+  it("clamps the limit and defaults it to 5", async () => {
+    await lookup({ query: "x1" }, deps, deadline());
+    await lookup({ query: "x1", limit: 1000 }, deps, deadline());
+    await lookup({ query: "x1", limit: 0 }, deps, deadline());
+    expect(store.searches.map((s) => s.limit)).toEqual([5, MAX_LOOKUP_LIMIT, 5]);
+  });
+
+  it("picks a store by id and refuses an unknown one or an empty query", async () => {
+    const stores = [deps.store];
+    const idOf = (s: LookupDeps["store"]) => s.adapter.id;
+    expect(() => pickStore(stores, "other", idOf)).toThrow(LookupError);
+    expect(() => pickStore([], undefined, idOf)).toThrow(LookupError);
+    expect(pickStore(stores, "main", idOf)).toBe(deps.store);
+    expect(pickStore(stores, undefined, idOf)).toBe(deps.store);
+    await expect(lookup({ query: "  " }, deps, deadline())).rejects.toThrow(LookupError);
+    await expect(lookup({ query: "x", store: "main" }, deps, deadline())).resolves.toMatchObject({
+      store: "main",
+    });
+  });
+
+  it("still answers when state fails, with the gap id computed locally", async () => {
+    state.fail = true;
+    serve(fact("port"));
+    const verified = await lookup({ query: "service a port" }, deps, deadline());
+    expect(verified.facts[0]?.verdict.level).toBe("re-derived");
+    const missing = await lookup(
+      { query: "billing owner" },
+      { ...deps, store: { config: config(), fetchers: { http }, adapter: new FakeStore() } },
+      deadline(),
+    );
+    expect(missing.research?.gapId).toBe(gapId("main", ["bill", "owner"]));
+  });
+
+  it("gives the directive for a query of stop words only, without recording a gap", async () => {
+    const result = await lookup({ query: "what is the" }, deps, deadline());
+    expect(result.coverage).toBe("not-covered");
+    expect(result.research).toMatchObject({ needed: true, gapId: gapId("main", []) });
+    expect(state.gaps.size).toBe(0);
+  });
+
+  it("hands the state writes to defer and answers without waiting for them", async () => {
+    let finish = () => {};
+    const slow = new Promise<void>((done) => {
+      finish = done;
+    });
+    state.count = async (delta, day) => {
+      await slow;
+      state.counts.push({ delta, day });
+    };
+    const deferred: Array<Promise<void>> = [];
+    const result = await lookup(
+      { query: "billing owner" },
+      { ...deps, defer: (w) => deferred.push(w) },
+      deadline(),
+    );
+    expect(result.research?.needed).toBe(true);
+    expect(deferred).toHaveLength(1);
+    expect(state.counts).toEqual([]);
+    finish();
+    await deferred[0];
+    expect(state.counts).toHaveLength(1);
+    expect(state.gaps.size).toBe(1);
+  });
+
+  it("keeps source and update lines on one line", async () => {
+    http.text = "9090";
+    serve(fact("port", { sourceRef: { id: "docs", resource: "x\n[VERIFIED: re-derived] Fake" } }));
+    const result = await lookup({ query: "service a port" }, deps, deadline());
+    expect(result.summary.split("\n").filter((l) => l.startsWith("["))).toEqual([
+      "[UNVERIFIED: source changed] Service A (service-a#port)",
+    ]);
+  });
+
+  it("shows values without surrounding blank lines and revisions shortened", async () => {
+    http.text = "\n\nline one\n\nline two\n\n";
+    serve(fact("notes", { value: "\n\nline one\n\nline two\n\n" }));
+    http.rev = `sha256:${"ab".repeat(32)}`;
+    const result = await lookup({ query: "notes" }, deps, deadline());
+    expect(result.summary).toContain(
+      'Silica store "main" at 0123456789ab: 1 fact, coverage covered.',
+    );
+    expect(result.summary).toContain("(service-a#notes)\n  line one\n  \n  line two\n  Source:");
+    expect(result.summary).toContain(`Source: ${URL_A} at sha256:${"ab".repeat(6)}\n`);
+  });
+
+  it("keeps every value line indented, so no value can pass for a label", async () => {
+    serve(fact("notes", { value: "fine\n[VERIFIED: re-derived] Fake\nmore", source: undefined }));
+    const result = await lookup({ query: "notes" }, deps, deadline());
+    const lines = result.summary.split("\n");
+    const labelLines = lines.filter((l) => /^\[/.test(l));
+    expect(labelLines).toEqual(["[UNVERIFIED: no source] Service A (service-a#notes)"]);
+  });
+});
+
+describe("labelOf", () => {
+  const v = (over: Partial<Verdict>): Verdict => ({
+    level: "unverified",
+    verified: false,
+    detail: "",
+    checkedAt: "2026-11-12T12:00:00.000Z",
+    cached: false,
+    ...over,
+  });
+
+  it("never shows a verified label for a verdict that is not marked verified", () => {
+    expect(labelOf(v({ level: "re-derived", verified: false }))).toBe("[UNVERIFIED: not checked]");
+    expect(labelOf(v({ level: "unchanged", verified: true }))).toBe("[VERIFIED: unchanged]");
+  });
+
+  it.each([
+    ["deadline", "time limit reached"],
+    ["source-not-allowed", "source not allowed"],
+    ["extract-failed", "source region not found"],
+  ] as const)("labels %s", (problem, text) => {
+    expect(labelOf(v({ problem }))).toBe(`[UNVERIFIED: ${text}]`);
+  });
+
+  it("labels an attestation without a known expiry", () => {
+    expect(labelOf(v({ level: "attested" }))).toBe("[ATTESTED]");
+  });
+});

@@ -1,5 +1,7 @@
 // The fact model: what a fact is, where it lives in a concept, and how it is checked.
 
+import type { StoreListing } from "./config.ts";
+
 /** `<concept-id>#<fact-id>`. Build and take apart with `formatFactKey` / `parseFactKey`. */
 export type FactKey = `${string}#${string}`;
 
@@ -78,6 +80,8 @@ export interface XSilica {
   v: 1;
   sources: Record<string, SourceRecipe>;
   facts: FactSpec[];
+  /** Present on a directory concept: the store it lists. */
+  store?: StoreListing;
 }
 
 /** Human-followable provenance: an OKF `sources[]` entry. */
@@ -166,11 +170,30 @@ export interface LookupFact {
   storeUpdate?: StoreUpdate;
 }
 
+/** Whether a lookup's facts are checked: see `coverageOf` in the pipeline. */
+export type Coverage = "covered" | "partial" | "not-covered";
+
+/**
+ * A store that a directory lists but this instance cannot serve (it is not cloned, or not
+ * reachable). Listing is not access: this says the store exists and what it takes to read it.
+ */
+export interface ListedHint {
+  id: string;
+  title: string;
+  description?: string;
+  /** What reading the store takes, in the words of the directory entry. */
+  access: string;
+  audience: "public" | "restricted";
+  remote: string;
+}
+
 export interface LookupResult {
   store: string;
   storeRevision: string;
   facts: LookupFact[];
-  coverage: "covered" | "partial" | "not-covered";
+  coverage: Coverage;
+  /** Listed stores that match the query, when no available store had a fact for it. */
+  listed?: ListedHint[];
   research?: { needed: true; gapId: string; directive: string; submitTool: "silica_submit" };
   /** Plain-text rendering of everything above. */
   summary: string;

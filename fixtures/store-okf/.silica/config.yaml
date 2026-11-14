@@ -1,0 +1,14 @@
+# Store config for the test fixture store.
+format: okf
+role: store
+title: Fixture store
+sources:
+  allow:
+    - { kind: file, path: snapshots }
+    - { kind: git, host: git.example.com, repo: "team-x/*" }
+    - { kind: http, host: docs.example.com }
+  maxAge: { file: 0s, git: 5m, http: 15m }
+  allowRegexExtractor: false
+  allowAttestedSubmissions: false
+write: { mode: disabled, attribution: none, confirm: never, automerge: never, gate: manual }
+research: { inline: false }

@@ -1,0 +1,271 @@
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { validateStoreConfig } from "@silica/core";
+import { parseYaml } from "@silica/store-okf";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EXIT, main } from "../src/index.ts";
+import { fixtureCopy, replace } from "./helpers.ts";
+
+let root: string;
+let store: string;
+
+beforeEach(async () => {
+  ({ root, store } = await fixtureCopy("silica-cli-"));
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+interface Run {
+  code: number;
+  out: string;
+  err: string;
+}
+
+/** Runs the command in-process with a clean environment and the state under the test root. */
+async function run(
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<Run> {
+  let out = "";
+  let err = "";
+  const code = await main(args, {
+    stdout: (t) => {
+      out += t;
+    },
+    stderr: (t) => {
+      err += t;
+    },
+    env: options.env ?? {
+      SILICA_STATE_DIR: join(root, "state"),
+      SILICA_HOME: join(root, "no-registry"),
+    },
+    cwd: options.cwd ?? store,
+  });
+  return { code, out, err };
+}
+
+describe("usage", () => {
+  it("prints help, and rejects unknown commands, flags and bad numbers with exit code 2", async () => {
+    expect((await run(["--help"])).out).toContain("Usage: silica <command>");
+    expect((await run(["lookup", "--help"])).code).toBe(EXIT.ok);
+    const none = await run([]);
+    expect([none.code, none.err]).toEqual([EXIT.error, expect.stringContaining("Usage:")]);
+    for (const args of [
+      ["frobnicate"],
+      ["lookup", "x", "--bogus"],
+      ["lookup"],
+      ["lookup", "x", "--limit", "0"],
+      ["lookup", "x", "--limit", "2x"],
+      ["verify"],
+      ["verify", "a#b", "--all"],
+      ["verify", "--all", "--deadline", "-5"],
+      ["gaps"],
+      ["gaps", "list", "--status", "closed"],
+      ["init"],
+      ["check-store", "a", "b"],
+      ["check-store", ".", "--store", "main"],
+      ["status", "extra"],
+      ["init", "x", "--store", "main"],
+      ["init", "x", "--config", "c.yaml"],
+      ["check-store", ".", "--config", "c.yaml"],
+    ]) {
+      const result = await run(args);
+      expect(result.code, args.join(" ")).toBe(EXIT.error);
+      expect(result.err, args.join(" ")).toContain("silica --help");
+    }
+  });
+
+  it("prints the version", async () => {
+    expect(await run(["--version"])).toMatchObject({ code: EXIT.ok, out: "development\n" });
+  });
+});
+
+describe("init", () => {
+  it("creates a store that passes check-store and refuses to run twice", async () => {
+    const dir = join(root, "new store");
+    const created = await run(["init", "new store"], { cwd: root });
+    expect(created.code).toBe(EXIT.ok);
+    expect((await readdir(dir)).sort()).toEqual([".silica", "index.md"]);
+    const check = await run(["check-store", dir, "--json"]);
+    expect(check.code).toBe(EXIT.ok);
+    expect(JSON.parse(check.out)).toMatchObject({ errors: [], warnings: [] });
+
+    const again = await run(["init", dir]);
+    expect(again.code).toBe(EXIT.error);
+    expect(again.err).toContain("already a Silica store");
+  });
+
+  it("keeps an existing index.md", async () => {
+    const dir = join(root, "kept");
+    await mkdir(dir);
+    await writeFile(join(dir, "index.md"), "# Mine\n");
+    const result = await run(["init", dir, "--json"]);
+    expect(JSON.parse(result.out)).toMatchObject({
+      created: [".silica/config.yaml"],
+      kept: ["index.md"],
+    });
+    expect(await readFile(join(dir, "index.md"), "utf8")).toBe("# Mine\n");
+  });
+
+  it("writes any title as a plain YAML string", async () => {
+    const dir = join(root, "t");
+    const title = 'x"\n# y: [z]\\ {a: b}';
+    expect((await run(["init", dir, "--title", title])).code).toBe(EXIT.ok);
+    const parsed = parseYaml(await readFile(join(dir, ".silica", "config.yaml"), "utf8"));
+    expect(parsed.ok).toBe(true);
+    const config = validateStoreConfig(parsed.ok ? parsed.value : undefined);
+    expect(config.ok && config.value.title).toBe('x" # y: [z]\\ {a: b}');
+    expect(config.ok && config.value.sources.allow).toEqual([]);
+  });
+});
+
+describe("init title", () => {
+  it("refuses an empty title, which would make a store that fails check-store", async () => {
+    for (const title of ["", "  \n "]) {
+      const result = await run(["init", join(root, "e"), "--title", title]);
+      expect([result.code, result.err]).toEqual([
+        EXIT.error,
+        expect.stringContaining("title must not be empty"),
+      ]);
+    }
+    await expect(readdir(join(root, "e"))).rejects.toThrow();
+  });
+});
+
+describe("check-store", () => {
+  it("exits 2, not 1, for a directory that does not exist or is a file", async () => {
+    await writeFile(join(root, "file"), "x");
+    for (const dir of [join(root, "missing"), join(root, "file")]) {
+      const result = await run(["check-store", dir]);
+      expect([result.code, result.err]).toEqual([
+        EXIT.error,
+        expect.stringContaining("is not a directory"),
+      ]);
+    }
+  });
+
+  it("status --store shows only that store and rejects an unknown id", async () => {
+    expect(
+      JSON.parse((await run(["status", "--json", "--store", "main"])).out).stores,
+    ).toHaveLength(1);
+    const result = await run(["status", "--store", "other"]);
+    expect([result.code, result.err]).toEqual([EXIT.error, "silica: Unknown store: other.\n"]);
+  });
+
+  it("reports warnings with exit code 0 and errors with exit code 1", async () => {
+    const ok = await run(["check-store"]);
+    expect(ok.code).toBe(EXIT.ok);
+    expect(ok.out).toContain("0 errors, 2 warnings");
+    expect(ok.out).toContain("warning  guides/onboarding.md sources[0].resource:");
+
+    await writeFile(join(store, "services", "index.md"), "---\ntitle: x\n---\n");
+    const bad = await run(["check-store", store]);
+    expect(bad.code).toBe(EXIT.failed);
+    expect(bad.out).toMatch(/^error {2}services\/index\.md: .*\[okf-index\]$/m);
+  });
+});
+
+describe("lookup", () => {
+  it("prints the labelled summary, or the result as JSON", async () => {
+    const text = await run(["lookup", "service-a", "port", "--limit", "1"]);
+    expect(text.code).toBe(EXIT.ok);
+    expect(text.out).toContain("[VERIFIED: re-derived] service-a (services/service-a#port)");
+    const json = JSON.parse(
+      (await run(["lookup", "service-a port", "--limit", "1", "--json"])).out,
+    );
+    expect(json).toMatchObject({ store: "main", coverage: "covered" });
+  });
+
+  it("records a gap that gaps list shows, and the counters status shows", async () => {
+    await run(["lookup", "billing", "owner"]);
+    const gaps = await run(["gaps", "list"]);
+    expect(gaps.out).toMatch(
+      /^1 knowledge gap:\n\ngap-\S+ {2}open {2}main: bill owner \(concept services\/service-b\)\n {2}asked 1 time, /,
+    );
+    expect(JSON.parse((await run(["gaps", "list", "--status", "resolved", "--json"])).out)).toEqual(
+      [],
+    );
+    const status = JSON.parse((await run(["status", "--json"])).out);
+    expect(status).toMatchObject({
+      config: store,
+      stateDir: join(root, "state"),
+      stores: [{ id: "main", root: store, managed: false, errors: 0, warnings: 2 }],
+      lookups: { total: 1, notCovered: 1, researchNeeded: 1, days: 1 },
+      gaps: { open: 1, total: 1 },
+    });
+    expect((await run(["status"])).out).toContain("Knowledge gaps: 1 open, 1 in all.");
+  });
+
+  it("names an unknown store", async () => {
+    const result = await run(["lookup", "x", "--store", "other"]);
+    expect([result.code, result.err]).toEqual([EXIT.error, "silica: Unknown store: other.\n"]);
+  });
+});
+
+describe("verify", () => {
+  it("exits 0 when every fact checked is verified or attested", async () => {
+    const result = await run(["verify", "--all"]);
+    expect(result.code).toBe(EXIT.ok);
+    expect(result.out).toContain("5 facts checked, 0 not verified or attested.");
+    expect(result.out).toContain("[ATTESTED until 2099-01-01T00:00:00Z]");
+    expect(result.out).toContain("Not checked, no verification mode (3):");
+  });
+
+  it("exits 1 on drift and shows the live value", async () => {
+    await replace(join(store, "snapshots/service-a/config.json"), "8787", "9090");
+    const result = await run(["verify", "--all"]);
+    expect(result.code).toBe(EXIT.failed);
+    expect(result.out).toContain(
+      "[UNVERIFIED: source changed] service-a (services/service-a#port)",
+    );
+    expect(result.out).toContain("  Live value: 9090");
+  });
+
+  it("exits 1 for an unknown fact key, and reports keys as JSON", async () => {
+    const result = await run(["verify", "services/service-a#port", "nope#x", "--json"]);
+    expect(result.code).toBe(EXIT.failed);
+    expect(JSON.parse(result.out)).toMatchObject({
+      ok: false,
+      facts: [{ key: "services/service-a#port", ok: true }],
+      unknown: ["nope#x"],
+    });
+  });
+
+  it("exits 1 for a fact without a source when it is named", async () => {
+    const result = await run(["verify", "guides/onboarding#body"]);
+    expect(result.code).toBe(EXIT.failed);
+  });
+
+  it("writes nothing to the state directory", async () => {
+    expect((await run(["verify", "--all"])).code).toBe(EXIT.ok);
+    await expect(readdir(join(root, "state"))).rejects.toThrow();
+  });
+});
+
+describe("configuration", () => {
+  it("explains how to point at a store when none is found", async () => {
+    const result = await run(["status"], {
+      cwd: root,
+      env: { SILICA_HOME: join(root, "no-registry") },
+    });
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain("No Silica configuration was found");
+  });
+
+  it("uses --config, and reports a broken configuration", async () => {
+    await writeFile(
+      join(root, "d.yaml"),
+      `stores:\n  - { id: other, path: ${JSON.stringify(store)} }\nstate: state\n`,
+    );
+    const status = JSON.parse((await run(["status", "--json", "--config", "../d.yaml"])).out);
+    expect(status.stores[0].id).toBe("other");
+    expect(status.stateDir).toBe(join(root, "state"));
+
+    await writeFile(join(root, "bad.yaml"), "stores: 3\n");
+    const bad = await run(["status", "--config", join(root, "bad.yaml")]);
+    expect(bad.code).toBe(EXIT.error);
+    expect(bad.err).toContain("is not a valid Silica configuration");
+  });
+});

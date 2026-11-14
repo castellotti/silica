@@ -1,0 +1,122 @@
+// The plain-text rendering of a lookup. Every fact leads with its label, so an unverified value is
+// never shown without one.
+
+import type { ListedHint, LookupResult, Problem, Verdict } from "./model.ts";
+
+/** What each problem means, in the label of an unverified fact. */
+const PROBLEM_LABELS: Readonly<Record<Problem, string>> = {
+  drifted: "source changed",
+  stale: "source changed, terms missing",
+  expired: "attestation expired",
+  "source-unreachable": "source unreachable",
+  "source-not-allowed": "source not allowed",
+  "no-source": "no source",
+  "extract-failed": "source region not found",
+  "not-covered": "not in the store",
+  deadline: "time limit reached",
+};
+
+/**
+ * The label a fact is shown with: `[VERIFIED: re-derived]`, `[TERMS PRESENT — not verified]`,
+ * `[ATTESTED until 2027-01-01]`, `[UNVERIFIED: source changed]`, …
+ */
+export function labelOf(verdict: Verdict, attestExpires?: string): string {
+  switch (verdict.level) {
+    case "re-derived":
+    case "unchanged":
+      // A verified level always carries `verified: true`; anything else is shown as unverified.
+      return verdict.verified ? `[VERIFIED: ${verdict.level}]` : "[UNVERIFIED: not checked]";
+    case "terms-present":
+      return "[TERMS PRESENT — not verified]";
+    case "attested":
+      return attestExpires === undefined ? "[ATTESTED]" : `[ATTESTED until ${attestExpires}]`;
+    default:
+      return `[UNVERIFIED: ${verdict.problem ? PROBLEM_LABELS[verdict.problem] : "not checked"}]`;
+  }
+}
+
+/** A lookup result before rendering, with the attestation expiry of each attested fact. */
+export type RenderInput = Omit<LookupResult, "summary" | "capabilities"> & {
+  attestExpires?: ReadonlyMap<string, string>;
+};
+
+/** Renders a lookup as plain text. */
+export function renderLookup(input: RenderInput): string {
+  const lines: string[] = [];
+  const count = input.facts.length;
+  lines.push(
+    `Silica store "${input.store}" at ${shortRev(input.storeRevision)}: ` +
+      `${count} ${count === 1 ? "fact" : "facts"}, coverage ${input.coverage}.`,
+  );
+  if (count === 0) lines.push("", "No facts in this store match the query.");
+  for (const fact of input.facts) {
+    const { verdict } = fact;
+    lines.push(
+      "",
+      `${labelOf(verdict, input.attestExpires?.get(fact.key))} ${oneLine(fact.title)} (${fact.key})`,
+    );
+    if (fact.value.trim() === "") lines.push("  (no value in the store)");
+    else lines.push(...indent(fact.value));
+    if (verdict.liveValue !== undefined) {
+      lines.push("  Live value from the source:", ...indent(verdict.liveValue, "    "));
+    }
+    if (fact.storeUpdate) {
+      lines.push(
+        `  Store update: ${fact.storeUpdate.status}${fact.storeUpdate.url ? ` ${oneLine(fact.storeUpdate.url)}` : ""}`,
+      );
+    }
+    const source = verdict.source;
+    if (source) {
+      const rev = source.rev === undefined ? "" : ` at ${shortRev(source.rev)}`;
+      lines.push(`  Source: ${oneLine(source.resource)}${rev}`);
+    }
+    lines.push(
+      `  ${oneLine(verdict.detail)}${verdict.cached ? " (from the verification cache)" : ""}`,
+    );
+    if (verdict.missingTerms && verdict.missingTerms.length > 0) {
+      lines.push(`  Missing terms: ${verdict.missingTerms.map(oneLine).join(", ")}`);
+    }
+  }
+  if (input.research) {
+    lines.push("", `Research needed (${input.research.gapId}): ${input.research.directive}`);
+  }
+  if (input.listed) lines.push(...renderListed(input.listed));
+  return `${lines.join("\n")}\n`;
+}
+
+/** Lines naming listed stores that may cover a query but are not available here. */
+export function renderListed(listed: readonly ListedHint[]): string[] {
+  if (listed.length === 0) return [];
+  return [
+    "",
+    "Not available here, but listed in a directory and possibly relevant:",
+    ...listed.map(
+      (s) =>
+        `  ${oneLine(s.id)}: ${oneLine(s.title)} (${s.audience}) — access: ${oneLine(s.access)}`,
+    ),
+  ];
+}
+
+/**
+ * Each line of a value, indented, so no value line can pass for a label line. Blank lines before
+ * and after the value are left out.
+ */
+function indent(text: string, by = "  "): string[] {
+  const lines = text.split(/\r\n|\r|\n/);
+  let start = 0;
+  let end = lines.length;
+  while (start < end && (lines[start] as string).trim() === "") start++;
+  while (end > start && (lines[end - 1] as string).trim() === "") end--;
+  return lines.slice(start, end).map((line) => `${by}${line}`);
+}
+
+export function oneLine(text: string): string {
+  // Control characters (escape sequences included) never reach a terminal or a log line.
+  return text.replace(/[\p{Cc}\s]+/gu, " ").trim();
+}
+
+/** A commit id or `sha256:` content hash, shortened to 12 hex digits. */
+export function shortRev(rev: string): string {
+  const hash = /^(sha256:)?([0-9a-f]{40,64})$/.exec(rev);
+  return hash ? `${hash[1] ?? ""}${(hash[2] as string).slice(0, 12)}` : rev;
+}

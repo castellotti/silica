@@ -134,6 +134,10 @@ export class HttpFetcher implements Fetcher {
     return rev;
   }
 
+  #now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
   /** Keeps a body for later fetches, dropping the oldest beyond the limit. */
   #keep(url: string, body: { body: Body; hops: URL[] }): void {
     this.#bodies.delete(url);
@@ -141,7 +145,7 @@ export class HttpFetcher implements Fetcher {
       const oldest = this.#bodies.keys().next().value;
       if (oldest !== undefined) this.#bodies.delete(oldest);
     }
-    this.#bodies.set(url, { ...body, at: (this.#options.now ?? Date.now)() });
+    this.#bodies.set(url, { ...body, at: this.#now() });
   }
 
   /**
@@ -151,17 +155,20 @@ export class HttpFetcher implements Fetcher {
   async #reuse(url: string): Promise<Outcome | undefined> {
     const kept = this.#bodies.get(url);
     if (kept === undefined) return undefined;
-    if ((this.#options.now ?? Date.now)() - kept.at >= BODY_TTL_MS) {
+    if (this.#now() - kept.at >= BODY_TTL_MS) {
       this.#bodies.delete(url);
       return undefined;
     }
     for (const hop of kept.hops) {
-      const refused = checkAllowed({ kind: "http", url: hop.href }, this.#options);
-      if (refused) return failure("not-allowed", "the source is not on the allowlist");
-      const resolved = await resolvePublic(hop.hostname, this.#options);
-      if (!resolved.ok) return resolved;
+      if (checkAllowed({ kind: "http", url: hop.href }, this.#options)) {
+        return failure("not-allowed", "the source is not on the allowlist");
+      }
     }
-    return { ok: true, body: kept.body, hops: kept.hops };
+    const resolved = await Promise.all(
+      kept.hops.map((hop) => resolvePublic(hop.hostname, this.#options)),
+    );
+    const refused = resolved.find((r) => !r.ok);
+    return refused ?? { ok: true, body: kept.body, hops: kept.hops };
   }
 
   /**
@@ -198,11 +205,7 @@ export class HttpFetcher implements Fetcher {
     if (src.kind !== "http") return failure("not-allowed", `not an http source: ${src.kind}`);
     const refused = checkAllowed(src, this.#options);
     if (refused) return refused;
-    const time = budget(
-      ctx,
-      this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      this.#options.now ?? Date.now,
-    );
+    const time = budget(ctx, this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => this.#now());
     const known = conditional ? this.#validators.get(src.url) : undefined;
     const url = src.url;
     return withinBudget(time, async (signal) => {

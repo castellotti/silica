@@ -496,6 +496,14 @@ describe("readXSilica (lenient)", () => {
     expect(read.errors.map((e) => e.path)).toEqual(["x-silica.sources.b.path"]);
   });
 
+  it("says when a listing was given but invalid, so the caller does not ask for one", () => {
+    const bad = readXSilica({ v: 1, store: { id: "x" } });
+    expect(bad.ok && bad.storeInvalid).toBe(true);
+    expect(bad.ok && bad.value.store).toBeUndefined();
+    const none = readXSilica({ v: 1 });
+    expect(none.ok && none.storeInvalid).toBe(false);
+  });
+
   it("keeps the first of two facts with one id", () => {
     const read = readXSilica({ v: 1, facts: [ok, { ...ok, at: { section: "S" } }] });
     expect(read.ok && read.value.facts).toEqual([ok]);

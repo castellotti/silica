@@ -11,12 +11,12 @@ import type {
 } from "@silica/runtime";
 import type { StoreCheck } from "@silica/store-okf";
 
-const UNCHECKED_ORDER: readonly UncheckedReason[] = ["placeholder", "absent", "no-mode"];
-const UNCHECKED_TEXT: Record<UncheckedReason, string> = {
-  placeholder: "the store holds a placeholder",
-  absent: "the fact's place in its concept does not exist",
-  "no-mode": "no verification mode",
-};
+/** Why a fact was not checked, in the order the report lists the reasons. */
+const UNCHECKED: ReadonlyArray<readonly [UncheckedReason, string]> = [
+  ["placeholder", "the store holds a placeholder"],
+  ["absent", "the fact's place in its concept does not exist"],
+  ["no-mode", "no verification mode"],
+];
 
 export function renderVerify(report: VerifyReport): string {
   const failed = report.facts.filter((f) => !f.ok).length;
@@ -51,10 +51,10 @@ export function renderVerify(report: VerifyReport): string {
   if (report.unknown.length > 0) {
     lines.push("", `Not in the store: ${report.unknown.map(oneLine).join(", ")}`);
   }
-  for (const reason of UNCHECKED_ORDER) {
+  for (const [reason, text] of UNCHECKED) {
     const keys = report.unchecked.filter((u) => u.reason === reason).map((u) => u.key);
     if (keys.length === 0) continue;
-    lines.push("", `Not checked, ${UNCHECKED_TEXT[reason]} (${keys.length}):`);
+    lines.push("", `Not checked, ${text} (${keys.length}):`);
     for (const key of keys) lines.push(`  ${oneLine(key)}`);
   }
   return `${lines.join("\n")}\n`;

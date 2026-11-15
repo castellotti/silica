@@ -173,7 +173,10 @@ const PATTERNS: [TermKind, RegExp][] = [
   // Timestamps, dates, times and grouped numbers are whole terms, never split into pieces.
   [
     "number",
-    /(?<![\w.-])(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?(?:(?:[ \t]?[-–—][ \t]?|[ \t]+to[ \t]+)\d+(?:\.\d+)?)?)(?:[sS][tT]|[nN][dD]|[rR][dD]|[tT][hH])?(?![\w.-]*\w)/g,
+    new RegExp(
+      String.raw`(?<![\w.-])(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?(?:${RANGE}\d+(?:\.\d+)?)?)(?:[sS][tT]|[nN][dD]|[rR][dD]|[tT][hH])?(?![\w.-]*\w)`,
+      "g",
+    ),
   ],
   ["name", /\b[A-Z][\w'&]*(?:[ \t]+[A-Z][\w'&]*)+/g],
 ];

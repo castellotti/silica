@@ -26,6 +26,7 @@ import {
   type Issue,
   intIn,
   isOneOf,
+  isPlainObject,
   join,
   knownKeys,
   listOf,
@@ -503,7 +504,14 @@ export function validateXSilica(value: unknown, path = "x-silica"): Validation<X
 
 /** What `readXSilica` found: the usable part of a block, and everything wrong with the rest. */
 export type XSilicaReading =
-  | { ok: true; value: XSilica; errors: Issue[]; warnings: Issue[] }
+  | {
+      ok: true;
+      value: XSilica;
+      /** The block names a `store` listing that was invalid, so `value.store` is absent. */
+      storeInvalid: boolean;
+      errors: Issue[];
+      warnings: Issue[];
+    }
   | { ok: false; errors: Issue[]; warnings: Issue[] };
 
 /** Reads an `x-silica` block leniently (see `readBlock`). Errors do not make it unusable. */
@@ -511,7 +519,9 @@ export function readXSilica(value: unknown, path = "x-silica"): XSilicaReading {
   const ctx = new Ctx();
   const xs = readBlock(ctx, value, path);
   const common = { errors: ctx.errors, warnings: ctx.warnings };
-  return xs === undefined ? { ok: false, ...common } : { ok: true, value: xs, ...common };
+  if (xs === undefined) return { ok: false, ...common };
+  const storeInvalid = isPlainObject(value) && value.store !== undefined && xs.store === undefined;
+  return { ok: true, value: xs, storeInvalid, ...common };
 }
 
 export function checkVerdict(ctx: Ctx, v: unknown, path: string): Verdict | undefined {

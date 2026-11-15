@@ -23,7 +23,10 @@ import { type FetchedKind, isSound, type VerifyDeps, verifyFact } from "./verify
 export const DEFAULT_LOOKUP_LIMIT = 5;
 /** Most hits one lookup verifies. */
 export const MAX_LOOKUP_LIMIT = 20;
-/** Hits asked of the store: twice the most that is returned, so placeholders can be replaced. */
+/**
+ * Hits asked of the store: twice the most that is returned. A placeholder among the top `limit`
+ * gives up its answer slot to the next-ranked fact with a value, and a store can hold many.
+ */
 const SEARCH_DEPTH = MAX_LOOKUP_LIMIT * 2;
 
 /**
@@ -114,8 +117,6 @@ export async function lookup(
     Math.max(1, Math.trunc(request.limit ?? DEFAULT_LOOKUP_LIMIT) || DEFAULT_LOOKUP_LIMIT),
   );
 
-  // Ask for far more hits than `limit`: a placeholder among the top ones gives up its answer slot,
-  // which the next-ranked fact with a value takes, and a store can hold many placeholders.
   const [storeRevision, hits] = await Promise.all([
     store.adapter.revision(),
     store.adapter.search(request.query, SEARCH_DEPTH),
@@ -123,11 +124,17 @@ export async function lookup(
   const ranked = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
     (f): f is Fact => f !== undefined,
   );
-  const hasValue = (f: Fact) => f.state === "present";
-  const gapFacts = ranked.slice(0, limit).filter((f) => !hasValue(f));
-  const answers = ranked.filter(hasValue).slice(0, limit);
-  // Everything that is reported, in rank order.
-  const facts = ranked.filter((f) => answers.includes(f) || gapFacts.includes(f));
+  // What is reported, in rank order: up to `limit` facts with a value, and the placeholders and
+  // absent facts among the top `limit` hits.
+  const facts: Fact[] = [];
+  let answered = 0;
+  ranked.forEach((fact, rank) => {
+    if (fact.state === "present") {
+      if (answered++ < limit) facts.push(fact);
+    } else if (rank < limit) {
+      facts.push(fact);
+    }
+  });
   const verifyDeps: VerifyDeps = {
     store: storeId,
     storeRevision,

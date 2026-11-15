@@ -286,8 +286,9 @@ function readBlock(
   const result = readXSilica(fm["x-silica"]);
   for (const w of result.warnings) issues.warn("x-silica", file, w.message, w.path);
   for (const e of result.errors) issues.error("x-silica", file, e.message, e.path);
-  const storeInvalid = result.errors.some((e) => /^x-silica\.store(?:[.[]|$)/.test(e.path));
-  return { xs: result.ok ? result.value : undefined, storeInvalid };
+  return result.ok
+    ? { xs: result.value, storeInvalid: result.storeInvalid }
+    : { xs: undefined, storeInvalid: false };
 }
 
 /** OKF `sources[]` entries with an id and a resource, by id. Others are tolerated and reported. */

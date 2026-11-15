@@ -3,7 +3,7 @@
 
 import type { Coverage, ListedHint, LookupFact, LookupGap, LookupResult } from "./model.ts";
 import { searchTerms } from "./query.ts";
-import { oneLine, renderListed } from "./render.ts";
+import { oneLine, plural, renderListed } from "./render.ts";
 
 /** Where the stores a call is about came from, strongest first. */
 export type ScopeSource = "argument" | "SILICA_STORE" | "project" | "registry" | "only-store";
@@ -127,9 +127,8 @@ export function mergeLookups(
   const names = sorted.map((r) => oneLine(r.store)).join(", ");
   const count = facts.length;
   const lines = [
-    `Silica searched ${sorted.length} ${sorted.length === 1 ? "store" : "stores"} (${names}): ` +
-      `${count} ${count === 1 ? "fact" : "facts"}, ` +
-      `${gaps.length > 0 ? `${gaps.length} known ${gaps.length === 1 ? "gap" : "gaps"}, ` : ""}` +
+    `Silica searched ${plural(sorted.length, "store")} (${names}): ` +
+      `${plural(count, "fact")}, ${gaps.length > 0 ? `${plural(gaps.length, "known gap")}, ` : ""}` +
       `coverage ${coverage}.`,
   ];
   for (const r of answering) lines.push("", r.summary.trimEnd());

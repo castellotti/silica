@@ -101,4 +101,20 @@ describe("governed", () => {
     expect(yes.status).toBe("pr-opened");
     expect(w.calls).toBe(1);
   });
+
+  it("does not wait for a person past the deadline", async () => {
+    const w = inner();
+    const policy = resolvePolicy(write(), "cli", true);
+    const never = () => new Promise<boolean>(() => {});
+    const out = await governed(w, policy, never).propose(request, { expiresAt: Date.now() + 20 });
+    expect(out.status).toBe("disabled");
+    expect(w.calls).toBe(0);
+  });
+
+  it("does not ask before returning a recipe, which writes nothing", async () => {
+    const policy = resolvePolicy(write({ mode: "recipe" }), "cli", false);
+    expect(policy.allowed).toBe(true);
+    const w = inner();
+    expect((await governed(w, policy).propose(request, deadline)).status).toBe("pr-opened");
+  });
 });

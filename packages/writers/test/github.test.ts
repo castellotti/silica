@@ -56,7 +56,11 @@ class MockGithub {
       if (m && req.method === "GET") {
         const f = this.files.get(decodeURIComponent(m[1] as string));
         return f
-          ? send(200, { sha: f.sha, content: Buffer.from(f.text).toString("base64") })
+          ? send(200, {
+              sha: f.sha,
+              encoding: "base64",
+              content: Buffer.from(f.text).toString("base64"),
+            })
           : send(404, {});
       }
       if (m && req.method === "PUT") {
@@ -218,6 +222,16 @@ describe("github writer", () => {
     const failed = await writer().propose(request({ automerge: true }), deadline());
     expect(failed).toMatchObject({ status: "pr-opened" });
     expect(failed.detail).toContain("waits for review");
+  });
+
+  it("never repeats an unexpected error's text, which could carry a secret", async () => {
+    const out = await writer({
+      token: async () => {
+        throw new Error("bad header Bearer s3cret-token");
+      },
+    }).propose(request(), deadline());
+    expect(out.status).toBe("failed");
+    expect(JSON.stringify(out)).not.toContain("s3cret");
   });
 
   it("refuses a branch that is not Silica's and a spent deadline", async () => {

@@ -68,23 +68,34 @@ export function tokenSource(
   options: { apiUrl?: string; fetch?: Fetch; now?: () => number } = {},
 ): TokenSource {
   if ("token" in auth) return async () => auth.token;
+  const app = auth.app;
   const api = options.apiUrl ?? GITHUB_API;
   const send = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   let cached: { token: string; until: number } | undefined;
-  return async () => {
-    if (cached !== undefined && cached.until > now()) return cached.token;
-    const res = await send(`${api}/app/installations/${auth.app.installation}/access_tokens`, {
-      method: "POST",
-      headers: headers(appJwt(auth.app, now())),
-      signal: AbortSignal.timeout(20_000),
-    });
+  let pending: Promise<string> | undefined;
+  async function mint(): Promise<string> {
+    const res = await send(
+      `${api}/app/installations/${encodeURIComponent(app.installation)}/access_tokens`,
+      {
+        method: "POST",
+        headers: headers(appJwt(app, now())),
+        signal: AbortSignal.timeout(20_000),
+      },
+    );
     if (res.status !== 201) throw new Error(`GitHub refused the App (HTTP ${res.status})`);
     const body = (await res.json()) as { token?: string; expires_at?: string };
     if (typeof body.token !== "string") throw new Error("GitHub gave no installation token");
     const expires = Date.parse(body.expires_at ?? "");
     cached = { token: body.token, until: (Number.isFinite(expires) ? expires : now()) - 60_000 };
     return body.token;
+  }
+  return () => {
+    if (cached !== undefined && cached.until > now()) return Promise.resolve(cached.token);
+    pending ??= mint().finally(() => {
+      pending = undefined;
+    });
+    return pending;
   };
 }
 
@@ -126,10 +137,8 @@ export function githubWriter(options: GithubOptions): Writer {
         return await propose(options, req, deadline);
       } catch (e) {
         if (e instanceof GithubError) return { status: "failed", detail: e.message };
-        return {
-          status: "failed",
-          detail: (e instanceof Error ? e.message : String(e)).split("\n")[0] ?? "error",
-        };
+        // Unknown errors may echo a header or key; only fixed text is reported.
+        return { status: "failed", detail: "the GitHub request failed unexpectedly" };
       }
     },
   };
@@ -210,16 +219,23 @@ async function propose(
   if (open) return open;
 
   const base = o.base ?? String(field((await call("GET", repo)).data, "default_branch") ?? "main");
-  const baseSha = field((await call("GET", `${repo}/git/ref/heads/${base}`)).data, "object", "sha");
+  const baseSha = field(
+    (await call("GET", `${repo}/git/ref/heads/${segments(base)}`)).data,
+    "object",
+    "sha",
+  );
   if (typeof baseSha !== "string")
     throw new GithubError(`the base branch ${base} has no commit`, 0);
 
   // The branch is Silica's own: a stale one of the same name is moved to the base.
-  const have = await call("GET", `${repo}/git/ref/heads/${req.branch}`, undefined, [404]);
+  const have = await call("GET", `${repo}/git/ref/heads/${segments(req.branch)}`, undefined, [404]);
   if (have.status === 404) {
     await call("POST", `${repo}/git/refs`, { ref: `refs/heads/${req.branch}`, sha: baseSha });
   } else {
-    await call("PATCH", `${repo}/git/refs/heads/${req.branch}`, { sha: baseSha, force: true });
+    await call("PATCH", `${repo}/git/refs/heads/${segments(req.branch)}`, {
+      sha: baseSha,
+      force: true,
+    });
   }
 
   const prefix = o.pathPrefix ?? "";
@@ -233,6 +249,9 @@ async function propose(
     );
     let sha: string | undefined;
     if (current.status !== 404) {
+      if (Array.isArray(current.data) || field(current.data, "encoding") !== "base64") {
+        throw new GithubError(`${edit.path} cannot be read through the GitHub contents API`, 0);
+      }
       sha = field(current.data, "sha") as string | undefined;
       const text = Buffer.from(String(field(current.data, "content") ?? ""), "base64").toString(
         "utf8",
@@ -289,4 +308,9 @@ async function propose(
     }
   }
   return { status: "pr-opened", url, branch: req.branch, detail };
+}
+
+/** A ref name as URL path segments: each part encoded, the slashes kept. */
+function segments(name: string): string {
+  return name.split("/").map(encodeURIComponent).join("/");
 }

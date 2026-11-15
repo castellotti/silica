@@ -187,7 +187,7 @@ describe("engine lookups over the fixture store", () => {
     };
 
     it("does not write a store that asks first when nobody can be asked", async () => {
-      const { engine } = await deploy({ edit: asking("recipe") });
+      const { engine } = await deploy({ edit: asking("local") });
       const update = fact(
         await engine.lookup({ query: "service-a port", limit: 1 }),
         "services/service-a#port",
@@ -203,7 +203,7 @@ describe("engine lookups over the fixture store", () => {
         shown.push(req.title);
         return answer;
       };
-      const { engine } = await deploy({ edit: asking("recipe"), confirm });
+      const { engine } = await deploy({ edit: asking("local"), confirm });
       const declined = fact(
         await engine.lookup({ query: "service-a port", limit: 1 }),
         "services/service-a#port",
@@ -215,7 +215,7 @@ describe("engine lookups over the fixture store", () => {
         await engine.lookup({ query: "service-a port", limit: 1 }),
         "services/service-a#port",
       ).storeUpdate;
-      expect(agreed?.status).toBe("recipe");
+      expect(agreed?.status).not.toBe("disabled");
       expect(shown).toHaveLength(2);
     });
 

@@ -34,7 +34,7 @@ export function resolvePolicy(
   if (mode === "disabled") {
     return { ...base, allowed: false, reason: "Writing to the store is not enabled." };
   }
-  if (confirm === "interactive" && !canAsk) {
+  if (mode !== "recipe" && confirm === "interactive" && !canAsk) {
     return {
       ...base,
       allowed: false,
@@ -43,6 +43,12 @@ export function resolvePolicy(
   }
   return { ...base, allowed: true };
 }
+
+// The core is built without platform typings; every runtime it runs on has these timers.
+const timers = globalThis as unknown as {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(id: unknown): void;
+};
 
 /** Shows the change and returns whether to go on. */
 export type Confirmer = (req: WriteRequest) => Promise<boolean>;
@@ -58,8 +64,19 @@ export function governed(writer: Writer, policy: WritePolicy, confirm?: Confirme
       if (!policy.allowed) {
         return { status: "disabled", branch: req.branch, detail: policy.reason ?? "Not allowed." };
       }
-      if (policy.confirm === "interactive") {
-        const yes = confirm ? await confirm(req) : false;
+      if (policy.confirm === "interactive" && policy.mode !== "recipe") {
+        // The wait for a person is bounded by the lookup's deadline, so a change is never
+        // confirmed after the time to make it has gone.
+        const left = Math.max(0, deadline.expiresAt - Date.now());
+        let timer: unknown;
+        const timeout = new Promise<false>((resolve) => {
+          timer = timers.setTimeout(() => resolve(false), left);
+        });
+        const yes = confirm
+          ? await Promise.race([confirm(req).catch(() => false), timeout]).finally(() =>
+              timers.clearTimeout(timer),
+            )
+          : false;
         if (!yes) {
           return {
             status: "disabled",

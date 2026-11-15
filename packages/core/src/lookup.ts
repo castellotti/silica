@@ -23,6 +23,8 @@ import { type FetchedKind, isSound, type VerifyDeps, verifyFact } from "./verify
 export const DEFAULT_LOOKUP_LIMIT = 5;
 /** Most hits one lookup verifies. */
 export const MAX_LOOKUP_LIMIT = 20;
+/** Hits asked of the store: twice the most that is returned, so placeholders can be replaced. */
+const SEARCH_DEPTH = MAX_LOOKUP_LIMIT * 2;
 
 /**
  * What a client is asked to do when Silica cannot answer from its store. Fixed text; no model is
@@ -112,11 +114,11 @@ export async function lookup(
     Math.max(1, Math.trunc(request.limit ?? DEFAULT_LOOKUP_LIMIT) || DEFAULT_LOOKUP_LIMIT),
   );
 
-  // Ask for more hits than `limit`: a placeholder among the top ones gives up its answer slot,
-  // which the next-ranked fact with a value takes.
+  // Ask for far more hits than `limit`: a placeholder among the top ones gives up its answer slot,
+  // which the next-ranked fact with a value takes, and a store can hold many placeholders.
   const [storeRevision, hits] = await Promise.all([
     store.adapter.revision(),
-    store.adapter.search(request.query, Math.min(MAX_LOOKUP_LIMIT * 2, limit * 2)),
+    store.adapter.search(request.query, SEARCH_DEPTH),
   ]);
   const ranked = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
     (f): f is Fact => f !== undefined,

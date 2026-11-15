@@ -292,8 +292,19 @@ describe("lookup", () => {
       expect(result.coverage).toBe("partial");
       expect(result.research?.needed).toBe(true);
       expect(state.gaps.size).toBe(1);
-      // Asked for twice the limit, so the refill has something to take from.
-      expect(store.searches.map((s) => s.limit)).toEqual([4]);
+      expect(store.searches.map((s) => s.limit)).toEqual([MAX_LOOKUP_LIMIT * 2]);
+    });
+
+    it("refills every slot even when many placeholders rank first", async () => {
+      const holes = Array.from({ length: 6 }, (_, i) => hole(`h${i}`));
+      serve(...holes, fact("a"), fact("b"), fact("c"));
+      const result = await lookup({ query: "owner details", limit: 3 }, deps, deadline());
+      expect(result.facts.map((f) => f.key)).toEqual(["service-a#a", "service-a#b", "service-a#c"]);
+      expect(result.gaps.map((g) => g.key)).toEqual([
+        "service-a#h0",
+        "service-a#h1",
+        "service-a#h2",
+      ]);
     });
 
     it("ignores a placeholder ranked below the top `limit` hits", async () => {
@@ -423,8 +434,12 @@ describe("lookup", () => {
     await lookup({ query: "x1" }, deps, deadline());
     await lookup({ query: "x1", limit: 1000 }, deps, deadline());
     await lookup({ query: "x1", limit: 0 }, deps, deadline());
-    // The adapter is asked for twice the limit, so placeholders can be replaced.
-    expect(store.searches.map((s) => s.limit)).toEqual([10, MAX_LOOKUP_LIMIT * 2, 10]);
+    // The adapter is always asked for twice the largest limit, so placeholders can be replaced.
+    expect(store.searches.map((s) => s.limit)).toEqual([
+      MAX_LOOKUP_LIMIT * 2,
+      MAX_LOOKUP_LIMIT * 2,
+      MAX_LOOKUP_LIMIT * 2,
+    ]);
   });
 
   it("picks a store by id and refuses an unknown one or an empty query", async () => {

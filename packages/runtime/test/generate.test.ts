@@ -195,7 +195,12 @@ describe("generate", () => {
     });
     const after = await read(join(store, "services/service-b.md"));
     // The hand-written pinned fact, its pin and the other sections are as they were.
-    for (const line of before.split("\n").slice(0, 28)) expect(after).toContain(line);
+    for (const line of before.split("\n").slice(0, 28)) {
+      if (!line.startsWith("verified:")) expect(after).toContain(line);
+    }
+    // The human's verified entry stays; Silica adds its own beside it.
+    expect(after).toContain("human:team-x");
+    expect(after).toContain("process:silica");
     expect(after).toContain("      mode: pinned");
     expect(after).toContain("# Owner\n\n_Not found._");
     expect((await engine.check()).errors).toEqual([]);
@@ -383,5 +388,122 @@ describe("generate", () => {
     expect(report.problems.map((p) => p.detail).join("\n")).toMatch(
       /contains '#'[\s\S]*reserved file name[\s\S]*hidden directory/,
     );
+  });
+
+  const DOC = "snapshots/doc.markdown";
+  const docConfig = () =>
+    configOf({ v: 1, sources: [{ from: { kind: "file", path: DOC }, concept: "x/doc" }] });
+  const doc = (...sections: string[]) => `# Doc\n\n${sections.join("\n\n")}\n`;
+
+  it("regenerates: a changed section is updated, a new one added, a removed one set to the placeholder", async () => {
+    const { engine, store } = await deploy();
+    const source = join(store, DOC);
+    await writeFile(source, doc("## One\n\nfirst", "## Two\n\nsecond"));
+    await engine.generate({ config: docConfig(), write: true });
+
+    await writeFile(source, doc("## One\n\nfirst, changed", "## Three\n\nthird"));
+    const report = await engine.generate({ config: docConfig(), write: true });
+    expect(report.ok).toBe(true);
+    expect(report.concepts[0]?.facts.map((f) => [f.key, f.action])).toEqual([
+      ["x/doc#one", "updated"],
+      ["x/doc#three", "created"],
+      ["x/doc#two", "placeholder"],
+    ]);
+    const text = await read(join(store, "x/doc.md"));
+    expect(text).toContain("first, changed");
+    expect(text).toMatch(/## Two\n\n_Not found\._/);
+    expect(text).toContain("third");
+    expect((await engine.check()).errors).toEqual([]);
+    const verified = await engine.verify({ facts: "all" });
+    // The vanished fact is honestly not verified: there is nothing left to check it against.
+    expect(
+      verified.facts
+        .filter((f) => f.ok)
+        .map((f) => f.key)
+        .sort(),
+    ).toEqual(["x/doc#one", "x/doc#three"]);
+    expect(verified.facts.find((f) => f.key === "x/doc#two")?.verdict.problem).toBe("not-covered");
+
+    // Run again: nothing changes, and the placeholder stays.
+    const again = await engine.generate({ config: docConfig(), write: true });
+    expect(again.files).toEqual([]);
+    expect(again.concepts[0]?.facts.find((f) => f.key === "x/doc#two")?.action).not.toBe("created");
+
+    // The section comes back: the fact is filled in again.
+    await writeFile(source, doc("## One\n\nfirst, changed", "## Two\n\nback", "## Three\n\nthird"));
+    const back = await engine.generate({ config: docConfig(), write: true });
+    expect(back.concepts[0]?.facts.find((f) => f.key === "x/doc#two")).toMatchObject({
+      action: "updated",
+    });
+    expect((await engine.verify({ facts: "all" })).ok).toBe(true);
+  });
+
+  it("keeps what a person added to a generated concept", async () => {
+    const { engine, store } = await deploy();
+    const source = join(store, DOC);
+    await writeFile(source, doc("## One\n\nfirst"));
+    await engine.generate({ config: docConfig(), write: true });
+    const path = join(store, "x/doc.md");
+    const edited = (await read(path))
+      .replace("type: Document", "type: Document\ntags: [mine]\nowner: me # keep")
+      .concat("\n## Notes\n\nWritten by hand.\n");
+    await writeFile(path, edited);
+    await writeFile(source, doc("## One\n\nfirst again"));
+    const report = await engine.generate({ config: docConfig(), write: true });
+    expect(report.ok).toBe(true);
+    const text = await read(path);
+    expect(text).toContain("tags: [mine]");
+    expect(text).toContain("owner: me # keep");
+    expect(text).toContain("## Notes\n\nWritten by hand.");
+    expect(text).toContain("first again");
+    expect((await engine.check()).errors).toEqual([]);
+  });
+
+  it("puts a hand-edited generated section back to what the source says", async () => {
+    const { engine, store } = await deploy();
+    await writeFile(join(store, DOC), doc("## One\n\nfirst"));
+    await engine.generate({ config: docConfig(), write: true });
+    const path = join(store, "x/doc.md");
+    await writeFile(path, (await read(path)).replace("first", "edited by hand"));
+    const report = await engine.generate({ config: docConfig(), write: true });
+    expect(report.concepts[0]?.facts[0]).toMatchObject({ action: "updated" });
+    expect(await read(path)).toContain("first");
+    expect(await read(path)).not.toContain("edited by hand");
+  });
+
+  it("scans a package.json by its name and a Makefile where the store allows regex", async () => {
+    const { engine, store } = await deploy();
+    await writeFile(
+      join(store, "snapshots", "package.json"),
+      JSON.stringify({ name: "svc", version: "2.0.0", scripts: { build: "tsc -b" } }),
+    );
+    await writeFile(join(store, "snapshots", "Makefile"), "build:\n\tmake all\n");
+    const config = configOf({
+      v: 1,
+      sources: [
+        { from: { kind: "file", path: "snapshots/package.json" }, concept: "x/pkg" },
+        { from: { kind: "file", path: "snapshots/Makefile" }, concept: "x/make" },
+      ],
+    });
+    const off = await engine.generate({ config });
+    expect(off.concepts[0]?.facts.map((f) => f.key)).toEqual([
+      "x/pkg#package-name",
+      "x/pkg#package-version",
+      "x/pkg#script-build",
+    ]);
+    expect(off.concepts[1]?.facts).toEqual([]);
+    expect(off.concepts[1]?.skipped[0]?.reason).toMatch(/regex/);
+
+    const configPath = join(store, ".silica", "config.yaml");
+    await writeFile(
+      configPath,
+      (await read(configPath)).replace("allowRegexExtractor: false", "allowRegexExtractor: true"),
+    );
+    const on = await engine.generate({ config, write: true });
+    expect(on.ok).toBe(true);
+    expect(on.concepts[1]?.facts.map((f) => f.key)).toEqual(["x/make#target-build"]);
+    expect(await read(join(store, "x/pkg.md"))).toContain("version: 2.0.0");
+    expect((await engine.check()).errors).toEqual([]);
+    expect((await engine.verify({ facts: "all" })).ok).toBe(true);
   });
 });

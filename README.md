@@ -135,7 +135,14 @@ The markdown scanner makes a fact of each top-level section (the shallowest head
 counting a lone first `#` title; sub-sections belong to their section) and of each code block under
 a heading that starts with one of the `codeblocks` words. It leaves a section out, and says why, when
 the section is empty, has footnotes, shares its heading with another section, or holds a
-sub-heading that would end it inside the concept. The sources must be allowed by the store's
+sub-heading that would end it inside the concept. A source named `package.json` gets the `package-json` scanner (the `name` and `version` as fields
+`package_name` and `version`, and each script as a section `Script: <name>`); one named `Makefile`
+gets the `makefile` scanner (a section `Make target: <name>` holding each target's recipe), which
+needs the store's `allowRegexExtractor` and otherwise reports that the targets were left out. Name
+`scanners: [markdown]` and so on to choose by hand. Running `generate` again is safe: a changed
+section is updated, a new one added, and a fact whose place in the source is gone is set to the
+placeholder and reported (never deleted; `silica verify` then reports it as not covered), and comes
+back when the section does. Text, frontmatter and facts that people added are kept. The sources must be allowed by the store's
 `sources.allow`, as for any fetch. A fact of the store that has the same id but names another
 place, source or extractor, and every hand-written (`pinned` or `attested`) fact, is left alone.
 Exit code 1 if a source could not be read or a fact could not be generated.

@@ -22,7 +22,7 @@ import { validateFactSpec, validateSourceRecipe } from "./validate/model.ts";
 export const GENERATE_VERSION = 1;
 
 /** The scanners that can be named in `scanners`. Declared `facts` need no scanner. */
-export const SCANNER_NAMES = ["markdown"] as const;
+export const SCANNER_NAMES = ["markdown", "package-json", "makefile"] as const;
 export type ScannerName = (typeof SCANNER_NAMES)[number];
 
 /** Where a source's files are: one file, or the files of a directory that match a glob. */
@@ -155,6 +155,15 @@ function checkDeclared(ctx: Ctx, v: unknown, path: string): DeclaredFact | undef
   return { id: fact.id, at: fact.at, extract: fact.extract };
 }
 
+/** The scanner a source gets when it names none: by the file's name, else markdown. */
+function defaultScanner(from: GenerateFrom): ScannerName {
+  const location = "path" in from ? from.path : "url" in from ? from.url : "";
+  const name = location.split("/").at(-1);
+  if (name === "package.json") return "package-json";
+  if (name === "Makefile" || name === "makefile" || name === "GNUmakefile") return "makefile";
+  return "markdown";
+}
+
 function checkSource(ctx: Ctx, v: unknown, path: string): GenerateSource | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
@@ -191,7 +200,7 @@ function checkSource(ctx: Ctx, v: unknown, path: string): GenerateSource | undef
   if (many && !/\{(?:stem|path)\}/.test(concept)) {
     return ctx.error(`${path}.concept`, "a source with a glob needs {stem} or {path} in 'concept'");
   }
-  const names = scanners.value ?? (facts.value.length > 0 ? [] : ["markdown" as const]);
+  const names = scanners.value ?? (facts.value.length > 0 ? [] : [defaultScanner(from)]);
   if (names.length === 0 && facts.value.length === 0) {
     return ctx.error(path, "has no scanner and no facts, so it makes nothing");
   }

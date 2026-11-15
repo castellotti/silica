@@ -13,6 +13,7 @@ import {
   isFactId,
   isPlainObject,
   type Locus,
+  PLACEHOLDER,
   type SourceRecipe,
   type StoreConfig,
   scanMarkdown,
@@ -268,10 +269,16 @@ function check(
   const fact = concept.facts.find((f) => f.id === change.fact.id);
   need(fact !== undefined, `the written file does not hold fact '${change.fact.id}'`);
   const wanted = change.value;
-  need(
-    fact?.state === "present" && claimedText(fact.value ?? "") === claimedText(wanted),
-    `the written file does not read back as the new value of '${change.fact.id}'`,
-  );
+  if (wanted === PLACEHOLDER) {
+    need(
+      fact?.state === "placeholder",
+      `the written file does not read back as the placeholder of '${change.fact.id}'`,
+    );
+  } else
+    need(
+      fact?.state === "present" && claimedText(fact.value ?? "") === claimedText(wanted),
+      `the written file does not read back as the new value of '${change.fact.id}'`,
+    );
   const written = fact as unknown as Record<string, unknown>;
   for (const key of SPEC_KEYS) {
     const asked = change.fact[key];

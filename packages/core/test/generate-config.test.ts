@@ -128,6 +128,18 @@ describe("generate configuration", () => {
   });
 });
 
+describe("default scanner", () => {
+  it.each([
+    ["snapshots/package.json", "package-json"],
+    ["build/Makefile", "makefile"],
+    ["docs/readme.md", "markdown"],
+  ])("%s gets %s", (path, scanner) => {
+    expect(ok(one({ from: { kind: "file", path }, concept: "a" })).sources[0]?.scanners).toEqual([
+      scanner,
+    ]);
+  });
+});
+
 describe("concept ids and recipes", () => {
   it.each([
     ["docs/{stem}", "guide/intro.md", "docs/intro"],

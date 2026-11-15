@@ -121,6 +121,7 @@ const GENERATE_LABEL = {
   created: "NEW",
   updated: "UPDATED",
   unchanged: "UNCHANGED",
+  placeholder: "GONE FROM SOURCE",
   kept: "KEPT",
   refused: "NOT GENERATED",
 } as const;
@@ -132,7 +133,7 @@ export function renderGenerate(report: GenerateReport): string {
   const lines = [
     `Silica store "${report.store}" at ${shortRev(report.storeRevision)}: ` +
       `${count(report.concepts.length, "concept")}, ${count(facts.length, "fact")}: ` +
-      `${tally("created")} new, ${tally("updated")} updated, ${tally("unchanged")} unchanged, ` +
+      `${tally("created")} new, ${tally("updated")} updated, ${tally("unchanged")} unchanged, ${tally("placeholder")} gone from the source, ` +
       `${tally("kept")} kept, ${tally("refused")} not generated; ${count(report.files.length, "file")} ${done}.`,
   ];
   for (const concept of report.concepts) {

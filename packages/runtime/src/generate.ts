@@ -24,14 +24,17 @@ import {
   isSourcePermitted,
   type Listed,
   type Pin,
+  PLACEHOLDER,
   recipeFor,
   type SourceRecipe,
   wholeSeconds,
 } from "@silica/core";
 import {
   DEFAULT_MARKDOWN_OPTIONS,
+  makefileScanner,
   markdownScanner,
   type ProposedFact,
+  packageJsonScanner,
   type Skipped,
 } from "@silica/scanners";
 import { ChangeError, isBundlePath, RESERVED_FILES } from "@silica/store-okf";
@@ -55,10 +58,17 @@ export interface GenerateRequest {
  * What happened to one fact:
  * - `created` / `updated`: new in the store, or its value, pin or entry changed;
  * - `unchanged`: the store already says exactly this;
+ * - `placeholder`: the fact's place in the source is gone; the store now holds the placeholder;
  * - `kept`: the store has a fact with this id that says something else; it is left alone;
  * - `refused`: it could not be generated; `detail` says why.
  */
-export type GenerateAction = "created" | "updated" | "unchanged" | "kept" | "refused";
+export type GenerateAction =
+  | "created"
+  | "updated"
+  | "unchanged"
+  | "placeholder"
+  | "kept"
+  | "refused";
 
 export interface GeneratedFact {
   key: string;
@@ -171,7 +181,15 @@ export async function generate(ctx: PinContext, request: GenerateRequest): Promi
       return;
     }
     claimed.set(target.concept, label(target.recipe));
-    const made = conceptOf(ctx, request, target, got.fetched, snapshot.getFact, now);
+    const made = conceptOf(
+      ctx,
+      request,
+      target,
+      got.fetched,
+      snapshot.getFact,
+      (c) => snapshot.listFacts().filter((f) => f.concept === c),
+      now,
+    );
     concepts.push(made.concept);
     pending.push(made.pending);
   });
@@ -321,6 +339,7 @@ function conceptOf(
   target: Target,
   fetched: { rev: string; text: string },
   getFact: (key: FactKey) => Fact | undefined,
+  listFacts: (concept: string) => Fact[],
   now: Date,
 ): { concept: GeneratedConcept; pending: Pending[] } {
   const { source, recipe } = target;
@@ -336,15 +355,19 @@ function conceptOf(
   const proposed: ProposedFact[] = source.facts.map(declared);
   let scanTitle: string | undefined;
   for (const name of source.scanners) {
-    if (name !== "markdown") continue;
-    const scanned = markdownScanner.scan(fetched.text, {
-      codeblocks: source.codeblocks ?? DEFAULT_MARKDOWN_OPTIONS.codeblocks,
-    });
-    scanTitle = scanned.title;
+    const scanned =
+      name === "markdown"
+        ? markdownScanner.scan(fetched.text, {
+            codeblocks: source.codeblocks ?? DEFAULT_MARKDOWN_OPTIONS.codeblocks,
+          })
+        : name === "package-json"
+          ? packageJsonScanner.scan(fetched.text, {})
+          : makefileScanner.scan(fetched.text, { allowRegex: options.allowRegex });
+    scanTitle ??= scanned.title;
     skipped.push(...scanned.skipped);
     for (const fact of scanned.facts) {
       if (proposed.some((p) => p.id === fact.id)) {
-        skipped.push({ what: fact.id, reason: "a declared fact has this id" });
+        skipped.push({ what: fact.id, reason: "another fact of this source has this id" });
       } else proposed.push(fact);
     }
   }
@@ -457,18 +480,54 @@ function conceptOf(
             },
           }
         : {}),
-      ...(makes || ctx.store.config.write.log
-        ? {
-            stamp: {
-              by: request.generator ?? "silica",
-              at: wholeSeconds(now),
-              ...(makes ? { generated: true, verified: true } : {}),
-            },
-          }
-        : {}),
+      stamp: {
+        by: request.generator ?? "silica",
+        at: wholeSeconds(now),
+        verified: true,
+        ...(makes ? { generated: true } : {}),
+      },
     };
     first = false;
     pending.push({ change, result });
+  }
+  // A fact of this source whose region is gone from it is set to the placeholder, not deleted.
+  const proposedIds = new Set(proposed.map((p) => p.id));
+  for (const old of listFacts(target.concept)) {
+    if (
+      proposedIds.has(old.id) ||
+      old.mode !== "derived" ||
+      old.sourceId !== source.sourceId ||
+      old.extract === undefined ||
+      old.state === "placeholder"
+    ) {
+      continue;
+    }
+    const gone = extract(old.extract, fetched.text, options);
+    if (gone.ok || gone.code !== "not-found") continue;
+    const result: GeneratedFact = {
+      key: old.key,
+      action: "placeholder",
+      detail: "Its place in the source is gone, so the fact is set to the placeholder.",
+      written: false,
+    };
+    concept.facts.push(result);
+    pending.push({
+      change: {
+        store: ctx.storeId,
+        concept: target.concept,
+        op: "update-fact",
+        fact: {
+          id: old.id,
+          at: old.at,
+          ...(old.sourceId !== undefined ? { source: old.sourceId } : {}),
+          mode: "derived",
+          extract: old.extract,
+        },
+        value: PLACEHOLDER,
+        stamp: { by: request.generator ?? "silica", at: wholeSeconds(now) },
+      },
+      result,
+    });
   }
   return { concept, pending };
 }

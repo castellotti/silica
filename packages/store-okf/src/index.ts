@@ -14,4 +14,5 @@ export type { IssueRule, Severity, StoreIssue } from "./issues.ts";
 export { type ResolvedLocus, resolveLocus } from "./locus.ts";
 export { MAX_SEARCH_LIMIT, SearchIndex } from "./search.ts";
 export { type OkfSnapshot, OkfStore, type OkfStoreOptions, type StoreCheck } from "./store.ts";
+export { ChangeError } from "./write.ts";
 export { parseYaml, type YamlResult } from "./yaml.ts";

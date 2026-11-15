@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { access, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChangeSet } from "@silica/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { OkfStore } from "../src/store.ts";
-import { concept, git, tempBundle } from "./helpers.ts";
+import { ChangeError } from "../src/write.ts";
+import { concept, git, md, tempBundle } from "./helpers.ts";
 
 const A = concept(["type: Service", "title: Alpha"], "Alpha body.");
 const B = concept(["type: Service", "title: Beta"], "Beta body.");
@@ -257,8 +258,85 @@ describe("adapter", () => {
     expect(await keys(store, "beta")).toEqual([]);
   });
 
-  it("is read-only", async () => {
-    const store = new OkfStore({ id: "s", root: await tempBundle({ "a.md": A }) });
-    await expect(store.applyChange({} as ChangeSet)).rejects.toThrow(/read-only/);
+  it("computes edits without writing, one per file, later changes seeing earlier ones", async () => {
+    const root = await tempBundle({
+      "a.md": md(
+        "---",
+        "type: T",
+        "x-silica:",
+        "  v: 1",
+        "  facts:",
+        "    - id: one",
+        "      at: { section: One }",
+        "    - id: two",
+        "      at: { section: Two }",
+        "---",
+        "",
+        "# One",
+        "",
+        "x",
+        "",
+        "# Two",
+        "",
+        "y",
+      ),
+      "log.md": md("---", "type: Log", "---", "", "# Log"),
+    });
+    const store = new OkfStore({ id: "s", root });
+    const stamp = { by: "silica/0.1.0", at: "2026-11-15T10:00:00Z" };
+    const change = (id: string, section: string, value: string): ChangeSet => ({
+      store: "s",
+      concept: "a",
+      op: "update-fact",
+      fact: { id, at: { section } },
+      value,
+      stamp,
+      log: { kind: "Update", text: `Changed ${id}.` },
+    });
+    const edits = await store.applyChanges([
+      change("one", "One", "x2"),
+      change("two", "Two", "y2"),
+    ]);
+    expect(edits.map((e) => e.path).sort()).toEqual(["a.md", "log.md"]);
+    const a = edits.find((e) => e.path === "a.md");
+    expect(a?.next).toContain("# One\n\nx2\n\n# Two\n\ny2\n");
+    const log = edits.find((e) => e.path === "log.md");
+    expect(log?.next).toContain(
+      "## 2026-11-15\n* **Update**: Changed two.\n* **Update**: Changed one.",
+    );
+    expect(await readFile(join(root, "a.md"), "utf8")).toContain("\nx\n");
+  });
+
+  it("gives no edit for a change that changes nothing, and rejects a malformed one", async () => {
+    const root = await tempBundle({
+      "a.md": md(
+        "---",
+        "type: T",
+        "x-silica:",
+        "  v: 1",
+        "  facts:",
+        "    - id: one",
+        "      at: { section: One }",
+        "---",
+        "",
+        "# One",
+        "",
+        "x",
+      ),
+    });
+    const store = new OkfStore({ id: "s", root });
+    const same: ChangeSet = {
+      store: "s",
+      concept: "a",
+      op: "update-fact",
+      fact: { id: "one", at: { section: "One" } },
+      value: "x",
+    };
+    expect(await store.applyChange(same)).toEqual([]);
+    await expect(store.applyChange({} as ChangeSet)).rejects.toThrow(ChangeError);
+    await expect(store.applyChange({ ...same, concept: "../a" })).rejects.toThrow(/concept id/);
+    await expect(store.applyChange({ ...same, concept: "missing" })).rejects.toThrow(
+      /does not exist/,
+    );
   });
 });

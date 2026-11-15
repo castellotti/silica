@@ -93,6 +93,40 @@ describe("the bundled CLI", () => {
     expect(drifted.out).toContain("[UNVERIFIED: source changed]");
   });
 
+  it("pins: reports without --write, writes with it, and a second run changes nothing", async () => {
+    const path = join(store, "services/service-b.md");
+    const before = await readFile(path, "utf8");
+    const plain = await silica(["pin", "--all"]);
+    expect(plain).toMatchObject({ code: 0 });
+    expect(plain.out).toContain("[PIN] services/service-b#rate-limit (pinned)");
+    expect(plain.out).toContain("Nothing was changed. Run again with --write");
+    expect(await readFile(path, "utf8")).toBe(before);
+
+    const written = await silica(["pin", "--all", "--derived", "--write", "--json"]);
+    expect(written.code).toBe(0);
+    const report = JSON.parse(written.out);
+    expect(report.files).toEqual(["services/service-a.md", "services/service-b.md"]);
+    expect(report.facts.filter((f: { written: boolean }) => f.written)).toHaveLength(4);
+    const once = await readFile(path, "utf8");
+    expect(once).not.toBe(before);
+    expect((await silica(["verify", "--all"])).code).toBe(0);
+    expect((await silica(["check-store"])).out).toContain("0 errors");
+
+    const again = JSON.parse(
+      (await silica(["pin", "--all", "--derived", "--write", "--json"])).out,
+    );
+    expect(again.files).toEqual([]);
+    expect(await readFile(path, "utf8")).toBe(once);
+  });
+
+  it("exits 1 when a named fact cannot be pinned, and 2 for a usage mistake", async () => {
+    const refused = await silica(["pin", "services/service-b#retention"]);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("[NOT PINNED] services/service-b#retention");
+    expect((await silica(["pin"])).code).toBe(2);
+    expect((await silica(["pin", "--all", "services/service-b#rate-limit"])).code).toBe(2);
+  });
+
   it("answers a lookup as JSON and lists the gap it records", async () => {
     const result = await silica(["lookup", "service-a port", "--limit", "1", "--json"]);
     expect(result.code).toBe(0);

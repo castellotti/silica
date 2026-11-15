@@ -5,6 +5,7 @@ import type {
   Clash,
   DirectoryStatus,
   ListedStore,
+  PinReport,
   StoreStatus,
   UncheckedReason,
   VerifyReport,
@@ -56,6 +57,61 @@ export function renderVerify(report: VerifyReport): string {
     if (keys.length === 0) continue;
     lines.push("", `Not checked, ${text} (${keys.length}):`);
     for (const key of keys) lines.push(`  ${oneLine(key)}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+const PIN_LABEL = {
+  set: "PIN",
+  current: "CURRENT",
+  compared: "COMPARED",
+  skipped: "SKIPPED",
+  refused: "NOT PINNED",
+} as const;
+
+export function renderPin(report: PinReport): string {
+  const tally = (action: string) => report.facts.filter((f) => f.action === action).length;
+  const set = tally("set");
+  const lines = [
+    `Silica store "${report.store}" at ${shortRev(report.storeRevision)}: ` +
+      `${count(report.facts.length, "fact")} looked at, ${set} ${report.write ? "pinned" : "to pin"}, ` +
+      `${tally("current")} already current, ${tally("refused")} not pinned.`,
+  ];
+  for (const fact of report.facts) {
+    if (fact.action === "skipped") continue;
+    const label = fact.action === "set" && report.write ? "PINNED" : PIN_LABEL[fact.action];
+    lines.push("", `[${label}] ${oneLine(fact.key)}${fact.mode ? ` (${fact.mode})` : ""}`);
+    lines.push(`  ${oneLine(fact.detail)}`);
+    if (fact.termCheck) {
+      const missing =
+        fact.termCheck.missing.length > 0
+          ? `; missing: ${fact.termCheck.missing.map(oneLine).join(", ")}`
+          : "";
+      lines.push(`  Terms: ${fact.termCheck.terms} checked${missing}.`);
+    }
+    if (fact.pin && fact.action === "set") {
+      lines.push(
+        `  Pin: sha256 ${fact.pin.sha256.slice(0, 12)}…, revision ${shortRev(fact.pin.rev ?? "")}`,
+      );
+    }
+  }
+  const skipped = report.facts.filter((f) => f.action === "skipped");
+  if (skipped.length > 0) {
+    lines.push("", `Skipped, nothing to pin (${skipped.length}):`);
+    for (const f of skipped) lines.push(`  ${oneLine(f.key)}: ${oneLine(f.detail)}`);
+  }
+  if (report.unknown.length > 0) {
+    lines.push("", `Not in the store: ${report.unknown.map(oneLine).join(", ")}`);
+  }
+  if (report.write) {
+    lines.push(
+      "",
+      report.files.length > 0
+        ? `Wrote ${report.files.join(", ")}. Nothing was committed.`
+        : "Nothing was written.",
+    );
+  } else if (set > 0) {
+    lines.push("", "Nothing was changed. Run again with --write to write the pins.");
   }
   return `${lines.join("\n")}\n`;
 }

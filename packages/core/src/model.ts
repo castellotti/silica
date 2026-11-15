@@ -109,6 +109,11 @@ export interface Fact {
   extract?: Extract;
   pin?: Pin;
   attest?: Attest;
+  /**
+   * Set when the fact's entry is an error only because it is `pinned` and has no pin: what the
+   * entry says. The fact is served unverified (no mode); `silica pin` uses this to restore the pin.
+   */
+  unpinned?: Pick<Fact, "sourceId" | "source" | "sourceRef" | "mode" | "extract">;
 }
 
 export const LEVELS = [
@@ -230,6 +235,14 @@ export interface ChangeSet {
   gapId?: string;
   /** Contributor label. Allowed only under `attribution: credit`. */
   contributor?: string;
+  /**
+   * Timestamps to write into the concept: `generated` and/or `verified` (Silica's own latest
+   * entry is replaced, never appended). Absent: neither key is touched, so a change that only
+   * records a pin leaves them alone.
+   */
+  stamp?: { by: string; at: string; generated?: boolean; verified?: boolean };
+  /** An entry for the store's `log.md` (newest first, grouped by the date of `stamp.at`). */
+  log?: { kind: "Creation" | "Update"; text: string };
 }
 
 /** Full new content of one file. `previous` is null when the file is created. */

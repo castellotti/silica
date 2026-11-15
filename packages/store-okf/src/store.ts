@@ -1,5 +1,7 @@
 // The OKF store adapter (read path).
 
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type {
   ChangeSet,
   Fact,
@@ -21,6 +23,18 @@ import {
 } from "./bundle.ts";
 import { blobId, gitHead, gitTree } from "./git.ts";
 import type { StoreIssue } from "./issues.ts";
+import { applyChangeToConcept, applyLogEntry, ChangeError } from "./write.ts";
+
+const LOG_FILE = "log.md";
+
+async function readText(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+}
 
 /** One consistent view of the store (see {@link OkfStore.snapshot}). */
 export interface OkfSnapshot {
@@ -127,8 +141,46 @@ export class OkfStore implements StoreAdapter {
     };
   }
 
-  applyChange(_change: ChangeSet): Promise<FileEdit[]> {
-    return Promise.reject(new Error("this OKF store adapter is read-only"));
+  /** The file edits of one change; see {@link OkfStore.applyChanges}. */
+  applyChange(change: ChangeSet): Promise<FileEdit[]> {
+    return this.applyChanges([change]);
+  }
+
+  /**
+   * The edits that make these changes, in order, as the new full text of each file they touch
+   * (concept files and, for a change with a `log` entry, `log.md`). Nothing is written: the caller
+   * writes `next` or hands the edits to a writer. Later changes see the effect of earlier ones, so
+   * several changes to one concept give one edit. A change that would alter nothing gives no edit.
+   * Throws {@link ChangeError} for a change that cannot be written.
+   */
+  async applyChanges(changes: readonly ChangeSet[]): Promise<FileEdit[]> {
+    const config = this.#loaded?.bundle.config ?? (await this.config());
+    const files = new Map<string, { previous: string | null; next: string | null }>();
+    const text = async (path: string): Promise<string | null> => {
+      const known = files.get(path);
+      if (known) return known.next;
+      const previous = await readText(join(this.root, path));
+      files.set(path, { previous, next: previous });
+      return previous;
+    };
+    for (const change of changes) {
+      const path = `${change.concept}.md`;
+      const before = await text(path);
+      const next = applyChangeToConcept(change, before, config);
+      if (next !== undefined) (files.get(path) as { next: string | null }).next = next;
+      if (change.log !== undefined) {
+        if (change.stamp === undefined)
+          throw new ChangeError("a log entry needs a stamp for its date");
+        const log = await text(LOG_FILE);
+        const entry = applyLogEntry(log, change.stamp.at.slice(0, 10), change.log);
+        (files.get(LOG_FILE) as { next: string | null }).next = entry;
+      }
+    }
+    const edits: FileEdit[] = [];
+    for (const [path, { previous, next }] of files) {
+      if (next !== null && next !== previous) edits.push({ path, previous, next });
+    }
+    return edits;
   }
 
   /** The current bundle; concurrent callers share one read. */

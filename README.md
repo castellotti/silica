@@ -35,7 +35,8 @@ Planned integrations include an MCP server (local or networked) and plugins for 
 
 ## Command line
 
-The `silica` command reads one store and never writes to it:
+The `silica` command reads a store. Only `silica pin --write` changes its files, and only in
+the working tree (nothing is committed):
 
 ```sh
 npm run bundle -w @silica/cli          # writes packages/cli/dist/silica.mjs
@@ -44,6 +45,7 @@ cd my-store
 silica check-store                     # OKF and Silica rules; exit code 1 on errors
 silica lookup "service-a port"         # search, check each fact, label the result
 silica verify --all                    # drift check; exit code 1 if a fact is not verified or attested
+silica pin --all                       # compute pins from the sources; add --write to record them
 silica gaps list                       # knowledge gaps recorded by lookups
 silica status                          # stores, state directory and counters
 ```
@@ -76,6 +78,28 @@ the next-ranked fact with a value takes it, and the empty ones are listed after 
 line each, as known gaps (and in `--json` under `gaps`). Facts that name no verification mode rank
 lower than those that do. Answers carry the fact's text without its footnote markers; the source is
 in the line below the answer.
+
+### Pins
+
+A pin records what a fact's source looked like when the fact was last checked: a hash of the
+extracted source region, the source revision, the time, and `fact`, a fingerprint of the fact
+(its text without footnotes, source recipe, extractor and mode). A later check can then answer
+`unchanged` without comparing text while the source has not moved. `silica pin <fact-key>… | --all`
+fetches each fact's source (once per source) and reports the pin it would write:
+
+- a `pinned` fact is pinned only if it has at least one checkable term and every term occurs in
+  the source region; otherwise it is reported as not pinned, with the missing terms, and the
+  command exits with code 1;
+- a `derived` fact is only compared with its source unless you pass `--derived`;
+- an attested fact, a fact with no mode and a placeholder have nothing to pin;
+- a pin that already says the same (same region hash, revision and fingerprint) is left alone, so
+  running the command again changes nothing while the sources stay put.
+
+Without `--write` nothing is changed. With `--write` the pins are written into the store's files
+in the working tree, as one-line changes to the fact entries; the rest of each file stays as it
+was. Nothing is committed, and a store that Silica keeps as a clone of a remote is not written to:
+add a working copy with `silica store add <id> --path <directory>` and pin there. A `pinned` fact
+whose pin is missing is an error that `silica check-store` reports; `silica pin` restores it.
 
 ### Store settings
 
@@ -127,7 +151,7 @@ ignored entry is reported. Directory entries are cloned only over `https` unless
 
 ## Development
 
-Requirements: Node.js 22.19 or later, npm, git, and `openssl` (the fetcher tests make a
+Requirements: Node.js 26 or later, npm, git, and `openssl` (the fetcher tests make a
 throwaway certificate for their local HTTPS servers).
 
 ```sh

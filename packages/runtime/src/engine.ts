@@ -38,6 +38,8 @@ import { FileStateStore } from "@silica/state-file";
 import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
+import { mapLimited } from "./map-limited.ts";
+import { type PinReport, type PinRequest, pinFacts } from "./pin.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
 export interface FetcherSettings {
@@ -836,6 +838,31 @@ export class Engine {
     };
   }
 
+  /**
+   * Computes the pins of facts from their sources (see `pinFacts`). With `write`, the pins are
+   * written into the store's files in the working tree; nothing is committed. A store that is a
+   * managed clone is not written to.
+   */
+  async pin(request: PinRequest): Promise<PinReport> {
+    const runtime = this.#one(request.store);
+    const store = await runtime.lookupStore();
+    return pinFacts(
+      {
+        storeId: runtime.status.id,
+        root: runtime.status.root,
+        managed: runtime.status.managed,
+        okf: runtime.adapter,
+        store,
+        egress: this.config.egress?.allow,
+        clock: this.#clock,
+        parseYaml: yamlForExtract,
+        deadlineMs: this.config.deadlineMs,
+        concurrency: VERIFY_CONCURRENCY,
+      },
+      request,
+    );
+  }
+
   /** The conformance check of one store (default: see {@link Engine.lookup}). */
   async check(store?: string): Promise<StoreCheck & { store: string }> {
     const runtime = this.#one(store);
@@ -907,22 +934,4 @@ function withoutEmptyStore(request: LookupRequest): LookupRequest {
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-/** `work` over `items`, at most `limit` at a time; results in input order. */
-async function mapLimited<T, R>(
-  items: readonly T[],
-  limit: number,
-  work: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await work(items[i] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }

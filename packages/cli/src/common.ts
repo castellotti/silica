@@ -35,6 +35,11 @@ Commands:
                                   Put -- before a query word that starts with -.
   verify <fact-key>... | --all    Check facts against their sources now. Exit code 1 if any
          [--deadline <ms>]        fact is not verified or validly attested.
+  pin <fact-key>... | --all       Compute the pin of facts from their sources and report it with
+      [--derived] [--write]       the term check. Without --write nothing is changed; with it the
+                                  pins are written into the store's files (no commit). Derived
+                                  facts are only compared unless --derived. Exit code 1 if any
+                                  fact could not be pinned.
   gaps list [--status <status>]   List recorded knowledge gaps.
   status                          Show the stores, directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]

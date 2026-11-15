@@ -430,7 +430,7 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
  * served as unverified. Undefined only when the block cannot be read at all (not a mapping, or an
  * unsupported `v`). Duplicate fact ids: the first is kept, later ones are errors.
  */
-function readBlock(ctx: Ctx, v: unknown, path: string): XSilica | undefined {
+function readBlock(ctx: Ctx, v: unknown, path: string, unpinned?: FactSpec[]): XSilica | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   const version = req(ctx, o, "v", path, intIn({ min: 1 }));
@@ -465,8 +465,13 @@ function readBlock(ctx: Ctx, v: unknown, path: string): XSilica | undefined {
   if (entries === undefined) ctx.error(fp, `expected a list, got ${describe(o.facts)}`);
   (entries ?? []).forEach((entry: unknown, i) => {
     const p = join(fp, i);
-    const spec = checkFactSpec(ctx, entry, p) ?? readableFact(entry);
+    const checked = checkFactSpec(ctx, entry, p);
+    const spec = checked ?? readableFact(entry);
     if (spec === undefined) return;
+    if (checked === undefined && unpinned !== undefined) {
+      const missing = unpinnedFact(entry);
+      if (missing !== undefined) unpinned.push(missing);
+    }
     if (seen.has(spec.id)) {
       ctx.error(join(p, "id"), `duplicate fact id ${JSON.stringify(spec.id)}`);
       return;
@@ -485,6 +490,20 @@ function readBlock(ctx: Ctx, v: unknown, path: string): XSilica | undefined {
   const out: XSilica = { v: XSILICA_VERSION, sources, facts };
   if (store.value !== undefined) out.store = store.value;
   return out;
+}
+
+/**
+ * A fact entry that is invalid only because it is `pinned` and has no pin: the entry as written.
+ * Such a fact is served unverified (its entry is an error), but `silica pin` can restore it.
+ */
+function unpinnedFact(entry: unknown): FactSpec | undefined {
+  if (!isPlainObject(entry) || entry.mode !== "pinned" || entry.pin !== undefined) return undefined;
+  const probe = new Ctx();
+  const standIn = { sha256: "0".repeat(64), at: "2000-01-01T00:00:00Z" };
+  const spec = checkFactSpec(probe, { ...entry, pin: standIn }, "");
+  if (spec === undefined || probe.errors.length > 0) return undefined;
+  const { pin: _pin, ...rest } = spec;
+  return rest;
 }
 
 /** The `id` and `at` of an invalid fact entry, when both are valid on their own. */
@@ -509,6 +528,8 @@ export type XSilicaReading =
       value: XSilica;
       /** The block names a `store` listing that was invalid, so `value.store` is absent. */
       storeInvalid: boolean;
+      /** Entries that are errors only because a `pinned` fact has no pin (see `Fact.unpinned`). */
+      unpinned: FactSpec[];
       errors: Issue[];
       warnings: Issue[];
     }
@@ -517,11 +538,12 @@ export type XSilicaReading =
 /** Reads an `x-silica` block leniently (see `readBlock`). Errors do not make it unusable. */
 export function readXSilica(value: unknown, path = "x-silica"): XSilicaReading {
   const ctx = new Ctx();
-  const xs = readBlock(ctx, value, path);
+  const unpinned: FactSpec[] = [];
+  const xs = readBlock(ctx, value, path, unpinned);
   const common = { errors: ctx.errors, warnings: ctx.warnings };
   if (xs === undefined) return { ok: false, ...common };
   const storeInvalid = isPlainObject(value) && value.store !== undefined && xs.store === undefined;
-  return { ok: true, value: xs, storeInvalid, ...common };
+  return { ok: true, value: xs, storeInvalid, unpinned, ...common };
 }
 
 export function checkVerdict(ctx: Ctx, v: unknown, path: string): Verdict | undefined {

@@ -476,6 +476,28 @@ describe("readXSilica (lenient)", () => {
     expect(read.errors.map((e) => e.path)).toContain("x-silica.facts[1].source");
   });
 
+  it("reports a pinned fact with no pin as restorable, and nothing else that is wrong", () => {
+    const source = { id: "p", at: { section: "S" }, source: "s", mode: "pinned" };
+    const extract = { kind: "md-section", heading: "H" };
+    const read = readXSilica({
+      v: 1,
+      sources: { s: { kind: "file", path: "a.md" } },
+      facts: [
+        { ...source, extract },
+        { ...source, id: "no-extract" },
+        { ...source, id: "bad-mode", mode: "pinned", extract, pin: { sha256: "x", at: "y" } },
+        { ...source, id: "derived", mode: "derived", extract },
+      ],
+    });
+    expect(read.ok && read.unpinned).toEqual([{ ...source, extract }]);
+    expect(read.errors.map((e) => e.path)).toContain("x-silica.facts[0].pin");
+    // The restorable fact is still served as an unverified one: no mode, no pin.
+    expect(read.ok && read.value.facts.find((f) => f.id === "p")).toEqual({
+      id: "p",
+      at: { section: "S" },
+    });
+  });
+
   it("drops an entry whose id or locus is invalid", () => {
     const read = readXSilica({
       v: 1,

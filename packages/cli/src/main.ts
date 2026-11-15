@@ -21,6 +21,7 @@ import {
 import {
   renderCheck,
   renderGaps,
+  renderPin,
   renderStatus,
   renderVerify,
   type StatusReport,
@@ -60,6 +61,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await lookupCommand(rest, io);
       case "verify":
         return await verify(rest, io);
+      case "pin":
+        return await pin(rest, io);
       case "gaps":
         return await gaps(rest, io);
       case "status":
@@ -160,6 +163,36 @@ async function verify(args: readonly string[], io: Io): Promise<number> {
     }),
   );
   print(io, values, report, () => renderVerify(report));
+  return report.ok ? EXIT.ok : EXIT.failed;
+}
+
+async function pin(args: readonly string[], io: Io): Promise<number> {
+  const { values, positionals } = parse(args, {
+    all: { type: "boolean" },
+    derived: { type: "boolean" },
+    write: { type: "boolean" },
+    deadline: { type: "string" },
+  });
+  if (helped(values, io)) return EXIT.ok;
+  if (values.all === true && positionals.length > 0) {
+    throw new UsageError("Give fact keys or --all, not both.");
+  }
+  if (values.all !== true && positionals.length === 0) {
+    throw new UsageError("pin needs fact keys or --all.");
+  }
+  const deadlineMs =
+    values.deadline === undefined ? undefined : positiveInt(values.deadline, "--deadline");
+  const store = storeOf(values);
+  const report = await withEngine(values, io, (engine) =>
+    engine.pin({
+      facts: values.all === true ? "all" : positionals,
+      ...(store !== undefined ? { store } : {}),
+      ...(values.derived === true ? { derived: true } : {}),
+      ...(values.write === true ? { write: true } : {}),
+      ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+    }),
+  );
+  print(io, values, report, () => renderPin(report));
   return report.ok ? EXIT.ok : EXIT.failed;
 }
 

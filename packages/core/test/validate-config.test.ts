@@ -29,7 +29,7 @@ describe("store config", () => {
       allowRegexExtractor: false,
       allowAttestedSubmissions: false,
     },
-    write: { attribution: "none", automerge: "derived-only", gate: "manual" },
+    write: { attribution: "none", automerge: "derived-only", gate: "manual", log: false },
     research: { inline: true },
     exclude: [],
   };
@@ -59,6 +59,7 @@ describe("store config", () => {
         confirm: "never",
         automerge: "derived-only",
         gate: "manual",
+        log: true,
       },
       research: { inline: true },
       exclude: ["tools"],
@@ -77,7 +78,7 @@ describe("store config", () => {
             { kind: "http", host: "docs.example.com" },
           ],
         },
-        write: { ...defaults.write, mode: "bot", confirm: "never" },
+        write: { ...defaults.write, mode: "bot", confirm: "never", log: true },
       },
     });
   });
@@ -168,6 +169,7 @@ describe("store config", () => {
     [{ write: { mode: "push" } }, "write.mode", "must be one of"],
     [{ write: { attribution: "full" } }, "write.attribution", "must be one of"],
     [{ write: { gate: "auto" } }, "write.gate", "must be one of"],
+    [{ write: { log: "yes" } }, "write.log", "true or false"],
     [{ research: { inline: 1 } }, "research.inline", "true or false"],
   ])("rejects %j", (value, path, text) => {
     expectError(validateStoreConfig(value), path, text);

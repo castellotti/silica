@@ -12,6 +12,7 @@ import {
   refreshDelay,
   VERIFY_RETRY_DELAY_MS,
 } from "../src/index.ts";
+import { git } from "./repos.ts";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-okf");
 const NOW = Date.parse("2026-11-12T12:00:00Z");
@@ -127,6 +128,60 @@ describe("engine lookups over the fixture store", () => {
     expect(await readFile(join(store, "services/service-a.md"), "utf8")).toBe(before);
     await engine.settled();
     expect(await engine.state.listGaps()).toEqual([]);
+  });
+
+  describe("repair writers", () => {
+    const drift = (store: string) =>
+      replace(join(store, "snapshots/service-a/config.json"), '"port": 8787', '"port": 9090');
+    const withMode = (mode: string) => async (store: string) => {
+      await drift(store);
+      const file = join(store, ".silica/config.yaml");
+      await replace(file, "mode: disabled", `mode: ${mode}`);
+    };
+
+    it("hands the change over as a recipe in recipe mode, every time", async () => {
+      const { engine, store } = await deploy({ edit: withMode("recipe") });
+      for (let i = 0; i < 2; i++) {
+        const result = await engine.lookup({ query: "service-a port", limit: 1 });
+        const update = fact(result, "services/service-a#port").storeUpdate;
+        expect(update?.status).toBe("recipe");
+        expect(update?.recipe?.map((o) => o.op)).toEqual([
+          "create_branch",
+          "create_or_update_file",
+          "create_pull_request",
+        ]);
+        expect(result.summary).toContain("create_or_update_file silica/");
+      }
+      expect(await readFile(join(store, "services/service-a.md"), "utf8")).toContain("8787");
+    });
+
+    it("pushes a branch in local mode and leaves the store's checkout alone", async () => {
+      const { engine, store } = await deploy({
+        edit: async (s) => {
+          await withMode("local")(s);
+          git(s, "init", "-q", "-b", "main");
+          git(s, "add", "-A");
+          git(s, "commit", "-q", "-m", "initial");
+          git(s, "clone", "-q", "--bare", s, join(s, "..", "remote.git"));
+          git(s, "remote", "add", "origin", join(s, "..", "remote.git"));
+          git(s, "fetch", "-q", "origin");
+        },
+      });
+      const result = await engine.lookup({ query: "service-a port", limit: 1 });
+      const update = fact(result, "services/service-a#port").storeUpdate;
+      expect(update?.status).toBe("queued");
+      expect(update?.detail).toContain("was pushed to origin");
+      expect(git(store, "status", "--porcelain")).toBe("");
+      expect(git(join(store, "..", "remote.git"), "branch", "--list", "silica/*")).toContain(
+        "silica/",
+      );
+    });
+
+    it("reports a store that is not a git repository as not updated", async () => {
+      const { engine } = await deploy({ edit: withMode("local") });
+      const result = await engine.lookup({ query: "service-a port", limit: 1 });
+      expect(fact(result, "services/service-a#port").storeUpdate?.status).toBe("queued");
+    });
   });
 
   it("labels reworded prose as terms present, and changed numbers as stale", async () => {

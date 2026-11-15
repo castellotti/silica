@@ -136,7 +136,9 @@ const REMEMBERED: Record<WriteOutcome["status"], string> = {
 };
 
 /** What a lookup says about a write's outcome. */
-function updateOf(outcome: Pick<WriteOutcome, "status" | "url" | "detail">): StoreUpdate {
+function updateOf(
+  outcome: Pick<WriteOutcome, "status" | "url" | "detail" | "recipe">,
+): StoreUpdate {
   if (outcome.status === "failed") {
     return {
       status: "queued",
@@ -147,6 +149,7 @@ function updateOf(outcome: Pick<WriteOutcome, "status" | "url" | "detail">): Sto
     status: outcome.status,
     ...(outcome.url !== undefined ? { url: outcome.url } : {}),
     detail: outcome.detail,
+    ...(outcome.recipe !== undefined ? { recipe: outcome.recipe } : {}),
   };
 }
 
@@ -227,8 +230,10 @@ async function remember(
   outcome: WriteOutcome,
   now: Date,
 ): Promise<void> {
-  // A writer that writes nothing leaves nothing to remember.
-  if (deps.ledger === undefined || outcome.status === "disabled") return;
+  // A writer that writes nothing (disabled) or hands the work over as data (recipe) leaves nothing
+  // outside Silica to remember, and a repeated lookup must give the recipe again.
+  if (deps.ledger === undefined || outcome.status === "disabled" || outcome.status === "recipe")
+    return;
   const window = deps.ledgerWindowMs ?? DEFAULT_LEDGER_WINDOW_MS;
   const entry: LedgerEntry = {
     store: deps.store,

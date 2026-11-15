@@ -8,6 +8,7 @@ import type {
   Fact,
   FactKey,
   FileEdit,
+  RecipeOp,
   SourceKind,
   SourceRecipe,
   StoreUpdateStatus,
@@ -118,6 +119,8 @@ export interface WriteOutcome {
   url?: string;
   branch?: string;
   detail: string;
+  /** For status `recipe`: the steps the client performs. */
+  recipe?: RecipeOp[];
 }
 
 export interface Writer {

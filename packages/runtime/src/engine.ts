@@ -27,6 +27,7 @@ import {
   sha256Hex,
   type Verdict,
   verifyFact,
+  type Writer,
 } from "@silica/core";
 import {
   type AddressPolicy,
@@ -37,6 +38,7 @@ import {
 } from "@silica/fetchers";
 import { FileStateStore } from "@silica/state-file";
 import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
+import { bundlePrefix, defaultBranch, localGitWriter, recipeWriter } from "@silica/writers";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
 import { type GenerateReport, type GenerateRequest, generate } from "./generate.ts";
@@ -684,7 +686,7 @@ export class Engine {
     }));
   }
 
-  #deps(store: LookupStore, listed?: readonly ListedCandidate[]) {
+  #deps(store: LookupStore, writer: Writer, listed?: readonly ListedCandidate[]) {
     const egress = this.config.egress?.allow;
     return {
       store,
@@ -702,11 +704,31 @@ export class Engine {
       clock: this.#clock,
       parseYaml: yamlForExtract,
       capabilities: { llm: false, write: "disabled" },
-      // Only the `disabled` writer exists so far: a repair is proposed and reported, not written.
-      repair: { writer: disabledWriter, ledger: this.state },
+      repair: { writer, ledger: this.state },
       defer: (writes: Promise<void>) => void this.#track(writes),
       ...(listed ? { listed } : {}),
     };
+  }
+
+  /**
+   * The writer of a store, from its `write.mode`. Nothing is written unless the store asks: no
+   * mode, `disabled` and (until the GitHub writer exists) `bot` propose and report only.
+   */
+  async #writerFor(runtime: StoreRuntime, store: LookupStore): Promise<Writer> {
+    const mode = store.config.write.mode;
+    const root = runtime.status.root;
+    if (mode === "local") {
+      return localGitWriter({
+        repo: root,
+        worktrees: join(this.#stateDir, "worktrees", runtime.status.id),
+        now: () => this.#clock.now().getTime(),
+      });
+    }
+    if (mode === "recipe") {
+      const pathPrefix = (await bundlePrefix(root)) ?? "";
+      return recipeWriter({ base: await defaultBranch(root), pathPrefix });
+    }
+    return disabledWriter;
   }
 
   #expiresAt(deadlineMs: number | undefined): number {
@@ -719,7 +741,10 @@ export class Engine {
     expiresAt: number,
     listed?: readonly ListedCandidate[],
   ): Promise<LookupResult> {
-    return lookup(request, this.#deps(await runtime.lookupStore(), listed), { expiresAt });
+    const store = await runtime.lookupStore();
+    return lookup(request, this.#deps(store, await this.#writerFor(runtime, store), listed), {
+      expiresAt,
+    });
   }
 
   /**

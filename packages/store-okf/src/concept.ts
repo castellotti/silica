@@ -1,17 +1,20 @@
 // One OKF concept file read as Silica facts.
 
 import {
+  claimedText,
+  extractTerms,
   type Fact,
   type FactSpec,
+  factFingerprint,
   formatFactKey,
   isDatetime,
   isPlainObject,
   type MdBlocks,
+  readXSilica,
   type SourceRef,
   type StoreConfig,
   type StoreListing,
   scanMarkdown,
-  validateXSilica,
   type XSilica,
 } from "@silica/core";
 import type { IssueList } from "./issues.ts";
@@ -104,9 +107,12 @@ export function parseConcept(
   if (fm !== undefined) checkTimestamps(fm, file, issues);
   reportDuplicateHeadings(blocks, file, issues);
 
-  const xs = fm === undefined ? undefined : readXSilica(fm, file, issues);
-  // An invalid x-silica block was reported already; do not report a missing listing on top.
-  const invalidBlock = xs === undefined && fm !== undefined && Object.hasOwn(fm, "x-silica");
+  const { xs, storeInvalid } =
+    fm === undefined ? { xs: undefined, storeInvalid: false } : readBlock(fm, file, issues);
+  // An invalid x-silica block or listing was reported already; do not report a missing listing
+  // on top.
+  const invalidBlock =
+    (xs === undefined && fm !== undefined && Object.hasOwn(fm, "x-silica")) || storeInvalid;
   if (!invalidBlock) checkListing(concept, xs, file, config, issues);
   const declared = xs !== undefined && xs.facts.length > 0;
   const specs: FactSpec[] = declared ? xs.facts : [{ id: BODY_FACT_ID, at: { body: true } }];
@@ -223,6 +229,7 @@ function checkFact(
       `${path}.source`,
     );
   }
+  checkPin(fact, path, file, issues);
   if (fact.extract?.kind === "regex" && !config.sources.allowRegexExtractor) {
     issues.warn(
       "fact-extract",
@@ -233,19 +240,55 @@ function checkFact(
   }
 }
 
-function readXSilica(
+/**
+ * Pins that cannot do their job. A pin speaks for a fact only while `pin.fact` equals the fact's
+ * current fingerprint, so a pin without it, or with an old one, can never report `unchanged`; and
+ * a `pinned` fact with no checkable term can only ever become `stale`.
+ */
+function checkPin(fact: Fact, path: string, file: string, issues: IssueList): void {
+  if (fact.state !== "present" || fact.value === undefined) return;
+  if (fact.mode === "pinned" && extractTerms(claimedText(fact.value)).length === 0) {
+    issues.warn(
+      "fact-pin",
+      file,
+      `pinned fact '${fact.id}' has no checkable term (a number, version, name or code span), so once its source changes it can only be reported stale`,
+      `${path}.mode`,
+    );
+  }
+  if (fact.pin === undefined) return;
+  if (fact.pin.fact === undefined) {
+    issues.warn(
+      "fact-pin",
+      file,
+      `the pin of fact '${fact.id}' has no fact fingerprint, so it can never report unchanged: re-pin this fact`,
+      `${path}.pin`,
+    );
+  } else if (fact.source !== undefined && fact.pin.fact !== factFingerprint(fact)) {
+    issues.warn(
+      "fact-pin",
+      file,
+      `the pin of fact '${fact.id}' was made for a different value, source or extractor, so it can never report unchanged: re-pin this fact`,
+      `${path}.pin.fact`,
+    );
+  }
+}
+
+/**
+ * Reads the `x-silica` block, keeping what is valid: one bad fact entry or recipe is an error but
+ * leaves the others served. Only a block that cannot be read at all gives no `xs`.
+ */
+function readBlock(
   fm: Record<string, unknown>,
   file: string,
   issues: IssueList,
-): XSilica | undefined {
-  if (!Object.hasOwn(fm, "x-silica")) return undefined;
-  const result = validateXSilica(fm["x-silica"]);
+): { xs: XSilica | undefined; storeInvalid: boolean } {
+  if (!Object.hasOwn(fm, "x-silica")) return { xs: undefined, storeInvalid: false };
+  const result = readXSilica(fm["x-silica"]);
   for (const w of result.warnings) issues.warn("x-silica", file, w.message, w.path);
-  if (!result.ok) {
-    for (const e of result.errors) issues.error("x-silica", file, e.message, e.path);
-    return undefined;
-  }
-  return result.value;
+  for (const e of result.errors) issues.error("x-silica", file, e.message, e.path);
+  return result.ok
+    ? { xs: result.value, storeInvalid: result.storeInvalid }
+    : { xs: undefined, storeInvalid: false };
 }
 
 /** OKF `sources[]` entries with an id and a resource, by id. Others are tolerated and reported. */

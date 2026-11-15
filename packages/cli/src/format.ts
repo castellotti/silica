@@ -6,9 +6,17 @@ import type {
   DirectoryStatus,
   ListedStore,
   StoreStatus,
+  UncheckedReason,
   VerifyReport,
 } from "@silica/runtime";
 import type { StoreCheck } from "@silica/store-okf";
+
+/** Why a fact was not checked, in the order the report lists the reasons. */
+const UNCHECKED: ReadonlyArray<readonly [UncheckedReason, string]> = [
+  ["placeholder", "the store holds a placeholder"],
+  ["absent", "the fact's place in its concept does not exist"],
+  ["no-mode", "no verification mode"],
+];
 
 export function renderVerify(report: VerifyReport): string {
   const failed = report.facts.filter((f) => !f.ok).length;
@@ -24,6 +32,15 @@ export function renderVerify(report: VerifyReport): string {
       lines.push(`  Source: ${oneLine(verdict.source.resource)}${rev}`);
     }
     lines.push(`  ${oneLine(verdict.detail)}`);
+    if (fact.retried) {
+      lines.push(
+        fact.ok
+          ? "  Passed on a second attempt: the source could not be reached the first time."
+          : verdict.problem === "source-unreachable"
+            ? "  Checked twice: the source could not be reached either time."
+            : "  Checked twice: the source could not be reached the first time.",
+      );
+    }
     if (verdict.liveValue !== undefined) {
       lines.push(`  Live value: ${oneLine(verdict.liveValue)}`);
     }
@@ -34,12 +51,11 @@ export function renderVerify(report: VerifyReport): string {
   if (report.unknown.length > 0) {
     lines.push("", `Not in the store: ${report.unknown.map(oneLine).join(", ")}`);
   }
-  if (report.unchecked.length > 0) {
-    lines.push(
-      "",
-      `Not checked, no verification mode (${report.unchecked.length}): ` +
-        report.unchecked.join(", "),
-    );
+  for (const [reason, text] of UNCHECKED) {
+    const keys = report.unchecked.filter((u) => u.reason === reason).map((u) => u.key);
+    if (keys.length === 0) continue;
+    lines.push("", `Not checked, ${text} (${keys.length}):`);
+    for (const key of keys) lines.push(`  ${oneLine(key)}`);
   }
   return `${lines.join("\n")}\n`;
 }

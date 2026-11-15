@@ -61,7 +61,7 @@ export function factFingerprint(
 }
 
 /** What a fact value claims, as compared with the source: footnotes stripped, normalised. */
-function claimedText(value: string): string {
+export function claimedText(value: string): string {
   return normalise(stripFootnotes(value));
 }
 
@@ -274,8 +274,12 @@ async function check(
   const pin = fact.pin;
   const pinHolds = pin?.fact !== undefined && pin.fact === factPrint;
 
-  // 5. Probe: an unmoved revision means the source has not changed since the pin.
-  if (pin?.rev !== undefined && pinHolds) {
+  // 5. Probe: an unmoved revision means the source has not changed since the pin. For a derived
+  // fact that is a proof only if the fact's own value is the pinned region; a pin on a derived
+  // fact that was edited since (or pinned to other text) falls through to a full comparison.
+  const derived = fact.mode === "derived";
+  const valueIsPinned = pin !== undefined && contentHash(claimed) === pin.sha256;
+  if (pin?.rev !== undefined && pinHolds && (!derived || valueIsPinned)) {
     const probed = await guard(() => fetcher.probe(recipe, ctx));
     step();
     // A failed probe falls through to a full fetch (some hosts refuse cheap requests), unless the
@@ -288,7 +292,9 @@ async function check(
         checkedAt,
         "unchanged",
         undefined,
-        `The source has not changed since it was pinned at revision ${short(pin.rev)}; it was not re-read.`,
+        derived
+          ? `The fact equals the source text it was pinned to, and the source has not moved since revision ${short(pin.rev)}; it was not re-read.`
+          : `The source has not changed since it was pinned at revision ${short(pin.rev)}; it was not re-read.`,
         withRev(base, probed.rev),
       );
     }

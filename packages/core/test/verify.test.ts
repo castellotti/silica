@@ -321,6 +321,34 @@ describe("5. probe", () => {
     expect(fetcher.fetches).toBe(1);
   });
 
+  it("a derived unchanged says the value equals the pinned text, and is a proof", async () => {
+    fetcher.rev = "rev-1";
+    const v = await verify(fact());
+    expect(v.level).toBe("unchanged");
+    expect(v.detail).toContain("equals the source text it was pinned to");
+    expect(v.detail).toContain("has not moved");
+  });
+
+  it("a derived fact whose pin hashes other text is compared, not trusted", async () => {
+    // The pin's fingerprint is current but its region hash is for different text, so an unmoved
+    // revision proves nothing about this value. The source says something else: it must drift.
+    fetcher.rev = "rev-1";
+    const stale = repin(
+      fact({ value: "Requires Node.js 20.", pin: { ...MISMATCHED_PIN, rev: "rev-1" } }),
+    );
+    const v = await verify(stale);
+    expect(v).toMatchObject({ level: "unverified", problem: "drifted", liveValue: REGION });
+    expect(fetcher.probes).toBe(0);
+    expect(fetcher.fetches).toBe(1);
+  });
+
+  it("a derived fact equal to the source but with a mismatched pin is re-derived, not unchanged", async () => {
+    fetcher.rev = "rev-1";
+    const v = await verify(repin(fact({ pin: { ...MISMATCHED_PIN, rev: "rev-1" } })));
+    expect(v).toMatchObject({ level: "re-derived", verified: true });
+    expect(fetcher.fetches).toBe(1);
+  });
+
   it("a pinned fact with an unmoved revision is unchanged", async () => {
     fetcher.rev = "rev-1";
     expect(await verify(repin(fact({ mode: "pinned", value: "Uses port 8787." })))).toMatchObject({

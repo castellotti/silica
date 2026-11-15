@@ -1,9 +1,9 @@
 // Knowing which stores exist (C.14), the parts that need no I/O: which stores a call is about,
 // which listed stores a query may point at, and how the answers of several stores are combined.
 
-import type { Coverage, ListedHint, LookupFact, LookupResult } from "./model.ts";
+import type { Coverage, ListedHint, LookupFact, LookupGap, LookupResult } from "./model.ts";
 import { searchTerms } from "./query.ts";
-import { oneLine, renderListed } from "./render.ts";
+import { oneLine, plural, renderListed } from "./render.ts";
 
 /** Where the stores a call is about came from, strongest first. */
 export type ScopeSource = "argument" | "SILICA_STORE" | "project" | "registry" | "only-store";
@@ -81,6 +81,8 @@ export interface CrossLookupResult {
   stores: Array<{ id: string; revision: string; coverage: Coverage; facts: number }>;
   /** The hits of every store, one store after another by rank, each labelled with its store. */
   facts: Array<LookupFact & { store: string }>;
+  /** The known gaps of every store, in store order, each labelled with its store. */
+  gaps: Array<LookupGap & { store: string }>;
   coverage: Coverage;
   /** Listed stores that match the query, when no searched store had a fact for it. */
   listed?: ListedHint[];
@@ -112,22 +114,25 @@ export function mergeLookups(
       if (fact) facts.push({ ...fact, store: r.store });
     }
   }
-  const answering = sorted.filter((r) => r.facts.length > 0);
+  const gaps = sorted.flatMap((r) => r.gaps.map((g) => ({ ...g, store: r.store })));
+  // A store with only known gaps still has something to say: its summary lists them.
+  const answering = sorted.filter((r) => r.facts.length > 0 || r.gaps.length > 0);
   const coverage: Coverage =
     answering.length === 0 || answering.every((r) => r.coverage === "not-covered")
       ? "not-covered"
       : answering.every((r) => r.coverage === "covered")
         ? "covered"
         : "partial";
-  const hints = facts.length === 0 ? [...listed] : [];
+  const hints = answering.length === 0 ? [...listed] : [];
   const names = sorted.map((r) => oneLine(r.store)).join(", ");
   const count = facts.length;
   const lines = [
-    `Silica searched ${sorted.length} ${sorted.length === 1 ? "store" : "stores"} (${names}): ` +
-      `${count} ${count === 1 ? "fact" : "facts"}, coverage ${coverage}.`,
+    `Silica searched ${plural(sorted.length, "store")} (${names}): ` +
+      `${plural(count, "fact")}, ${gaps.length > 0 ? `${plural(gaps.length, "known gap")}, ` : ""}` +
+      `coverage ${coverage}.`,
   ];
   for (const r of answering) lines.push("", r.summary.trimEnd());
-  if (count === 0) {
+  if (answering.length === 0) {
     lines.push("", "No facts in these stores match the query.");
     // Every store recorded its own gap; one directive is enough to act on.
     const first = sorted.find((r) => r.research);
@@ -147,8 +152,9 @@ export function mergeLookups(
       facts: r.facts.length,
     })),
     facts,
+    gaps,
     coverage,
-    results: sorted.filter((r) => r.facts.length > 0 || r.research),
+    results: sorted.filter((r) => r.facts.length > 0 || r.gaps.length > 0 || r.research),
     summary: `${lines.join("\n")}\n`,
     capabilities,
   };

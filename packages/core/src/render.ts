@@ -40,15 +40,22 @@ export type RenderInput = Omit<LookupResult, "summary" | "capabilities"> & {
   attestExpires?: ReadonlyMap<string, string>;
 };
 
+/** `1 fact`, `2 facts`. */
+export function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
 /** Renders a lookup as plain text. */
 export function renderLookup(input: RenderInput): string {
   const lines: string[] = [];
   const count = input.facts.length;
+  const gaps = input.gaps.length;
   lines.push(
     `Silica store "${input.store}" at ${shortRev(input.storeRevision)}: ` +
-      `${count} ${count === 1 ? "fact" : "facts"}, coverage ${input.coverage}.`,
+      `${plural(count, "fact")}, ${gaps > 0 ? `${plural(gaps, "known gap")}, ` : ""}` +
+      `coverage ${input.coverage}.`,
   );
-  if (count === 0) lines.push("", "No facts in this store match the query.");
+  if (count === 0 && gaps === 0) lines.push("", "No facts in this store match the query.");
   for (const fact of input.facts) {
     const { verdict } = fact;
     lines.push(
@@ -75,6 +82,12 @@ export function renderLookup(input: RenderInput): string {
     );
     if (verdict.missingTerms && verdict.missingTerms.length > 0) {
       lines.push(`  Missing terms: ${verdict.missingTerms.map(oneLine).join(", ")}`);
+    }
+  }
+  if (gaps > 0) {
+    lines.push("", "Known gaps (the store has no value for these):");
+    for (const gap of input.gaps) {
+      lines.push(`  ${labelOf(gap.verdict)} ${oneLine(gap.title)} (${gap.key})`);
     }
   }
   if (input.research) {

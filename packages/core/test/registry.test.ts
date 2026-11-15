@@ -1,6 +1,7 @@
 import {
   type ListedCandidate,
   type LookupFact,
+  type LookupGap,
   type LookupResult,
   matchListed,
   mergeLookups,
@@ -130,6 +131,7 @@ describe("mergeLookups", () => {
       store,
       storeRevision: `rev-${store}`,
       facts: keys.map(fact),
+      gaps: [],
       coverage: keys.length > 0 ? "covered" : "not-covered",
       summary: `section of ${store}\n`,
       capabilities: caps,
@@ -157,6 +159,74 @@ describe("mergeLookups", () => {
     expect(merged.summary).toContain("section of service-b");
     expect(merged.summary).not.toContain("section of service-a");
     expect(merged.summary).toContain("searched 2 stores (service-a, service-b): 1 fact");
+  });
+
+  describe("known gaps", () => {
+    const gap = (key: string): LookupGap => ({
+      key: key as LookupGap["key"],
+      title: key,
+      state: "placeholder",
+      verdict: {
+        level: "unverified",
+        verified: false,
+        problem: "not-covered",
+        detail: "placeholder",
+        checkedAt: "2026-11-13T00:00:00Z",
+        cached: false,
+      },
+    });
+
+    it("collects the gaps of every store, labelled, in store order", () => {
+      const merged = mergeLookups(
+        [
+          result("service-b", ["b#1"], { gaps: [gap("b#g")] }),
+          result("service-a", [], { gaps: [gap("a#g1"), gap("a#g2")] }),
+        ],
+        [],
+        caps,
+      );
+      expect(merged.gaps.map((g) => `${g.store}:${g.key}`)).toEqual([
+        "service-a:a#g1",
+        "service-a:a#g2",
+        "service-b:b#g",
+      ]);
+      expect(merged.summary).toContain("1 fact, 3 known gaps, coverage");
+    });
+
+    it("keeps a store that has only gaps: its section, its result, no 'no facts' line", () => {
+      const merged = mergeLookups(
+        [
+          result("service-a", [], {
+            gaps: [gap("a#g")],
+            research: {
+              needed: true,
+              gapId: "g1",
+              directive: "Look.",
+              submitTool: "silica_submit",
+            },
+          }),
+        ],
+        [],
+        caps,
+      );
+      expect(merged.summary).toContain("section of service-a");
+      expect(merged.summary).not.toContain("No facts in these stores");
+      expect(merged.results.map((r) => r.store)).toEqual(["service-a"]);
+      expect(merged.coverage).toBe("not-covered");
+    });
+
+    it("names listed stores only when no store had a fact or a gap", () => {
+      const hint = {
+        id: "other",
+        title: "Other",
+        access: "none",
+        audience: "public" as const,
+        remote: "https://example.com/other.git",
+      };
+      const withGap = mergeLookups([result("service-a", [], { gaps: [gap("a#g")] })], [hint], caps);
+      expect(withGap.listed).toBeUndefined();
+      expect(mergeLookups([result("service-a", [])], [hint], caps).listed).toEqual([hint]);
+    });
   });
 
   it("combines coverage over the stores that had facts", () => {

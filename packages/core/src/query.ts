@@ -56,12 +56,34 @@ export function stem(word: string): string {
   return w;
 }
 
+// A UTC offset written right after a time: `Z`, `+02:00`, `-0500`. Never `+12` or ` -20`: a sign
+// and two digits after a space are a number in the question (`score 3:45 +12`).
+const OFFSET = "(?:[Zz]|[+-]\\d{2}:\\d{2}|[+-]\\d{4})";
+const CLOCK = "\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?";
+
 /**
- * The terms a gap record keeps for a query: its search terms, deduplicated and sorted, so the
- * wording and word order of a question are not kept and identical gaps collapse.
+ * Moments finer than a day: ISO date-times (`2026-11-14T12:10:00Z`, `2026-11-14 12:10`, and the
+ * compact `20261114T121000Z`), times of day (`12:10`, `9:30:15.5`, `9:30 pm`) and `9am`. A gap
+ * record keeps no time, and the pieces of one (`14t12`, `00z`) are not words worth keeping.
+ */
+const MOMENTS = new RegExp(
+  [
+    `\\b\\d{4}-\\d{2}-\\d{2}[Tt ]${CLOCK}${OFFSET}?`,
+    `\\b\\d{8}[Tt]\\d{4,6}(?:[.,]\\d+)?${OFFSET}?`,
+    `\\b${CLOCK}(?:[ \\t]?[ap]\\.?m\\.?\\b|${OFFSET}(?![\\p{L}\\p{N}]))?`,
+    `\\b\\d{1,2}[ \\t]?[ap]\\.?m\\b\\.?`,
+  ].join("|"),
+  "giu",
+);
+
+/**
+ * The terms a gap record keeps for a query: its search terms without any moment finer than a day,
+ * deduplicated and sorted, so the wording and word order of a question are not kept and identical
+ * gaps collapse. Store search tokenises the whole query and is not affected.
  */
 export function gapTerms(query: string): string[] {
-  return [...new Set(searchTerms(query).slice(0, MAX_QUERY_TERMS))].sort();
+  const text = query.normalize("NFKC").replace(MOMENTS, " ");
+  return [...new Set(searchTerms(text).slice(0, MAX_QUERY_TERMS))].sort();
 }
 
 /** The id of a gap: a hash of the store and its terms. */

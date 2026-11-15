@@ -106,6 +106,10 @@ describe("term check notices drift", () => {
     expect(checkTerms(fact, changed).missing).toContain(term);
   });
 
+  it("a changed number before a slash (km/h)", () => {
+    expect(checkTerms("100 km/h", "1000 km/h").missing).toEqual(["100 km"]);
+  });
+
   it("removed text", () => {
     const changed = source.replace("Push to main; the pipeline deploys to deploy.example.com.", "");
     expect(checkTerms(fact, changed).missing).toEqual(["deploy.example.com"]);
@@ -134,6 +138,19 @@ describe("term check: known misses", () => {
       "service-a requires Node.js 22.19.0.",
       "service-b requires Node.js 22.19.0. See also service-a.",
     );
+    expect(result.missing).toEqual([]); // known miss
+  });
+
+  it("a lone capitalised code after a quantity is not a term (since 1.6)", () => {
+    // `1.6 L B6ZE` is the quantity `1.6 L`; the engine code `B6ZE` is a single capitalised word, so
+    // it is not checked. Recorded because loosening the name rule made it pass.
+    const result = checkTerms("The 1.6 L B6ZE engine.", "The 1.6 L BP engine.");
+    expect(result.missing).toEqual([]); // known miss
+  });
+
+  it("a stray initial in front of a name is dropped, so a different initial passes", () => {
+    // `X Window System` is checked as `Window System`: a leading single capital never starts a name.
+    const result = checkTerms("The X Window System.", "The Y Window System.");
     expect(result.missing).toEqual([]); // known miss
   });
 

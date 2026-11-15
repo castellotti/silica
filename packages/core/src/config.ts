@@ -41,6 +41,11 @@ export interface StoreConfig {
     gate: Gate;
   };
   research: { inline: boolean };
+  /**
+   * Bundle-relative paths Silica never reads: markdown files at or under them are not concepts,
+   * are not checked, and do not count when the bundle is compared with its git commit.
+   */
+  exclude: string[];
 }
 
 export interface StoreEntry {

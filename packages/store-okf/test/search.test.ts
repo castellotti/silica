@@ -76,6 +76,57 @@ describe("ranking", () => {
     expect(idx.search("deployment", 5).map((h) => h.key)).toEqual(["titled#body", "mentions#body"]);
   });
 
+  it("scores a fact with no verification mode at half", () => {
+    const sourced = [
+      "x-silica:",
+      "  v: 1",
+      "  sources: { s: { kind: file, path: a.txt } }",
+      "  facts:",
+      "    - { id: f, at: { body: true }, source: s, mode: derived, extract: { kind: whole } }",
+    ];
+    const body = "Deployment notes about the release train.";
+    const plain = index(["a", ["title: A"], body]).search("deployment release", 1)[0];
+    const checked = index(["a", ["title: A", ...sourced], body]).search("deployment release", 1)[0];
+    expect(plain?.score).toBeGreaterThan(0);
+    expect(plain?.score).toBeCloseTo((checked?.score ?? 0) / 2, 12);
+  });
+
+  it("ranks a fact with a mode above an otherwise identical one without", () => {
+    const sourced = [
+      "x-silica:",
+      "  v: 1",
+      "  sources: { s: { kind: file, path: a.txt } }",
+      "  facts:",
+      "    - { id: f, at: { body: true }, source: s, mode: derived, extract: { kind: whole } }",
+    ];
+    const idx = index(
+      ["a-plain", ["title: Glossary"], "Deployment means releasing."],
+      ["b-checked", ["title: Glossary", ...sourced], "Deployment means releasing."],
+    );
+    expect(idx.search("deployment", 5).map((h) => h.key)).toEqual(["b-checked#f", "a-plain#body"]);
+  });
+
+  it("does not halve the score of a placeholder, so it can be reported as a known gap", () => {
+    const facts = () => [
+      "x-silica:",
+      "  v: 1",
+      "  sources: { s: { kind: file, path: a.txt } }",
+      "  facts:",
+      "    - { id: a, at: { section: Recalls }, source: s, mode: derived, extract: { kind: whole } }",
+      "    - { id: b, at: { section: Recalls } }",
+    ];
+    const body = ["# Recalls", "", "Brake recall."];
+    const filled = index(["c", ["title: Car", ...facts()], ...body]);
+    const hole = index(["c", ["title: Car", ...facts()], "# Recalls", "", "_Not found._"]);
+    const full = filled.search("car recalls", 5);
+    // With a value and no mode, fact b scores half of fact a (same locus, same title)...
+    expect(full[1]?.score).toBeCloseTo((full[0]?.score ?? 0) / 2, 12);
+    // ...as a placeholder it keeps its full score: it is a gap to report, not an unverifiable answer.
+    const placeholder = hole.search("car recalls", 5).find((h) => h.key === "c#b");
+    const sourced = hole.search("car recalls", 5).find((h) => h.key === "c#a");
+    expect(placeholder?.score).toBeGreaterThan((sourced?.score ?? 0) * 0.9);
+  });
+
   it("weights a section heading above the section text", () => {
     const idx = index([
       "service",

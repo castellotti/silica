@@ -1,6 +1,12 @@
+import { factFingerprint } from "@silica/core";
 import { describe, expect, it } from "vitest";
 import { BODY_FACT_ID, parseConcept } from "../src/concept.ts";
 import { brief, concept, defaultConfig, md, newIssues } from "./helpers.ts";
+
+/** The path-and-message errors of a parse, for `toContainEqual`. */
+function errorsOf(raw: ReturnType<typeof parse>["raw"]): string[] {
+  return raw.filter((i) => i.severity === "error").map((i) => `${i.path}: ${i.message}`);
+}
 
 function parse(text: string, config = defaultConfig()) {
   const issues = newIssues();
@@ -345,18 +351,77 @@ describe("facts", () => {
     expect(c.facts.map((f) => f.id)).toEqual([BODY_FACT_ID]);
   });
 
-  it("reports an invalid x-silica block and serves the body instead of its facts", () => {
-    const { c, issues } = parse(
-      concept(
-        [
-          "type: Service",
-          ...XS(["{ id: a, at: { body: true } }", "{ id: a, at: { body: true } }"]),
-        ],
-        "Prose.",
-      ),
-    );
-    expect(issues).toContainEqual(expect.stringMatching(/^error x-silica services\/service-a.md/));
-    expect(c.facts.map((f) => f.id)).toEqual([BODY_FACT_ID]);
+  it("serves the body when the x-silica block cannot be read at all", () => {
+    for (const block of ["x-silica: [1, 2]", "x-silica: { v: 2 }", "x-silica: { facts: [] }"]) {
+      const { c, issues } = parse(concept(["type: Service", block], "Prose."));
+      expect(issues).toContainEqual(
+        expect.stringMatching(/^error x-silica services\/service-a.md/),
+      );
+      expect(c.facts.map((f) => f.id)).toEqual([BODY_FACT_ID]);
+    }
+  });
+
+  describe("one invalid entry does not disable its siblings", () => {
+    const good =
+      "{ id: good, at: { section: Good }, source: s, mode: derived, extract: { kind: whole } }";
+    const sources = ["s: { kind: file, path: a.txt }"];
+    const body = "# Good\n\nValue.\n\n# Bad\n\nOther.";
+
+    it("keeps valid facts and serves an invalid one as an unverifiable fact", () => {
+      // `pinned` needs a pin, so this entry is invalid; its id and locus are still readable.
+      const bad =
+        "{ id: bad, at: { section: Bad }, source: s, mode: pinned, extract: { kind: whole } }";
+      const { c, raw } = parse(concept(["type: Guide", ...XS([good, bad], sources)], body));
+      expect(errorsOf(raw)).toContain("x-silica.facts[1].pin: is required when mode is pinned");
+      expect(c.facts.map((f) => f.id)).toEqual(["good", "bad"]);
+      expect(c.facts[0]).toMatchObject({ mode: "derived", sourceId: "s", state: "present" });
+      expect(c.facts[1]).toMatchObject({ id: "bad", state: "present", value: "\nOther.\n" });
+      expect(c.facts[1]?.mode).toBeUndefined();
+      expect(c.facts[1]?.source).toBeUndefined();
+      expect(c.facts[1]?.sourceId).toBeUndefined();
+      expect(c.facts[1]?.pin).toBeUndefined();
+    });
+
+    it("leaves out an entry whose id or locus is itself invalid", () => {
+      const noLocus = "{ id: nolocus, mode: derived }";
+      const badId = "{ id: BAD_ID, at: { body: true } }";
+      const notMapping = "just-a-string";
+      const { c, issues } = parse(
+        concept(["type: Guide", ...XS([good, noLocus, badId, notMapping], sources)], body),
+      );
+      expect(c.facts.map((f) => f.id)).toEqual(["good"]);
+      expect(issues.filter((i) => i.startsWith("error "))).toHaveLength(3);
+    });
+
+    it("serves facts that cite an invalid source without a recipe", () => {
+      const { c, raw } = parse(
+        concept(["type: Guide", ...XS([good], ["s: { kind: file }"])], body),
+      );
+      expect(errorsOf(raw).join("\n")).toContain("x-silica.sources.s.path");
+      expect(c.facts.map((f) => f.id)).toEqual(["good"]);
+      expect(c.facts[0]?.sourceId).toBe("s");
+      expect(c.facts[0]?.source).toBeUndefined();
+    });
+
+    it("serves the first of two facts with one id and reports the second", () => {
+      const { c, raw } = parse(
+        concept(
+          ["type: Guide", ...XS([good, "{ id: good, at: { section: Bad } }"], sources)],
+          body,
+        ),
+      );
+      expect(errorsOf(raw)).toContain('x-silica.facts[1].id: duplicate fact id "good"');
+      expect(c.facts).toHaveLength(1);
+      expect(c.facts[0]?.at).toEqual({ section: "Good" });
+    });
+
+    it("keeps the facts when the listing in x-silica.store is invalid", () => {
+      const { c, issues } = parse(
+        concept(["type: Guide", ...XS([good], sources), "  store: { id: x }"], body),
+      );
+      expect(issues).toContainEqual(expect.stringMatching(/^error x-silica .*x-silica\.store/));
+      expect(c.facts.map((f) => f.id)).toEqual(["good"]);
+    });
   });
 
   it("passes on x-silica warnings (unknown keys, unknown source ids)", () => {
@@ -466,5 +531,112 @@ describe("facts", () => {
       "warning okf-source services/service-a.md sources[0]",
       "warning okf-source services/service-a.md sources[2].id",
     ]);
+  });
+});
+
+describe("pins that cannot work", () => {
+  const SHA = "a".repeat(64);
+  const sources = ["s: { kind: file, path: a.txt }"];
+  const pinFact = (mode: string, pin: string) =>
+    `{ id: p, at: { section: Port }, source: s, mode: ${mode}, extract: { kind: whole }, pin: ${pin} }`;
+  const doc = (text: string, mode: string, pin: string) =>
+    concept(["type: Guide", ...XS([pinFact(mode, pin)], sources)], "# Port", "", text);
+  const pinWith = (fact?: string) =>
+    `{ sha256: ${SHA}, at: "2026-11-01T00:00:00Z"${fact === undefined ? "" : `, fact: ${fact}`} }`;
+  const pinWarnings = (raw: ReturnType<typeof parse>["raw"]) =>
+    raw.filter((i) => i.rule === "fact-pin").map((i) => `${i.severity} ${i.path}: ${i.message}`);
+
+  /** The fingerprint the fact will have once it is pinned. */
+  function currentFingerprint(text: string, mode: string): string {
+    const bare = parse(doc(text, mode, pinWith())).c.facts[0];
+    const fp = bare === undefined ? undefined : factFingerprint(bare);
+    if (fp === undefined) throw new Error("no fingerprint");
+    return fp;
+  }
+
+  it.each(["pinned", "derived"])("warns about a %s fact whose pin has no fingerprint", (mode) => {
+    const { raw } = parse(doc("Port 8787.", mode, pinWith()));
+    expect(pinWarnings(raw)).toEqual([
+      expect.stringMatching(
+        /^warning x-silica\.facts\[0\]\.pin: the pin of fact 'p' has no fact fingerprint.*re-pin this fact/,
+      ),
+    ]);
+  });
+
+  it("warns when the fingerprint is not the fact's current one", () => {
+    const stale = currentFingerprint("Port 8787.", "pinned");
+    // The same pin on a fact whose value has since been edited.
+    const { raw } = parse(doc("Port 9090.", "pinned", pinWith(JSON.stringify(stale))));
+    expect(pinWarnings(raw)).toEqual([
+      expect.stringMatching(/^warning x-silica\.facts\[0\]\.pin\.fact: .*different value.*re-pin/),
+    ]);
+  });
+
+  it("is quiet when the fingerprint is the fact's current one", () => {
+    for (const mode of ["pinned", "derived"]) {
+      const fp = currentFingerprint("Port 8787.", mode);
+      expect(pinWarnings(parse(doc("Port 8787.", mode, pinWith(JSON.stringify(fp)))).raw)).toEqual(
+        [],
+      );
+    }
+  });
+
+  it("sees a changed recipe or extractor behind a fingerprint", () => {
+    const fp = currentFingerprint("Port 8787.", "pinned");
+    const text = concept(
+      [
+        "type: Guide",
+        ...XS([pinFact("pinned", pinWith(JSON.stringify(fp)))], ["s: { kind: file, path: b.txt }"]),
+      ],
+      "# Port",
+      "",
+      "Port 8787.",
+    );
+    expect(pinWarnings(parse(text).raw)).toHaveLength(1);
+  });
+
+  it("warns about a pinned fact with nothing to check", () => {
+    const fp = currentFingerprint("Works well.", "pinned");
+    const { raw } = parse(doc("Works well.", "pinned", pinWith(JSON.stringify(fp))));
+    expect(pinWarnings(raw)).toEqual([
+      expect.stringMatching(
+        /^warning x-silica\.facts\[0\]\.mode: pinned fact 'p' has no checkable term.*stale/,
+      ),
+    ]);
+  });
+
+  it("does not warn about checkable terms, footnote-only differences or derived facts", () => {
+    const fp = currentFingerprint("Works on port 8787.[^a]\n\n[^a]: note", "pinned");
+    const withNote = doc(
+      "Works on port 8787.[^a]\n\n[^a]: note",
+      "pinned",
+      pinWith(JSON.stringify(fp)),
+    );
+    expect(pinWarnings(parse(withNote).raw)).toEqual([]);
+    // Prose with no terms is fine for a derived fact: it is compared whole.
+    const derived = currentFingerprint("Works well.", "derived");
+    expect(
+      pinWarnings(parse(doc("Works well.", "derived", pinWith(JSON.stringify(derived)))).raw),
+    ).toEqual([]);
+    // Footnote markers do not count as terms.
+    const onlyNote = currentFingerprint("Works well.[^1]\n\n[^1]: 8787", "pinned");
+    const { raw } = parse(
+      doc("Works well.[^1]\n\n[^1]: 8787", "pinned", pinWith(JSON.stringify(onlyNote))),
+    );
+    expect(pinWarnings(raw)).toHaveLength(1);
+  });
+
+  it("is a warning, never an error, and ignores a fact with no value", () => {
+    const { raw } = parse(doc("Port 8787.", "pinned", pinWith()));
+    expect(raw.filter((i) => i.rule === "fact-pin").every((i) => i.severity === "warning")).toBe(
+      true,
+    );
+    const missing = concept(
+      ["type: Guide", ...XS([pinFact("pinned", pinWith())], sources)],
+      "# Other",
+      "",
+      "Port 8787.",
+    );
+    expect(pinWarnings(parse(missing).raw)).toEqual([]);
   });
 });

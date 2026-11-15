@@ -10,6 +10,7 @@ import {
   conceptIdProblem,
   type Fact,
   type FactKey,
+  isPlainObject,
   type StoreConfig,
   type StoreListing,
   validateStoreConfig,
@@ -55,6 +56,8 @@ export interface Snapshot {
   issues: StoreIssue[];
   /** SHA-256 over the paths and contents of every file read. */
   contentHash: string;
+  /** The store config's `exclude`: paths the walk skipped (see {@link isExcluded}). */
+  exclude: string[];
 }
 
 export interface Bundle {
@@ -71,13 +74,22 @@ export interface Bundle {
   contentHash: string;
 }
 
+/** Whether `path` is one of the store config's `exclude` entries or lies under one (whole segments). */
+export function isExcluded(path: string, exclude: readonly string[]): boolean {
+  return exclude.some((e) => path === e || path.startsWith(`${e}/`));
+}
+
 /**
- * Whether the walk reads a bundle-relative path: `.md` files outside dot-directories, and the
- * store config. Used to compare a snapshot with a git tree.
+ * Whether the walk reads a bundle-relative path: `.md` files outside dot-directories and outside
+ * `exclude`, and the store config. Used to compare a snapshot with a git tree.
  */
-export function isBundlePath(path: string): boolean {
+export function isBundlePath(path: string, exclude: readonly string[] = []): boolean {
   if (path === STORE_CONFIG_FILE) return true;
-  return path.endsWith(".md") && !path.split("/").some((s) => s.startsWith("."));
+  return (
+    path.endsWith(".md") &&
+    !path.split("/").some((s) => s.startsWith(".")) &&
+    !isExcluded(path, exclude)
+  );
 }
 
 /** Reads a bundle: {@link readSnapshot}, then {@link buildBundle}. */
@@ -99,12 +111,19 @@ export async function readSnapshot(
 ): Promise<Snapshot> {
   const issues = new IssueList();
   const files: SnapshotFile[] = [];
+  let exclude: string[] = [];
 
   // O_NOFOLLOW guards only the file itself; a linked `.silica` directory is refused here.
   const dir = await lstat(join(root, ".silica")).catch(() => undefined);
   if (dir?.isDirectory()) {
     const bytes = await readBytes(root, STORE_CONFIG_FILE, limits, issues, true);
-    if (bytes !== undefined) files.push({ file: STORE_CONFIG_FILE, bytes });
+    if (bytes !== undefined) {
+      const config: SnapshotFile = { file: STORE_CONFIG_FILE, bytes };
+      files.push(config);
+      // Read here only for `exclude`, so the walk can skip those paths; buildBundle reports
+      // whatever is wrong with the config.
+      exclude = excludeOf(decode(config, new IssueList()));
+    }
   } else if (dir !== undefined) {
     issues.error(
       "store-config",
@@ -113,7 +132,7 @@ export async function readSnapshot(
     );
   }
   // Read in batches; each read reports into its own list so files and issues keep path order.
-  const paths = await walk(root, limits, issues);
+  const paths = await walk(root, limits, issues, exclude);
   for (let i = 0; i < paths.length; i += READ_BATCH) {
     const batch = await Promise.all(
       paths.slice(i, i + READ_BATCH).map(async (file) => {
@@ -131,7 +150,7 @@ export async function readSnapshot(
   for (const { file, bytes } of files) {
     hash.update(`${file}\0${createHash("sha256").update(bytes).digest("hex")}\n`);
   }
-  return { files, issues: issues.issues, contentHash: hash.digest("hex") };
+  return { files, issues: issues.issues, contentHash: hash.digest("hex"), exclude };
 }
 
 /**
@@ -225,6 +244,19 @@ function defaultConfig(): StoreConfig {
   return defaults.value;
 }
 
+/**
+ * The `exclude` of a store config, read on its own: one error elsewhere in the config must not
+ * make Silica read what the store asked it to skip. An invalid `exclude` is ignored (and reported
+ * by `buildBundle`, with the rest of the config's errors).
+ */
+function excludeOf(text: string | undefined): string[] {
+  if (text === undefined) return [];
+  const parsed = parseYaml(text);
+  if (!parsed.ok || !isPlainObject(parsed.value) || !("exclude" in parsed.value)) return [];
+  const result = validateStoreConfig({ exclude: parsed.value.exclude });
+  return result.ok ? result.value.exclude : [];
+}
+
 /** The validated store config; the defaults when it is missing or invalid. */
 function readConfig(text: string | undefined, issues: IssueList): StoreConfig {
   if (text === undefined) return defaultConfig();
@@ -251,7 +283,12 @@ function readConfig(text: string | undefined, issues: IssueList): StoreConfig {
 }
 
 /** Bundle-relative paths of the markdown files, sorted. */
-async function walk(root: string, limits: BundleLimits, issues: IssueList): Promise<string[]> {
+async function walk(
+  root: string,
+  limits: BundleLimits,
+  issues: IssueList,
+  exclude: readonly string[],
+): Promise<string[]> {
   const files: string[] = [];
   const pending: Array<{ dir: string; depth: number }> = [{ dir: "", depth: 0 }];
   while (pending.length > 0) {
@@ -266,6 +303,7 @@ async function walk(root: string, limits: BundleLimits, issues: IssueList): Prom
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const rel = dir === "" ? entry.name : `${dir}/${entry.name}`;
+      if (isExcluded(rel, exclude)) continue;
       const markdown = entry.name.endsWith(".md");
       if (entry.isSymbolicLink()) {
         if (markdown) issues.warn("file", rel, "symbolic links are not followed");

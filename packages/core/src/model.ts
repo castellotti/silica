@@ -170,6 +170,18 @@ export interface LookupFact {
   storeUpdate?: StoreUpdate;
 }
 
+/**
+ * A fact among the top hits of a lookup that has no value in the store (its place holds the
+ * placeholder, or does not exist). It is not an answer and takes no answer slot; it tells the
+ * caller what the store knows it lacks.
+ */
+export interface LookupGap {
+  key: FactKey;
+  title: string;
+  state: Exclude<LocusState, "present">;
+  verdict: Verdict;
+}
+
 /** Whether a lookup's facts are checked: see `coverageOf` in the pipeline. */
 export type Coverage = "covered" | "partial" | "not-covered";
 
@@ -190,7 +202,10 @@ export interface ListedHint {
 export interface LookupResult {
   store: string;
   storeRevision: string;
+  /** Answers: facts with a value, best first, at most `limit`. */
   facts: LookupFact[];
+  /** Known gaps among the top `limit` hits, in rank order. */
+  gaps: LookupGap[];
   coverage: Coverage;
   /** Listed stores that match the query, when no available store had a fact for it. */
   listed?: ListedHint[];

@@ -18,20 +18,21 @@ import { FACT_MODES, LEVELS, PROBLEMS, VERIFIED_LEVELS } from "../model.ts";
 import {
   bool,
   branchName,
-  type Ctx,
+  Ctx,
   datetime,
   describe,
   enumOf,
   hasControlChar,
+  type Issue,
   intIn,
   isOneOf,
+  isPlainObject,
   join,
   knownKeys,
   listOf,
   matching,
   obj,
   opt,
-  reportDuplicates,
   req,
   run,
   section,
@@ -412,7 +413,24 @@ export function checkStoreListing(ctx: Ctx, v: unknown, path: string): StoreList
   return out;
 }
 
+/**
+ * Checks an `x-silica` block as a whole: undefined when anything in it is invalid. Config and
+ * test code use this; the store reader uses `readXSilica`, which keeps what is valid.
+ */
 export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | undefined {
+  const before = ctx.errors.length;
+  const xs = readBlock(ctx, v, path);
+  return ctx.errors.length > before ? undefined : xs;
+}
+
+/**
+ * Reads an `x-silica` block, keeping every part that is valid. One bad fact entry or source recipe
+ * is reported and left out; it does not take its siblings with it. A fact entry whose `id` and `at`
+ * are valid but whose other keys are not is kept as a fact with no mode, source or pin, so it is
+ * served as unverified. Undefined only when the block cannot be read at all (not a mapping, or an
+ * unsupported `v`). Duplicate fact ids: the first is kept, later ones are errors.
+ */
+function readBlock(ctx: Ctx, v: unknown, path: string): XSilica | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
   const version = req(ctx, o, "v", path, intIn({ min: 1 }));
@@ -424,7 +442,6 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
     );
   }
   knownKeys(ctx, o, path, ["v", "sources", "facts", "store"]);
-  const errorsBefore = ctx.errors.length;
 
   const sources: Record<string, SourceRecipe> = {};
   const sp = join(path, "sources");
@@ -441,29 +458,70 @@ export function checkXSilica(ctx: Ctx, v: unknown, path: string): XSilica | unde
     if (checked !== undefined) sources[id] = checked;
   }
 
-  const facts = opt(ctx, o, "facts", path, listOf(checkFactSpec), []);
-  const store = opt(ctx, o, "store", path, checkStoreListing);
-  if (ctx.errors.length > errorsBefore) return undefined;
-
   const fp = join(path, "facts");
-  reportDuplicates(ctx, facts.value, fp, "id", "fact id");
-  facts.value.forEach((fact, i) => {
-    if (fact.source !== undefined && !Object.hasOwn(sources, fact.source)) {
+  const facts: FactSpec[] = [];
+  const seen = new Set<string>();
+  const entries = o.facts === undefined ? [] : Array.isArray(o.facts) ? o.facts : undefined;
+  if (entries === undefined) ctx.error(fp, `expected a list, got ${describe(o.facts)}`);
+  (entries ?? []).forEach((entry: unknown, i) => {
+    const p = join(fp, i);
+    const spec = checkFactSpec(ctx, entry, p) ?? readableFact(entry);
+    if (spec === undefined) return;
+    if (seen.has(spec.id)) {
+      ctx.error(join(p, "id"), `duplicate fact id ${JSON.stringify(spec.id)}`);
+      return;
+    }
+    seen.add(spec.id);
+    facts.push(spec);
+    if (spec.source !== undefined && !Object.hasOwn(sources, spec.source)) {
       ctx.warn(
-        join(fp, i, "source"),
-        `no recipe for source ${JSON.stringify(fact.source)} under sources`,
+        join(p, "source"),
+        `no recipe for source ${JSON.stringify(spec.source)} under sources`,
       );
     }
   });
-  if (ctx.errors.length > errorsBefore) return undefined;
-  const out: XSilica = { v: XSILICA_VERSION, sources, facts: facts.value };
+
+  const store = opt(ctx, o, "store", path, checkStoreListing);
+  const out: XSilica = { v: XSILICA_VERSION, sources, facts };
   if (store.value !== undefined) out.store = store.value;
   return out;
+}
+
+/** The `id` and `at` of an invalid fact entry, when both are valid on their own. */
+function readableFact(entry: unknown): FactSpec | undefined {
+  const probe = new Ctx();
+  const o = obj(probe, entry, "");
+  if (!o) return undefined;
+  const id = req(probe, o, "id", "", matching(FACT_ID_PATTERN, FACT_ID_HINT));
+  const at = req(probe, o, "at", "", checkLocus);
+  return probe.errors.length > 0 || id === undefined || at === undefined ? undefined : { id, at };
 }
 
 /** Validates an `x-silica` block. The path prefix defaults to `x-silica`. */
 export function validateXSilica(value: unknown, path = "x-silica"): Validation<XSilica> {
   return run(value, path, checkXSilica);
+}
+
+/** What `readXSilica` found: the usable part of a block, and everything wrong with the rest. */
+export type XSilicaReading =
+  | {
+      ok: true;
+      value: XSilica;
+      /** The block names a `store` listing that was invalid, so `value.store` is absent. */
+      storeInvalid: boolean;
+      errors: Issue[];
+      warnings: Issue[];
+    }
+  | { ok: false; errors: Issue[]; warnings: Issue[] };
+
+/** Reads an `x-silica` block leniently (see `readBlock`). Errors do not make it unusable. */
+export function readXSilica(value: unknown, path = "x-silica"): XSilicaReading {
+  const ctx = new Ctx();
+  const xs = readBlock(ctx, value, path);
+  const common = { errors: ctx.errors, warnings: ctx.warnings };
+  if (xs === undefined) return { ok: false, ...common };
+  const storeInvalid = isPlainObject(value) && value.store !== undefined && xs.store === undefined;
+  return { ok: true, value: xs, storeInvalid, ...common };
 }
 
 export function checkVerdict(ctx: Ctx, v: unknown, path: string): Verdict | undefined {

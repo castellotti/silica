@@ -60,6 +60,8 @@ export interface EngineOptions extends LoadedConfig {
    * repositories. For tests.
    */
   allowLocalRemotes?: boolean;
+  /** Waits for `ms` milliseconds; replaced in tests of the retry in {@link Engine.verify}. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -136,6 +138,11 @@ export interface CheckedFact {
   ok: boolean;
   /** For an attested fact: when its attestation expires. */
   attestExpires?: string;
+  /**
+   * The source could not be reached the first time, so the fact was checked once more after a
+   * short wait; `verdict` and `ok` are those of the second attempt.
+   */
+  retried?: true;
 }
 
 export interface VerifyReport {
@@ -146,9 +153,30 @@ export interface VerifyReport {
   facts: CheckedFact[];
   /** Requested keys the store does not have. */
   unknown: string[];
-  /** With `all`: facts that name no verification mode, so there is nothing to check. */
-  unchecked: string[];
+  /** With `all`: facts that name no verification mode, so there is nothing to check, and why. */
+  unchecked: UncheckedFact[];
 }
+
+/** Why a fact was not checked: its locus holds the placeholder, does not exist, or it has no mode. */
+export type UncheckedReason = "placeholder" | "absent" | "no-mode";
+
+export interface UncheckedFact {
+  key: string;
+  reason: UncheckedReason;
+}
+
+/** Why a fact with no mode is not checked: what its locus holds comes first. */
+function uncheckedReason(fact: Fact): UncheckedReason {
+  return fact.state === "present" ? "no-mode" : fact.state;
+}
+
+/**
+ * How long `verify` waits after a fact's source was unreachable before it tries that fact once
+ * more. A short outage or a rate limit often clears by then; a longer one is for the next run.
+ */
+export const VERIFY_RETRY_DELAY_MS = 2000;
+
+const SYSTEM_SLEEP = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** Facts one `verify` call checks at the same time. */
 const VERIFY_CONCURRENCY = 8;
@@ -394,6 +422,7 @@ export class Engine {
   readonly #defaults: ScopeDefaults;
   readonly #stateDir: string;
   readonly #allowLocalRemotes: boolean;
+  readonly #sleep: (ms: number) => Promise<void>;
   readonly #timers: NodeJS.Timeout[] = [];
   /** State writes of lookups that have already answered. */
   readonly #writes = new Set<Promise<void>>();
@@ -407,6 +436,7 @@ export class Engine {
     this.#defaults = options.defaults ?? {};
     this.#stateDir = options.stateDir;
     this.#allowLocalRemotes = options.allowLocalRemotes ?? false;
+    this.#sleep = options.sleep ?? SYSTEM_SLEEP;
     this.state = new FileStateStore({ dir: options.stateDir });
     const settings = options.fetchers ?? {};
     const egress = options.config.egress?.allow;
@@ -747,10 +777,12 @@ export class Engine {
     const byKey = new Map(all.map((f) => [f.key as string, f]));
     let facts: Fact[];
     const unknown: string[] = [];
-    const unchecked: string[] = [];
+    const unchecked: UncheckedFact[] = [];
     if (request.facts === "all") {
       facts = all.filter((f) => f.mode !== undefined);
-      for (const f of all) if (f.mode === undefined) unchecked.push(f.key);
+      for (const f of all) {
+        if (f.mode === undefined) unchecked.push({ key: f.key, reason: uncheckedReason(f) });
+      }
     } else {
       facts = [];
       for (const key of new Set(request.facts)) {
@@ -771,12 +803,25 @@ export class Engine {
       parseYaml: yamlForExtract,
     };
     const limit = request.deadlineMs ?? this.config.deadlineMs;
-    const checked = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
-      const deadline = { expiresAt: this.#clock.now().getTime() + limit };
+    const check = async (fact: Fact, deadline: { expiresAt: number }): Promise<CheckedFact> => {
       const verdict = await verifyFact(fact, deps, deadline);
       const out: CheckedFact = { key: fact.key, title: fact.title, verdict, ok: isSound(verdict) };
       if (fact.attest) out.attestExpires = fact.attest.expires;
       return out;
+    };
+    const attempts = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
+      const deadline = { expiresAt: this.#clock.now().getTime() + limit };
+      const first = await check(fact, deadline);
+      return { fact, deadline, first, failedAt: this.#clock.now().getTime() };
+    });
+    // Facts whose source could not be reached get one more try after the rest of the run, at least
+    // VERIFY_RETRY_DELAY_MS after they failed and only within the time they had to begin with.
+    const checked = await mapLimited(attempts, VERIFY_CONCURRENCY, async (a) => {
+      if (a.first.verdict.problem !== "source-unreachable") return a.first;
+      const wait = Math.max(0, VERIFY_RETRY_DELAY_MS - (this.#clock.now().getTime() - a.failedAt));
+      if (this.#clock.now().getTime() + wait >= a.deadline.expiresAt) return a.first;
+      await this.#sleep(wait);
+      return { ...(await check(a.fact, a.deadline)), retried: true as const };
     });
     return {
       store: store.adapter.id,

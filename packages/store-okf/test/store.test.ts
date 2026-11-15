@@ -110,6 +110,41 @@ describe("revision in git", () => {
     expect(await keys(store, "beta")).toEqual(["drafts/b#body"]);
   });
 
+  it("is the HEAD commit when the only tracked files outside the bundle are excluded", async () => {
+    const root = await tempBundle({
+      ".silica/config.yaml": "exclude: [tools]\n",
+      "a.md": A,
+      "tools/notes.md": "not a concept\n",
+      "tools/deep/more.md": "not a concept either\n",
+    });
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "init");
+    const store = new OkfStore({ id: "s", root });
+    const head = git(root, "rev-parse", "HEAD");
+    expect(await store.revision()).toBe(head);
+    expect(await keys(store, "concept")).toEqual([]);
+    // An edit to an excluded file is not a change to the bundle.
+    await writeFile(join(root, "tools/notes.md"), "edited\n");
+    expect(await store.revision()).toBe(head);
+    // An edit outside it is.
+    await writeFile(join(root, "a.md"), B);
+    expect(await store.revision()).toMatch(new RegExp(`^${head}\\+[0-9a-f]{64}$`));
+  });
+
+  it("without exclude, the same tracked files would not match HEAD", async () => {
+    const root = await tempBundle({
+      "a.md": A,
+      "tools/notes.md": "not a concept\n",
+    });
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "init");
+    await writeFile(join(root, "tools/notes.md"), "edited\n");
+    const head = git(root, "rev-parse", "HEAD");
+    expect(await new OkfStore({ id: "s", root }).revision()).toMatch(new RegExp(`^${head}\\+`));
+  });
+
   it("compares the bytes read with HEAD, not with what the index claims", async () => {
     const { root, store } = await repo();
     const head = git(root, "rev-parse", "HEAD");

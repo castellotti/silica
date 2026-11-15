@@ -10,6 +10,7 @@ import {
   Engine,
   loadDeploymentConfig,
   refreshDelay,
+  VERIFY_RETRY_DELAY_MS,
 } from "../src/index.ts";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-okf");
@@ -32,7 +33,12 @@ function clock(ms = NOW) {
 
 /** A copy of the fixture store and a deployment file for it; returns the engine. */
 async function deploy(
-  options: { config?: string; clockMs?: number; edit?: (store: string) => Promise<void> } = {},
+  options: {
+    config?: string;
+    clockMs?: number;
+    edit?: (store: string) => Promise<void>;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): Promise<{ engine: Engine; store: string; state: string }> {
   root = await mkdtemp(join(tmpdir(), "silica-engine-"));
   const store = join(root, "store");
@@ -46,6 +52,7 @@ async function deploy(
   const engine = await Engine.start({
     ...loaded,
     clock: clock(options.clockMs),
+    ...(options.sleep ? { sleep: options.sleep } : {}),
     fetchers: {
       resolve: async () => {
         throw new Error("no network in tests");
@@ -84,6 +91,23 @@ describe("engine lookups over the fixture store", () => {
       "[ATTESTED until 2027-11-01T10:00:00Z] service-b (services/service-b#retention)",
     );
     expect(b.capabilities).toEqual({ llm: false, write: "disabled" });
+    // The concept body cites its source as a footnote; the answer carries no marker or definition.
+    expect(fact(b, "services/service-b#rate-limit").value).not.toContain("[^");
+    expect(b.summary).not.toContain("[^");
+    expect(b.summary).not.toContain("service-b limits");
+  });
+
+  it("lists a placeholder as a known gap and fills its slot with a fact that has a value", async () => {
+    const { engine } = await deploy();
+    const result = await engine.lookup({ query: "service-b owner", limit: 1 });
+    expect(result.facts).toHaveLength(1);
+    expect(result.facts[0]?.value.trim()).not.toBe("");
+    expect(result.gaps.map((g) => g.key)).toEqual(["services/service-b#owner"]);
+    expect(result.research?.needed).toBe(true);
+    expect(result.summary).toContain(
+      "Known gaps (the store has no value for these):\n" +
+        "  [UNVERIFIED: not in the store] service-b (services/service-b#owner)\n",
+    );
   });
 
   it("reports drift with the live value, without writing or recording a gap", async () => {
@@ -400,10 +424,113 @@ describe("verify", () => {
     ]);
     expect(report.facts[4]?.attestExpires).toBe("2027-11-01T10:00:00Z");
     expect(report.unchecked).toEqual([
-      "glossary/deployments#body",
-      "guides/onboarding#body",
-      "services/service-b#owner",
+      { key: "glossary/deployments#body", reason: "no-mode" },
+      { key: "guides/onboarding#body", reason: "no-mode" },
+      { key: "services/service-b#owner", reason: "placeholder" },
     ]);
+  });
+
+  it("says a fact whose locus does not exist is absent, not just unchecked", async () => {
+    const { engine } = await deploy({
+      edit: (s) =>
+        replace(
+          join(s, "services/service-b.md"),
+          "      at: { section: Owner }\n",
+          "      at: { section: Owner }\n    - id: gone\n      at: { section: Gone }\n",
+        ),
+    });
+    const report = await engine.verify({ facts: "all" });
+    expect(report.unchecked).toContainEqual({ key: "services/service-b#gone", reason: "absent" });
+    expect(report.unchecked).toContainEqual({
+      key: "services/service-b#owner",
+      reason: "placeholder",
+    });
+    expect(report.ok).toBe(true);
+  });
+
+  describe("retrying an unreachable source", () => {
+    const snapshot = (store: string) => join(store, "snapshots/service-a/config.json");
+    /** The only fact whose source is the config snapshot. */
+    const PORT = ["services/service-a#port"];
+
+    it("checks facts whose source was unreachable once more, no sooner than two seconds later", async () => {
+      const waits: number[] = [];
+      let saved = "";
+      let restore = async () => {};
+      const { engine, store } = await deploy({
+        sleep: async (ms) => {
+          waits.push(ms);
+          await restore();
+        },
+        edit: async (s) => {
+          saved = await readFile(snapshot(s), "utf8");
+          await rm(snapshot(s));
+        },
+      });
+      restore = () => writeFile(snapshot(store), saved);
+      const report = await engine.verify({ facts: "all" });
+      const byKey = new Map(report.facts.map((f) => [f.key, f]));
+      expect(byKey.get("services/service-a#port")).toMatchObject({ ok: true, retried: true });
+      // Facts that read other sources were not touched.
+      expect(report.facts.filter((f) => f.retried)).toHaveLength(1);
+      expect(report.ok).toBe(true);
+      expect(waits).toHaveLength(1);
+      // The engine clock does not move in this test, so the whole delay is left to wait.
+      for (const ms of waits) expect(ms).toBe(VERIFY_RETRY_DELAY_MS);
+      expect(VERIFY_RETRY_DELAY_MS).toBeGreaterThanOrEqual(2000);
+    });
+
+    it("keeps the second verdict when the source is still unreachable, and marks it", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({
+        sleep: async (ms) => void waits.push(ms),
+        edit: (s) => rm(snapshot(s)),
+      });
+      const report = await engine.verify({ facts: PORT });
+      expect(report.ok).toBe(false);
+      for (const f of report.facts) {
+        expect(f).toMatchObject({ ok: false, retried: true });
+        expect(f.verdict.problem).toBe("source-unreachable");
+      }
+      expect(waits).toHaveLength(1);
+    });
+
+    it("does not retry any other failure", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({
+        sleep: async (ms) => void waits.push(ms),
+        edit: (s) => replace(snapshot(s), "8787", "9090"),
+      });
+      const report = await engine.verify({ facts: "all" });
+      expect(report.facts.find((f) => f.key === "services/service-a#port")).toMatchObject({
+        ok: false,
+        verdict: { problem: "drifted" },
+      });
+      expect(report.facts.some((f) => f.retried)).toBe(false);
+      expect(waits).toEqual([]);
+    });
+
+    it("skips the retry when the fact's own time limit would pass first", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({
+        sleep: async (ms) => void waits.push(ms),
+        edit: (s) => rm(snapshot(s)),
+      });
+      const report = await engine.verify({ facts: PORT, deadlineMs: 1500 });
+      for (const f of report.facts) {
+        expect(f.verdict.problem).toBe("source-unreachable");
+        expect(f.retried).toBeUndefined();
+      }
+      expect(waits).toEqual([]);
+    });
+
+    it("does not retry a verify that found nothing wrong", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({ sleep: async (ms) => void waits.push(ms) });
+      const report = await engine.verify({ facts: "all" });
+      expect(report.ok).toBe(true);
+      expect(waits).toEqual([]);
+    });
   });
 
   it("fails on drift, an expired attestation, a fact without a source and an unknown key", async () => {

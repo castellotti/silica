@@ -115,10 +115,31 @@ export function checkAllowRule(ctx: Ctx, v: unknown, path: string): AllowRule | 
   }
 }
 
+/**
+ * One `exclude` entry: a relative path of whole segments. A single trailing `/` is allowed and
+ * dropped. Dot-segments are refused: dot-directories are never read, and `.silica/config.yaml`
+ * can never be excluded.
+ */
+function checkExcludePath(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const given = checkRelativePath(ctx, v, path);
+  if (given === undefined) return undefined;
+  const entry = given.endsWith("/") ? given.slice(0, -1) : given;
+  const segments = entry.split("/");
+  if (segments.some((seg) => seg === ""))
+    return ctx.error(path, "must not be empty or contain '//'");
+  if (segments.some((seg) => seg.startsWith("."))) {
+    return ctx.error(
+      path,
+      "must not contain a segment starting with '.' (such paths are never read)",
+    );
+  }
+  return entry;
+}
+
 function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | undefined {
   const o = v === null ? {} : section(ctx, v, path);
   if (!o) return undefined;
-  strictKeys(ctx, o, path, ["format", "role", "title", "sources", "write", "research"]);
+  strictKeys(ctx, o, path, ["format", "role", "title", "sources", "write", "research", "exclude"]);
   const before = ctx.errors.length;
 
   const format = opt(ctx, o, "format", path, enumOf(["okf", "obsidian"]), "okf");
@@ -172,8 +193,17 @@ function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | und
     research = { inline: opt(ctx, ro, "inline", rp, bool, true).value };
   }
 
+  const exclude = opt(ctx, o, "exclude", path, listOf(checkExcludePath), []);
+
   if (ctx.errors.length > before || !sources || !write || !research) return undefined;
-  const out: StoreConfig = { format: format.value, role: role.value, sources, write, research };
+  const out: StoreConfig = {
+    format: format.value,
+    role: role.value,
+    sources,
+    write,
+    research,
+    exclude: exclude.value,
+  };
   if (title.value !== undefined) out.title = title.value;
   return out;
 }

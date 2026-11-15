@@ -210,7 +210,13 @@ describe("verify", () => {
     expect(result.code).toBe(EXIT.ok);
     expect(result.out).toContain("5 facts checked, 0 not verified or attested.");
     expect(result.out).toContain("[ATTESTED until 2099-01-01T00:00:00Z]");
-    expect(result.out).toContain("Not checked, no verification mode (3):");
+    expect(result.out).toContain(
+      "\nNot checked, the store holds a placeholder (1):\n  services/service-b#owner\n",
+    );
+    expect(result.out).toContain(
+      "\nNot checked, no verification mode (2):\n  glossary/deployments#body\n  guides/onboarding#body\n",
+    );
+    expect(result.out).not.toContain("does not exist");
   });
 
   it("exits 1 on drift and shows the live value", async () => {

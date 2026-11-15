@@ -31,6 +31,7 @@ describe("store config", () => {
     },
     write: { attribution: "none", automerge: "derived-only", gate: "manual" },
     research: { inline: true },
+    exclude: [],
   };
 
   it("applies privacy-preserving defaults to an empty file", () => {
@@ -60,12 +61,14 @@ describe("store config", () => {
         gate: "manual",
       },
       research: { inline: true },
+      exclude: ["tools"],
     });
     expect(result).toEqual({
       ok: true,
       warnings: [],
       value: {
         ...defaults,
+        exclude: ["tools"],
         title: "Example knowledge store",
         sources: {
           ...defaults.sources,
@@ -77,6 +80,45 @@ describe("store config", () => {
         write: { ...defaults.write, mode: "bot", confirm: "never" },
       },
     });
+  });
+
+  describe("exclude", () => {
+    it.each([
+      [["tools"], ["tools"]],
+      [["tools/"], ["tools"]],
+      [
+        ["a/b", "drafts/old"],
+        ["a/b", "drafts/old"],
+      ],
+      [[], []],
+    ])("accepts %j", (exclude, expected) => {
+      const result = validateStoreConfig({ exclude });
+      expect(result.ok && result.value.exclude).toEqual(expected);
+    });
+
+    it.each([
+      ["/tools", "must be relative"],
+      ["C:/tools", "must be relative"],
+      ["../tools", "must not contain '..'"],
+      ["a/../b", "must not contain '..'"],
+      ["a\\b", "must use '/'"],
+      ["a//b", "must not be empty"],
+      ["", "must not be empty"],
+      ["/", "must be relative"],
+      [".silica", "starting with '.'"],
+      [".silica/config.yaml", "starting with '.'"],
+      ["a/.hidden", "starting with '.'"],
+      [".", "starting with '.'"],
+    ])("rejects %j", (entry, text) => {
+      expectError(validateStoreConfig({ exclude: [entry] }), "exclude[0]", text);
+    });
+
+    it.each([["tools"], [{ a: 1 }], [[1]]])(
+      "rejects a value that is not a list of strings: %j",
+      (v) => {
+        expect(validateStoreConfig({ exclude: v }).ok).toBe(false);
+      },
+    );
   });
 
   it("accepts a directory store", () => {

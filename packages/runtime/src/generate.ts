@@ -361,6 +361,7 @@ function conceptOf(
   const skipped: Skipped[] = [];
   const proposed: ProposedFact[] = source.facts.map(declared);
   let scanTitle: string | undefined;
+  const by = request.generator ?? "silica";
   const location = recipe.kind === "http" ? new URL(recipe.url).pathname : resourceOf(recipe);
   for (const name of source.scanners ?? [scannerForFile(location)]) {
     const scanned =
@@ -489,7 +490,7 @@ function conceptOf(
           }
         : {}),
       stamp: {
-        by: request.generator ?? "silica",
+        by,
         at: wholeSeconds(now),
         verified: true,
         ...(makes ? { generated: true } : {}),
@@ -534,7 +535,7 @@ function conceptOf(
           extract: old.extract,
         },
         value: PLACEHOLDER,
-        stamp: { by: request.generator ?? "silica", at: wholeSeconds(now) },
+        stamp: { by, at: wholeSeconds(now) },
       },
       result,
     });

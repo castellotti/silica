@@ -207,7 +207,7 @@ function checkSource(ctx: Ctx, v: unknown, path: string): GenerateSource | undef
   if (many && facts.value.length > 0) {
     return ctx.error(`${path}.facts`, "declared facts are for one file, not a glob");
   }
-  if (codeblocks.value !== undefined && (names ?? ["markdown"]).includes("markdown") === false) {
+  if (codeblocks.value !== undefined && !(names ?? ["markdown"]).includes("markdown")) {
     return ctx.error(`${path}.codeblocks`, "applies to the markdown scanner only");
   }
   return {

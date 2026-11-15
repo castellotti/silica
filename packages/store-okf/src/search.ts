@@ -19,6 +19,9 @@ const B = 0.75;
 /** Weight of query terms added by alias expansion, relative to the terms the caller typed. */
 const EXPANSION_WEIGHT = 0.5;
 
+/** A fact with no verification mode cannot be checked, so it ranks at half the score it earns. */
+const UNVERIFIABLE_FACTOR = 0.5;
+
 /** Field weights: a term in a concept title counts three times as much as one in a fact value. */
 const WEIGHTS = { title: 3, aliases: 3, heading: 2, tags: 2, description: 1, value: 1 } as const;
 
@@ -28,6 +31,8 @@ interface Doc {
   tf: Map<string, number>;
   /** Weighted length. */
   length: number;
+  /** Multiplies the score: 1, or {@link UNVERIFIABLE_FACTOR} for a fact with no mode. */
+  factor: number;
 }
 
 interface Alias {
@@ -71,7 +76,7 @@ export class SearchIndex {
           [heading, WEIGHTS.heading],
           [fact.value === undefined ? "" : normalise(stripFootnotes(fact.value)), WEIGHTS.value],
         ]);
-        this.#add(fact.key, shared, own);
+        this.#add(fact.key, shared, own, fact.mode === undefined ? UNVERIFIABLE_FACTOR : 1);
       }
     }
     const total = this.#docs.reduce((sum, d) => sum + d.length, 0);
@@ -82,11 +87,11 @@ export class SearchIndex {
     return this.#docs.length;
   }
 
-  #add(key: FactKey, shared: Weighted, own: Weighted): void {
+  #add(key: FactKey, shared: Weighted, own: Weighted, factor: number): void {
     const tf = new Map(shared.tf);
     for (const [t, w] of own.tf) tf.set(t, (tf.get(t) ?? 0) + w);
     for (const t of tf.keys()) this.#df.set(t, (this.#df.get(t) ?? 0) + 1);
-    this.#docs.push({ key, tf, length: shared.length + own.length });
+    this.#docs.push({ key, tf, length: shared.length + own.length, factor });
   }
 
   /** Query terms with their weights: the caller's terms, plus alias expansions at a lower weight. */
@@ -124,7 +129,7 @@ export class SearchIndex {
         if (tf === undefined) continue;
         score += weight * idf * ((tf * (K1 + 1)) / (tf + norm));
       }
-      if (score > 0) hits.push({ key: doc.key, score });
+      if (score > 0) hits.push({ key: doc.key, score: score * doc.factor });
     }
     hits.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     return hits.slice(0, n);

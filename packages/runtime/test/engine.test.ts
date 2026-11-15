@@ -90,6 +90,19 @@ describe("engine lookups over the fixture store", () => {
     expect(b.summary).not.toContain("service-b limits");
   });
 
+  it("lists a placeholder as a known gap and fills its slot with a fact that has a value", async () => {
+    const { engine } = await deploy();
+    const result = await engine.lookup({ query: "service-b owner", limit: 1 });
+    expect(result.facts).toHaveLength(1);
+    expect(result.facts[0]?.value.trim()).not.toBe("");
+    expect(result.gaps.map((g) => g.key)).toEqual(["services/service-b#owner"]);
+    expect(result.research?.needed).toBe(true);
+    expect(result.summary).toContain(
+      "Known gaps (the store has no value for these):\n" +
+        "  [UNVERIFIED: not in the store] service-b (services/service-b#owner)\n",
+    );
+  });
+
   it("reports drift with the live value, without writing or recording a gap", async () => {
     const { engine, store } = await deploy({
       edit: (s) =>

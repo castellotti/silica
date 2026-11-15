@@ -4,7 +4,15 @@
 
 import type { AllowRule, StoreConfig } from "./config.ts";
 import { stripFootnotes } from "./markdown.ts";
-import type { Fact, LookupFact, LookupResult, Problem, StoreUpdate, Verdict } from "./model.ts";
+import type {
+  Fact,
+  LookupFact,
+  LookupGap,
+  LookupResult,
+  Problem,
+  StoreUpdate,
+  Verdict,
+} from "./model.ts";
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
 import { type ListedCandidate, matchListed } from "./registry.ts";
@@ -104,13 +112,20 @@ export async function lookup(
     Math.max(1, Math.trunc(request.limit ?? DEFAULT_LOOKUP_LIMIT) || DEFAULT_LOOKUP_LIMIT),
   );
 
+  // Ask for more hits than `limit`: a placeholder among the top ones gives up its answer slot,
+  // which the next-ranked fact with a value takes.
   const [storeRevision, hits] = await Promise.all([
     store.adapter.revision(),
-    store.adapter.search(request.query, limit),
+    store.adapter.search(request.query, Math.min(MAX_LOOKUP_LIMIT * 2, limit * 2)),
   ]);
-  const facts = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
+  const ranked = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
     (f): f is Fact => f !== undefined,
   );
+  const hasValue = (f: Fact) => f.state === "present" && f.value !== undefined;
+  const gapFacts = ranked.slice(0, limit).filter((f) => !hasValue(f));
+  const answers = ranked.filter(hasValue).slice(0, limit);
+  // Everything that is reported, in rank order.
+  const facts = ranked.filter((f) => answers.includes(f) || gapFacts.includes(f));
   const verifyDeps: VerifyDeps = {
     store: storeId,
     storeRevision,
@@ -124,13 +139,19 @@ export async function lookup(
   const verdicts = await Promise.all(facts.map((fact) => verifyFact(fact, verifyDeps, deadline)));
 
   const attestExpires = new Map<string, string>();
-  const results: LookupFact[] = facts.map((fact, i) => {
+  const results: LookupFact[] = [];
+  const gaps: LookupGap[] = [];
+  facts.forEach((fact, i) => {
     const verdict = verdicts[i] as Verdict;
+    if (fact.state !== "present") {
+      gaps.push({ key: fact.key, title: fact.title, state: fact.state, verdict });
+      return;
+    }
     const value = stripFootnotes(fact.value ?? "");
     const out: LookupFact = { key: fact.key, title: fact.title, value, verdict };
     if (verdict.problem === "drifted") out.storeUpdate = WRITES_DISABLED;
     if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
-    return out;
+    results.push(out);
   });
   const coverage = coverageOf(facts, verdicts);
   const day = today(deps.clock);
@@ -153,18 +174,21 @@ export async function lookup(
       submitTool: "silica_submit",
     };
   }
-  writes.push(deps.state.count(counts(storeId, results, coverage, research !== undefined), day));
+  writes.push(
+    deps.state.count(counts(storeId, [...results, ...gaps], coverage, research !== undefined), day),
+  );
 
   // State is best effort: a failed write never fails the lookup.
   const settled = Promise.allSettled(writes).then(() => undefined);
   if (deps.defer) deps.defer(settled);
   else await settled;
 
-  const listed = facts.length === 0 && deps.listed ? matchListed(request.query, deps.listed) : [];
+  const listed = ranked.length === 0 && deps.listed ? matchListed(request.query, deps.listed) : [];
   const body = {
     store: storeId,
     storeRevision,
     facts: results,
+    gaps,
     coverage,
     ...(listed.length > 0 ? { listed } : {}),
     ...(research ? { research } : {}),
@@ -209,7 +233,7 @@ function coverageOf(
 /** One counter update for the whole lookup. */
 function counts(
   store: string,
-  facts: readonly LookupFact[],
+  facts: ReadonlyArray<Pick<LookupFact, "key" | "verdict">>,
   coverage: LookupResult["coverage"],
   researchNeeded: boolean,
 ): CounterDelta {

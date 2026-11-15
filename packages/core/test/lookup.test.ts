@@ -196,9 +196,76 @@ describe("lookup", () => {
     const result = await lookup({ query: "service a owner" }, deps, deadline());
     expect(result.coverage).toBe("not-covered");
     expect([...state.gaps.values()][0]).toMatchObject({ concept: "service-a" });
+    expect(result.facts).toEqual([]);
+    expect(result.gaps).toMatchObject([{ key: "service-a#owner", state: "placeholder" }]);
+    expect(result.research?.needed).toBe(true);
+    expect(result.summary).toContain("0 facts, 1 known gap, coverage not-covered.");
     expect(result.summary).toContain(
-      "[UNVERIFIED: not in the store] Service A (service-a#owner)\n  (no value in the store)",
+      "Known gaps (the store has no value for these):\n" +
+        "  [UNVERIFIED: not in the store] Service A (service-a#owner)\n",
     );
+    expect(result.summary).not.toContain("No facts in this store match");
+  });
+
+  describe("known gaps", () => {
+    const hole = (id: string, state: "placeholder" | "absent" = "placeholder") =>
+      fact(id, { state, value: undefined, source: undefined, mode: undefined });
+
+    it("refills the slots of placeholders with the next-ranked facts that have a value", async () => {
+      serve(hole("h1"), hole("h2", "absent"), fact("a"), fact("b"), fact("c"));
+      const result = await lookup({ query: "owner details", limit: 2 }, deps, deadline());
+      expect(result.facts.map((f) => f.key)).toEqual(["service-a#a", "service-a#b"]);
+      expect(result.gaps.map((g) => [g.key, g.state])).toEqual([
+        ["service-a#h1", "placeholder"],
+        ["service-a#h2", "absent"],
+      ]);
+      expect(result.coverage).toBe("partial");
+      expect(result.research?.needed).toBe(true);
+      expect(state.gaps.size).toBe(1);
+      // Asked for twice the limit, so the refill has something to take from.
+      expect(store.searches.map((s) => s.limit)).toEqual([4]);
+    });
+
+    it("ignores a placeholder ranked below the top `limit` hits", async () => {
+      serve(fact("a"), fact("b"), hole("h1"));
+      const result = await lookup({ query: "x", limit: 2 }, deps, deadline());
+      expect(result.facts.map((f) => f.key)).toEqual(["service-a#a", "service-a#b"]);
+      expect(result.gaps).toEqual([]);
+      expect(result.coverage).toBe("covered");
+      expect(result.research).toBeUndefined();
+      expect(state.gaps.size).toBe(0);
+    });
+
+    it("never returns more than `limit` answers, and lists gaps after them", async () => {
+      serve(fact("a"), hole("h1"), fact("b"), fact("c"));
+      const result = await lookup({ query: "x", limit: 2 }, deps, deadline());
+      expect(result.facts.map((f) => f.key)).toEqual(["service-a#a", "service-a#b"]);
+      const lines = result.summary.split("\n");
+      const gapLine = lines.findIndex((l) => l.includes("(service-a#h1)"));
+      const lastAnswer = lines.findIndex((l) => l.includes("(service-a#b)"));
+      expect(gapLine).toBeGreaterThan(lastAnswer);
+      expect(lines[gapLine]).toBe("  [UNVERIFIED: not in the store] Service A (service-a#h1)");
+      expect(result.summary).not.toContain("(no value in the store)");
+    });
+
+    it("counts a gap like any hit and gives no listed-store hint when only gaps were found", async () => {
+      serve(hole("h1"));
+      deps.listed = [
+        {
+          id: "other",
+          title: "service a other",
+          access: "none",
+          audience: "public",
+          remote: "https://example.com/other.git",
+          tags: [],
+        },
+      ];
+      const result = await lookup({ query: "service a" }, deps, deadline());
+      expect(result.listed).toBeUndefined();
+      expect(state.counts[0]?.delta.facts).toMatchObject([
+        { key: "service-a#h1", lookups: 1, verified: 0, failed: 1 },
+      ]);
+    });
   });
 
   it.each([
@@ -286,7 +353,8 @@ describe("lookup", () => {
     await lookup({ query: "x1" }, deps, deadline());
     await lookup({ query: "x1", limit: 1000 }, deps, deadline());
     await lookup({ query: "x1", limit: 0 }, deps, deadline());
-    expect(store.searches.map((s) => s.limit)).toEqual([5, MAX_LOOKUP_LIMIT, 5]);
+    // The adapter is asked for twice the limit, so placeholders can be replaced.
+    expect(store.searches.map((s) => s.limit)).toEqual([10, MAX_LOOKUP_LIMIT * 2, 10]);
   });
 
   it("picks a store by id and refuses an unknown one or an empty query", async () => {

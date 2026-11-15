@@ -50,6 +50,7 @@ function same(a: Fact, b: Fact): boolean {
       state: f.state,
       value: f.value ?? null,
       source: f.sourceId ?? null,
+      recipe: f.source ?? null,
       mode: f.mode ?? null,
       extract: f.extract ?? null,
       pin: f.pin ?? null,
@@ -108,6 +109,21 @@ function others(frontmatter: Record<string, unknown>): string {
     }
   }
   return canonicalValue(rest) ?? "";
+}
+
+/** Whether a recipe the base had under `x-silica.sources` is gone or different in the head. */
+function recipesChanged(
+  before: Record<string, unknown> | undefined,
+  after: Record<string, unknown>,
+): boolean {
+  const recipes = (fm: Record<string, unknown> | undefined): Record<string, unknown> => {
+    const x = fm?.["x-silica"];
+    const r = typeof x === "object" && x !== null ? (x as Record<string, unknown>).sources : {};
+    return typeof r === "object" && r !== null ? (r as Record<string, unknown>) : {};
+  };
+  const was = recipes(before);
+  const now = recipes(after);
+  return Object.keys(was).some((id) => canonicalValue(was[id]) !== canonicalValue(now[id]));
 }
 
 export function diffStores(base: Side, head: Side): Diff {
@@ -187,6 +203,8 @@ export function diffStores(base: Side, head: Side): Diff {
       outside.push({ path, reason: "the frontmatter could not be read" });
     } else if (a.body !== b.body) {
       outside.push({ path, reason: "text outside the facts was changed" });
+    } else if (recipesChanged(partsOf(before)?.frontmatter, b.frontmatter)) {
+      outside.push({ path, reason: "a source recipe that was already there was changed" });
     } else if (others(a.frontmatter) !== others(b.frontmatter)) {
       outside.push({ path, reason: "frontmatter other than the facts' own keys was changed" });
     }

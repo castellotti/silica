@@ -12,6 +12,8 @@ export interface PullRequest {
   baseSha: string;
   state: "open" | "closed" | "merged";
   labels: string[];
+  /** The branch is in another repository; such a change is never reviewed or merged by a runner. */
+  fromFork?: boolean;
 }
 
 export interface ForgeClient {
@@ -94,33 +96,46 @@ export function restForge(o: RestOptions): ForgeClient {
       baseSha: String(base.sha),
       state: j.merged_at ? "merged" : j.state === "open" ? "open" : "closed",
       labels,
+      fromFork:
+        head.repo == null || (head.repo as Json).full_name !== (base.repo as Json)?.full_name,
     };
   };
+  async function comments(number: number): Promise<Json[]> {
+    const all: Json[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const { data } = await call(
+        "GET",
+        `${repo}/issues/${number}/comments?per_page=100&page=${page}`,
+      );
+      const batch = Array.isArray(data) ? (data as Json[]) : [];
+      all.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return all;
+  }
   return {
     remote: `https://github.com/${o.owner}/${o.name}.git`,
     async getPr(number) {
       return pr((await call("GET", `${repo}/pulls/${number}`)).data as Json);
     },
     async listOpen(prefix) {
-      const { data } = await call("GET", `${repo}/pulls?state=open&per_page=100`);
-      return (Array.isArray(data) ? (data as Json[]) : [])
-        .map(pr)
-        .filter((p) => p.headRef.startsWith(prefix));
+      const all: Json[] = [];
+      for (let page = 1; page <= 10; page++) {
+        const { data } = await call("GET", `${repo}/pulls?state=open&per_page=100&page=${page}`);
+        const batch = Array.isArray(data) ? (data as Json[]) : [];
+        all.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return all.map(pr).filter((p) => p.headRef.startsWith(prefix));
     },
     async comment(number, marker, body) {
       const text = `${marker}\n${body}`;
-      const { data } = await call("GET", `${repo}/issues/${number}/comments?per_page=100`);
-      const mine = (Array.isArray(data) ? (data as Json[]) : []).find((c) =>
-        String(c.body).startsWith(marker),
-      );
+      const mine = (await comments(number)).find((c) => String(c.body).startsWith(marker));
       if (mine) await call("PATCH", `${repo}/issues/comments/${Number(mine.id)}`, { body: text });
       else await call("POST", `${repo}/issues/${number}/comments`, { body: text });
     },
     async hasComment(number, marker) {
-      const { data } = await call("GET", `${repo}/issues/${number}/comments?per_page=100`);
-      return (Array.isArray(data) ? (data as Json[]) : []).some((c) =>
-        String(c.body).startsWith(marker),
-      );
+      return (await comments(number)).some((c) => String(c.body).startsWith(marker));
     },
     async status(sha, state, description) {
       await call("POST", `${repo}/statuses/${seg(sha)}`, {
@@ -175,7 +190,7 @@ export function ghForge(o: GhOptions): ForgeClient {
     if (!r.ok) throw new Error(`gh ${args[0]} ${args[1] ?? ""} failed: ${r.error}`);
     return r.stdout;
   }
-  const fields = "number,headRefName,headRefOid,baseRefName,state,labels";
+  const fields = "number,headRefName,headRefOid,baseRefName,state,labels,isCrossRepository";
   const pr = (j: Json, baseSha: string): PullRequest => ({
     number: Number(j.number),
     headRef: String(j.headRefName),
@@ -184,6 +199,7 @@ export function ghForge(o: GhOptions): ForgeClient {
     baseSha,
     state: j.state === "MERGED" ? "merged" : j.state === "OPEN" ? "open" : "closed",
     labels: Array.isArray(j.labels) ? (j.labels as Json[]).map((l) => String(l.name)) : [],
+    fromFork: j.isCrossRepository !== false,
   });
   async function baseShaOf(ref: string): Promise<string> {
     const out = await gh(["api", `repos/{owner}/{repo}/commits/${seg(ref)}`, "--jq", ".sha"]);
@@ -197,7 +213,7 @@ export function ghForge(o: GhOptions): ForgeClient {
     },
     async listOpen(prefix) {
       const list = JSON.parse(
-        await gh(["pr", "list", "--state", "open", "--limit", "100", "--json", fields]),
+        await gh(["pr", "list", "--state", "open", "--limit", "1000", "--json", fields]),
       ) as Json[];
       const out: PullRequest[] = [];
       for (const j of list) {

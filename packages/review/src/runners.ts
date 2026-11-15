@@ -76,9 +76,10 @@ async function check(o: ReviewOptions, pr: PullRequest): Promise<PrReport> {
 async function publish(o: ReviewOptions, pr: PullRequest, report: PrReport): Promise<void> {
   const body = renderMarkdown(report);
   await o.forge.comment(pr.number, marker(pr.headSha), body);
+  // Green means fit to merge unread; a change a person must read stays pending.
   await o.forge.status(
     pr.headSha,
-    report.ok ? "success" : "failure",
+    !report.ok ? "failure" : report.automergeEligible ? "success" : "pending",
     report.ok
       ? report.automergeEligible
         ? "re-derived from sources; fit to merge"
@@ -91,6 +92,9 @@ async function publish(o: ReviewOptions, pr: PullRequest, report: PrReport): Pro
 /** Runs the check on one pull request and does what was asked with the result. */
 export async function reviewPr(o: ReviewOptions, number: number): Promise<ReviewResult> {
   const pr = await o.forge.getPr(number);
+  if (pr.fromFork === true && (o.post || o.merge || o.approve)) {
+    throw new Error("the branch is from a fork; it is not reviewed or merged by a runner");
+  }
   const report = await check(o, pr);
   const result: ReviewResult = { pr, report, posted: false, approved: false, merged: false };
   if (o.post) {
@@ -152,6 +156,7 @@ export async function watch(o: WatchOptions): Promise<void> {
     for (const pr of open) {
       if (o.signal?.aborted) return;
       try {
+        if (pr.fromFork === true) continue;
         if (await o.forge.hasComment(pr.number, marker(pr.headSha))) continue;
         const result = await reviewPr(
           {

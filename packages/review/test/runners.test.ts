@@ -243,6 +243,16 @@ describe("review --watch (reviewer process)", () => {
     expect(again).toEqual([]);
   });
 
+  it("ignores a branch from a fork", async () => {
+    await openRepair("silica/a-port-1", 1);
+    const pr = forge.prs.get(1);
+    if (pr) pr.fromFork = true;
+    await watch({ ...options(), once: true, merge: true });
+    expect(forge.merges).toEqual([]);
+    expect(forge.comments.get(1)).toBeUndefined();
+    await expect(reviewPr({ ...options(), merge: true }, 1)).rejects.toThrow("fork");
+  });
+
   it("does not merge when the store says never, and keeps going after an error", async () => {
     await openRepair("silica/a-port-1", 1);
     forge.add(9, "silica/missing", { headSha: "0".repeat(40) });

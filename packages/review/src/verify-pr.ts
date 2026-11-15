@@ -62,10 +62,17 @@ async function snapshot(root: string, id: string) {
 export async function verifyPr(options: VerifyPrOptions): Promise<PrReport> {
   const prefix = options.prefix ?? "";
   const storeId = options.store ?? "main";
-  const [base, head] = await Promise.all([
+  const [givenBase, head] = await Promise.all([
     git(options.repo, "rev-parse", "--verify", `${options.base}^{commit}`),
     git(options.repo, "rev-parse", "--verify", `${options.head}^{commit}`),
   ]);
+  // Compare against where the change branched, so later commits on the base are not read as
+  // reverted by the change.
+  const mb = await runGit(["merge-base", givenBase, head], {
+    cwd: options.repo,
+    timeoutMs: GIT_TIMEOUT,
+  });
+  const base = mb.ok && mb.stdout !== "" ? mb.stdout : givenBase;
   const work = await mkdtemp(join(tmpdir(), "silica-verify-pr-"));
   const baseDir = join(work, "base");
   const headDir = join(work, "head");
@@ -105,7 +112,8 @@ export async function verifyPr(options: VerifyPrOptions): Promise<PrReport> {
     const headSide: Side = {
       facts: headSnap.listFacts(),
       files: headFiles,
-      config: headSnap.config,
+      // The base's settings govern the check: a change cannot loosen the rules it is judged by.
+      config: baseSnap.config,
     };
     const diff = diffStores(baseSide, headSide);
 
@@ -119,17 +127,17 @@ export async function verifyPr(options: VerifyPrOptions): Promise<PrReport> {
       const why = classify(
         c.fact,
         { level: "unverified", verified: false, detail: "", checkedAt: "", cached: false },
-        headSnap.config,
+        baseSnap.config,
       );
       facts.push({ key: c.fact.key, ...why });
     }
     if (checkable.length > 0) {
       const own = options.ownRepo;
-      let needsOwn = false;
+      const ownPaths = new Set<string>();
       const rewrite = (fact: Fact): Fact => {
         const src = fact.source;
-        if (own && prefix === "" && src?.kind === "git" && own(src.repo)) {
-          needsOwn = true;
+        if (own && prefix === "" && src?.kind === "git" && src.ref === undefined && own(src.repo)) {
+          ownPaths.add(src.path);
           return { ...fact, source: { kind: "file", path: src.path } };
         }
         return fact;
@@ -138,8 +146,10 @@ export async function verifyPr(options: VerifyPrOptions): Promise<PrReport> {
       // file rule; decide it before the engine reads the store's settings.
       if (own && prefix === "") {
         for (const c of checkable) rewrite(c.fact);
-        if (needsOwn) await allowOwnFiles(headRoot);
       }
+      // The throwaway checkout runs on the base's settings, never the head's.
+      await useBaseConfig(options.repo, base, prefix, headRoot);
+      if (ownPaths.size > 0) await allowOwnFiles(headRoot, [...ownPaths]);
       const loaded = deploymentFromEnv({
         SILICA_STORE_PATH: headRoot,
         SILICA_STATE_DIR: join(work, "state"),
@@ -160,7 +170,7 @@ export async function verifyPr(options: VerifyPrOptions): Promise<PrReport> {
         for (const checked of report.facts) {
           const c = checkable.find((x) => x.fact.key === checked.key);
           if (!c) continue;
-          facts.push({ key: checked.key, ...classify(c.fact, checked.verdict, headSnap.config) });
+          facts.push({ key: checked.key, ...classify(c.fact, checked.verdict, baseSnap.config) });
         }
         for (const key of report.unknown) {
           facts.push({
@@ -174,7 +184,7 @@ export async function verifyPr(options: VerifyPrOptions): Promise<PrReport> {
       }
     }
 
-    const privacy = await privacyFindings(options.repo, base, head, headSnap.config);
+    const privacy = await privacyFindings(options.repo, base, head, baseSnap.config);
     return buildReport({
       store: storeId,
       base,
@@ -214,11 +224,39 @@ async function privacyFindings(
       out.push({ where: `commit ${sha.slice(0, 8)}, ${v.where}`, message: v.message });
     }
   }
+  const added = await git(repo, "diff", "--no-renames", "-U0", base, head);
+  const seen = new Set<string>();
+  for (const l of added.split("\n")) {
+    if (!l.startsWith("+") || l.startsWith("+++")) continue;
+    for (const v of checkTextPrivacy(l.slice(1), "commit-message", opts)) {
+      const key = `${v.where}\0${v.message}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ where: `added text, ${v.where}`, message: v.message });
+    }
+  }
   return out;
 }
 
+/** Puts the base revision's settings file in the head checkout (or removes the head's). */
+async function useBaseConfig(
+  repo: string,
+  base: string,
+  prefix: string,
+  root: string,
+): Promise<void> {
+  const rel = prefix === "" ? ".silica/config.yaml" : `${prefix}/.silica/config.yaml`;
+  const text = await show(repo, base, rel);
+  const path = join(root, ".silica", "config.yaml");
+  if (text === null) await rm(path, { force: true });
+  else {
+    await mkdir(join(root, ".silica"), { recursive: true });
+    await writeFile(path, text);
+  }
+}
+
 /** Lets the throwaway head checkout read files of its own repository. */
-async function allowOwnFiles(root: string): Promise<void> {
+async function allowOwnFiles(root: string, paths: string[]): Promise<void> {
   const path = join(root, ".silica", "config.yaml");
   let text = "";
   try {
@@ -235,7 +273,10 @@ async function allowOwnFiles(root: string): Promise<void> {
     typeof config.sources === "object" && config.sources !== null ? config.sources : {}
   ) as Record<string, unknown>;
   const allow = Array.isArray(sources.allow) ? sources.allow : [];
-  config.sources = { ...sources, allow: [...allow, { kind: "file", path: "." }] };
+  config.sources = {
+    ...sources,
+    allow: [...allow, ...paths.map((path) => ({ kind: "file", path }))],
+  };
   await mkdir(join(root, ".silica"), { recursive: true });
   await writeFile(path, `${JSON.stringify(config, null, 2)}\n`);
 }

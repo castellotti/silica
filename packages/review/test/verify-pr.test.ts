@@ -161,6 +161,32 @@ describe("verify-pr", () => {
     expect(report.privacy[0]?.where).toContain("commit");
   });
 
+  it("flags a source recipe that was repointed along with a fact value", async () => {
+    await writeFile(join(repo, "snapshots/service-a/other.json"), '{ "port": 9090 }\n');
+    await edit(
+      A,
+      "config: { kind: file, path: snapshots/service-a/config.json }",
+      "config: { kind: file, path: snapshots/service-a/other.json }",
+    );
+    await edit(A, "port: 8787", "port: 9090");
+    commit("repoint the source");
+    const report = await check();
+    expect(report.outside.find((o) => o.path === A)?.reason).toContain("recipe");
+    expect(report.automergeEligible).toBe(false);
+  });
+
+  it("flags personal text added to a concept", async () => {
+    await edit(
+      B,
+      "description: Limits and retention policy of service-b.",
+      "description: Ask jane.doe@example.com.",
+    );
+    commit("prose");
+    const report = await check();
+    expect(report.privacy.length).toBeGreaterThan(0);
+    expect(report.ok).toBe(false);
+  });
+
   it("reads a git source that points into the store's own repository from the head revision", async () => {
     await edit(
       A,

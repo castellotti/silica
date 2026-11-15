@@ -1,7 +1,7 @@
 // The `verify-pr` command: the independent check of a store change between two revisions.
 
 import { writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   type ForgeClient,
   ghForge,
@@ -98,13 +98,16 @@ export async function reviewCommand(args: readonly string[], io: Io): Promise<nu
   if (helped(values, io)) return EXIT.ok;
   const repo = resolve(io.cwd, typeof values.repo === "string" ? values.repo : ".");
   const forge = await forgeFor(repo, io, typeof values.gh === "string" ? values.gh : undefined);
-  const config = await new OkfStore({ id: "main", root: repo }).config().catch(() => undefined);
   const prefix = ((await bundlePrefix(repo)) ?? "").replace(/\/+$/, "");
+  const config = await new OkfStore({ id: "main", root: join(repo, prefix) })
+    .config()
+    .catch(() => undefined);
   const base: ReviewOptions = {
     repo,
     forge,
     ...(prefix !== "" ? { prefix } : {}),
-    ...(config ? { automerge: config.write.automerge } : {}),
+    // When the setting cannot be read, no runner merges.
+    automerge: config ? config.write.automerge : ("never" as const),
   };
   if (values.watch) {
     if (positionals.length > 0) throw new UsageError("--watch takes no pull request number.");

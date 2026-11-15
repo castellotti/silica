@@ -1,8 +1,11 @@
 // One OKF concept file read as Silica facts.
 
 import {
+  claimedText,
+  extractTerms,
   type Fact,
   type FactSpec,
+  factFingerprint,
   formatFactKey,
   isDatetime,
   isPlainObject,
@@ -226,12 +229,46 @@ function checkFact(
       `${path}.source`,
     );
   }
+  checkPin(fact, path, file, issues);
   if (fact.extract?.kind === "regex" && !config.sources.allowRegexExtractor) {
     issues.warn(
       "fact-extract",
       file,
       "uses the regex extractor, which this store's config does not allow; it cannot be verified",
       `${path}.extract`,
+    );
+  }
+}
+
+/**
+ * Pins that cannot do their job. A pin speaks for a fact only while `pin.fact` equals the fact's
+ * current fingerprint, so a pin without it, or with an old one, can never report `unchanged`; and
+ * a `pinned` fact with no checkable term can only ever become `stale`.
+ */
+function checkPin(fact: Fact, path: string, file: string, issues: IssueList): void {
+  if (fact.state !== "present" || fact.value === undefined) return;
+  if (fact.mode === "pinned" && extractTerms(claimedText(fact.value)).length === 0) {
+    issues.warn(
+      "fact-pin",
+      file,
+      `pinned fact '${fact.id}' has no checkable term (a number, version, name or code span), so once its source changes it can only be reported stale`,
+      `${path}.mode`,
+    );
+  }
+  if (fact.pin === undefined) return;
+  if (fact.pin.fact === undefined) {
+    issues.warn(
+      "fact-pin",
+      file,
+      `the pin of fact '${fact.id}' has no fact fingerprint, so it can never report unchanged: re-pin this fact`,
+      `${path}.pin`,
+    );
+  } else if (fact.source !== undefined && fact.pin.fact !== factFingerprint(fact)) {
+    issues.warn(
+      "fact-pin",
+      file,
+      `the pin of fact '${fact.id}' was made for a different value, source or extractor, so it can never report unchanged: re-pin this fact`,
+      `${path}.pin.fact`,
     );
   }
 }

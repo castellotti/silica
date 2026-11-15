@@ -61,7 +61,7 @@ export function factFingerprint(
 }
 
 /** What a fact value claims, as compared with the source: footnotes stripped, normalised. */
-function claimedText(value: string): string {
+export function claimedText(value: string): string {
   return normalise(stripFootnotes(value));
 }
 

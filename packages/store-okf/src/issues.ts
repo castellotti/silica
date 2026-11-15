@@ -18,6 +18,7 @@ export type IssueRule =
   | "fact-source"
   | "fact-locus"
   | "fact-extract"
+  | "fact-pin"
   | "duplicate-heading"
   | "directory-entry";
 

@@ -46,6 +46,7 @@ export {
 } from "./validate/model.ts";
 export { validateProjectFile, validateRegistry } from "./validate/registry.ts";
 export {
+  claimedText,
   type FetchedKind,
   factFingerprint,
   isSound,

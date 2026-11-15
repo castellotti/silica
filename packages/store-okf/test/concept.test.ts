@@ -1,3 +1,4 @@
+import { factFingerprint } from "@silica/core";
 import { describe, expect, it } from "vitest";
 import { BODY_FACT_ID, parseConcept } from "../src/concept.ts";
 import { brief, concept, defaultConfig, md, newIssues } from "./helpers.ts";
@@ -530,5 +531,112 @@ describe("facts", () => {
       "warning okf-source services/service-a.md sources[0]",
       "warning okf-source services/service-a.md sources[2].id",
     ]);
+  });
+});
+
+describe("pins that cannot work", () => {
+  const SHA = "a".repeat(64);
+  const sources = ["s: { kind: file, path: a.txt }"];
+  const pinFact = (mode: string, pin: string) =>
+    `{ id: p, at: { section: Port }, source: s, mode: ${mode}, extract: { kind: whole }, pin: ${pin} }`;
+  const doc = (text: string, mode: string, pin: string) =>
+    concept(["type: Guide", ...XS([pinFact(mode, pin)], sources)], "# Port", "", text);
+  const pinWith = (fact?: string) =>
+    `{ sha256: ${SHA}, at: "2026-11-01T00:00:00Z"${fact === undefined ? "" : `, fact: ${fact}`} }`;
+  const pinWarnings = (raw: ReturnType<typeof parse>["raw"]) =>
+    raw.filter((i) => i.rule === "fact-pin").map((i) => `${i.severity} ${i.path}: ${i.message}`);
+
+  /** The fingerprint the fact will have once it is pinned. */
+  function currentFingerprint(text: string, mode: string): string {
+    const bare = parse(doc(text, mode, pinWith())).c.facts[0];
+    const fp = bare === undefined ? undefined : factFingerprint(bare);
+    if (fp === undefined) throw new Error("no fingerprint");
+    return fp;
+  }
+
+  it.each(["pinned", "derived"])("warns about a %s fact whose pin has no fingerprint", (mode) => {
+    const { raw } = parse(doc("Port 8787.", mode, pinWith()));
+    expect(pinWarnings(raw)).toEqual([
+      expect.stringMatching(
+        /^warning x-silica\.facts\[0\]\.pin: the pin of fact 'p' has no fact fingerprint.*re-pin this fact/,
+      ),
+    ]);
+  });
+
+  it("warns when the fingerprint is not the fact's current one", () => {
+    const stale = currentFingerprint("Port 8787.", "pinned");
+    // The same pin on a fact whose value has since been edited.
+    const { raw } = parse(doc("Port 9090.", "pinned", pinWith(JSON.stringify(stale))));
+    expect(pinWarnings(raw)).toEqual([
+      expect.stringMatching(/^warning x-silica\.facts\[0\]\.pin\.fact: .*different value.*re-pin/),
+    ]);
+  });
+
+  it("is quiet when the fingerprint is the fact's current one", () => {
+    for (const mode of ["pinned", "derived"]) {
+      const fp = currentFingerprint("Port 8787.", mode);
+      expect(pinWarnings(parse(doc("Port 8787.", mode, pinWith(JSON.stringify(fp)))).raw)).toEqual(
+        [],
+      );
+    }
+  });
+
+  it("sees a changed recipe or extractor behind a fingerprint", () => {
+    const fp = currentFingerprint("Port 8787.", "pinned");
+    const text = concept(
+      [
+        "type: Guide",
+        ...XS([pinFact("pinned", pinWith(JSON.stringify(fp)))], ["s: { kind: file, path: b.txt }"]),
+      ],
+      "# Port",
+      "",
+      "Port 8787.",
+    );
+    expect(pinWarnings(parse(text).raw)).toHaveLength(1);
+  });
+
+  it("warns about a pinned fact with nothing to check", () => {
+    const fp = currentFingerprint("Works well.", "pinned");
+    const { raw } = parse(doc("Works well.", "pinned", pinWith(JSON.stringify(fp))));
+    expect(pinWarnings(raw)).toEqual([
+      expect.stringMatching(
+        /^warning x-silica\.facts\[0\]\.mode: pinned fact 'p' has no checkable term.*stale/,
+      ),
+    ]);
+  });
+
+  it("does not warn about checkable terms, footnote-only differences or derived facts", () => {
+    const fp = currentFingerprint("Works on port 8787.[^a]\n\n[^a]: note", "pinned");
+    const withNote = doc(
+      "Works on port 8787.[^a]\n\n[^a]: note",
+      "pinned",
+      pinWith(JSON.stringify(fp)),
+    );
+    expect(pinWarnings(parse(withNote).raw)).toEqual([]);
+    // Prose with no terms is fine for a derived fact: it is compared whole.
+    const derived = currentFingerprint("Works well.", "derived");
+    expect(
+      pinWarnings(parse(doc("Works well.", "derived", pinWith(JSON.stringify(derived)))).raw),
+    ).toEqual([]);
+    // Footnote markers do not count as terms.
+    const onlyNote = currentFingerprint("Works well.[^1]\n\n[^1]: 8787", "pinned");
+    const { raw } = parse(
+      doc("Works well.[^1]\n\n[^1]: 8787", "pinned", pinWith(JSON.stringify(onlyNote))),
+    );
+    expect(pinWarnings(raw)).toHaveLength(1);
+  });
+
+  it("is a warning, never an error, and ignores a fact with no value", () => {
+    const { raw } = parse(doc("Port 8787.", "pinned", pinWith()));
+    expect(raw.filter((i) => i.rule === "fact-pin").every((i) => i.severity === "warning")).toBe(
+      true,
+    );
+    const missing = concept(
+      ["type: Guide", ...XS([pinFact("pinned", pinWith())], sources)],
+      "# Other",
+      "",
+      "Port 8787.",
+    );
+    expect(pinWarnings(parse(missing).raw)).toEqual([]);
   });
 });

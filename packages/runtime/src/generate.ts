@@ -178,7 +178,20 @@ export async function generate(ctx: PinContext, request: GenerateRequest): Promi
 
   // The store must accept every change; one it refuses leaves its fact refused.
   const accepted: Pending[] = [];
-  for (const list of pending) accepted.push(...(await acceptable(ctx, list)));
+  for (const [i, list] of pending.entries()) {
+    const ok = await acceptable(ctx, list);
+    const lead = ok[0];
+    // The log entry goes on the first change the store accepts, so a refusal cannot lose it.
+    if (lead !== undefined && ctx.store.config.write.log) {
+      const made = lead.change.op === "create-concept";
+      const c = concepts[i] as GeneratedConcept;
+      lead.change.log = {
+        kind: made ? "Creation" : "Update",
+        text: `${made ? "Generated" : "Regenerated"} ${c.concept} from ${c.source}.`,
+      };
+    }
+    accepted.push(...ok);
+  }
   const edits =
     accepted.length > 0 ? await ctx.okf.applyChanges(accepted.map((c) => c.change)) : [];
   const files: string[] = [];
@@ -450,14 +463,6 @@ function conceptOf(
               by: request.generator ?? "silica",
               at: wholeSeconds(now),
               ...(makes ? { generated: true, verified: true } : {}),
-            },
-          }
-        : {}),
-      ...(first && ctx.store.config.write.log
-        ? {
-            log: {
-              kind: makes ? ("Creation" as const) : ("Update" as const),
-              text: `${makes ? "Generated" : "Regenerated"} ${target.concept} from ${resource}.`,
             },
           }
         : {}),

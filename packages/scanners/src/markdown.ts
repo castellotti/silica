@@ -112,7 +112,12 @@ function scan(text: string, options: MarkdownOptions): ScanResult {
         extract: { kind: "md-section", heading: h.text, level },
       });
     }
-    if (keywords?.test(h.text)) {
+    if (keywords?.test(h.text) && pool.some((o) => o !== h && o.text === h.text)) {
+      skipped.push({
+        what: `code blocks under ${describe(h)}`,
+        reason: "another heading has the same text, and the code block extractor finds the first",
+      });
+    } else if (keywords?.test(h.text)) {
       codeBlockFacts(blocks, h, section, slug, ids, facts, skipped);
     }
   }

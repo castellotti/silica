@@ -220,7 +220,10 @@ function stamp(
   const items = isPlainObject(list) ? [list] : Array.isArray(list) ? list : undefined;
   need(items !== undefined, "'verified' is not a list");
   const own = (items as unknown[]).findLastIndex(
-    (v) => isPlainObject(v) && typeof v.by === "string" && v.by.startsWith("process:silica/"),
+    (v) =>
+      isPlainObject(v) &&
+      typeof v.by === "string" &&
+      (v.by === "process:silica" || v.by.startsWith("process:silica/")),
   );
   if (isPlainObject(list)) {
     // A bare mapping is a one-element list (OKF 5.2): write it as a list with the entry replaced.

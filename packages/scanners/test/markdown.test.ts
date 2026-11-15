@@ -102,6 +102,32 @@ describe("markdown scanner", () => {
     expect(r.skipped).toEqual([expect.objectContaining({ what: "## Usage" })]);
   });
 
+  it("makes no code block facts under a heading whose text is used at another level", () => {
+    const r = scan(
+      text(
+        "# t",
+        "",
+        "## Usage",
+        "",
+        "u",
+        "",
+        "### Install",
+        "",
+        "```",
+        "a",
+        "```",
+        "",
+        "## Install",
+        "",
+        "```",
+        "b",
+        "```",
+      ),
+    );
+    expect(r.facts.map((f) => f.id)).toEqual(["usage", "install"]);
+    expect(r.skipped.some((x) => x.what.includes("code blocks under"))).toBe(true);
+  });
+
   it("leaves out empty sections, sections with footnotes and empty code blocks", () => {
     const r = scan(
       text(

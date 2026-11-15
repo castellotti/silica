@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conceptIdFor, recipeFor, validateGenerateConfig } from "../src/index.ts";
+import { conceptIdFor, recipeFor, scannerForFile, validateGenerateConfig } from "../src/index.ts";
 
 const ok = (raw: unknown) => {
   const r = validateGenerateConfig(raw);
@@ -25,7 +25,6 @@ describe("generate configuration", () => {
           concept: "docs/a",
           type: "Document",
           sourceId: "source",
-          scanners: ["markdown"],
           facts: [],
         },
       ],
@@ -134,9 +133,10 @@ describe("default scanner", () => {
     ["build/Makefile", "makefile"],
     ["docs/readme.md", "markdown"],
   ])("%s gets %s", (path, scanner) => {
-    expect(ok(one({ from: { kind: "file", path }, concept: "a" })).sources[0]?.scanners).toEqual([
-      scanner,
-    ]);
+    expect(scannerForFile(path)).toBe(scanner);
+    expect(
+      ok(one({ from: { kind: "file", path }, concept: "a" })).sources[0]?.scanners,
+    ).toBeUndefined();
   });
 });
 

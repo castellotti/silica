@@ -49,6 +49,12 @@ describe("package.json scanner", () => {
     });
   });
 
+  it("makes no version fact for an empty version", () => {
+    expect(packageJsonScanner.scan('{"name":"a","version":""}', {}).facts.map((f) => f.id)).toEqual(
+      ["package-name"],
+    );
+  });
+
   it("reports text that is not a JSON object", () => {
     expect(packageJsonScanner.scan("{", {}).skipped[0]?.reason).toBe("it is not valid JSON");
     expect(packageJsonScanner.scan("[]", {}).skipped[0]?.reason).toBe("it is not a JSON object");
@@ -61,11 +67,22 @@ describe("Makefile scanner", () => {
     expect(r.facts.map((f) => f.id)).toEqual(["target-build", "target-test"]);
     const value = (i: number) => {
       const f = r.facts[i];
-      return f && extract(f.extract, MAKEFILE, { allowRegex: true });
+      const got = f && extract(f.extract, MAKEFILE, { allowRegex: true });
+      return got?.ok ? { ok: true, value: got.value.trimEnd() } : got;
     };
-    expect(value(0)).toEqual({ ok: true, value: "\t$(CC) -o app main.c\n" });
-    expect(value(1)).toEqual({ ok: true, value: "\t./app --self-test\n\t./app --check\n" });
+    expect(value(0)).toEqual({ ok: true, value: "\t$(CC) -o app main.c" });
+    expect(value(1)).toEqual({ ok: true, value: "\t./app --self-test\n\t./app --check" });
     expect(r.skipped).toEqual([{ what: "target build", reason: "it is defined more than once" }]);
+  });
+
+  it("leaves out a target with no recipe, and keeps blank lines inside a recipe", () => {
+    const text = "all: build test\n\nbuild:\n\tgo build\n\n\tgo vet\n";
+    const r = makefileScanner.scan(text, { allowRegex: true });
+    expect(r.facts.map((f) => f.id)).toEqual(["target-build"]);
+    expect(r.skipped).toEqual([{ what: "target all", reason: "it has no recipe" }]);
+    const f = r.facts[0];
+    const got = f && extract(f.extract, text, { allowRegex: true });
+    expect(got?.ok && got.value.trimEnd()).toBe("\tgo build\n\n\tgo vet");
   });
 
   it("makes no fact without the regex extractor, and says why", () => {

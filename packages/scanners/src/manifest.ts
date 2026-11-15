@@ -30,7 +30,7 @@ function scanPackageJson(text: string): ScanResult {
       extract: { kind: "json-pointer", pointer: "/name" },
     });
   }
-  if (typeof o.version === "string") {
+  if (typeof o.version === "string" && o.version !== "") {
     facts.push({
       id: "package-version",
       at: { field: "version" },
@@ -96,15 +96,20 @@ function scanMakefile(text: string, options: MakefileOptions): ScanResult {
       continue;
     }
     seen.add(name);
+    const extract = {
+      kind: "regex" as const,
+      pattern: `^${escapeRegex(name)}[ \\t]*:[^\\n]*\\n((?:[ \\t]+[^\\n]*(?:\\n|$))(?:[ \\t]+[^\\n]*(?:\\n|$)|\\n)*)`,
+      group: 1,
+      flags: "m",
+    };
+    if (!new RegExp(extract.pattern, extract.flags).test(text)) {
+      skipped.push({ what: `target ${name}`, reason: "it has no recipe" });
+      continue;
+    }
     facts.push({
       id: ids.take(`target-${slugOf(name)}`),
       at: { section: `Make target: ${name}` },
-      extract: {
-        kind: "regex",
-        pattern: `^${escapeRegex(name)}[ \\t]*:[^\\n]*\\n((?:[ \\t]+[^\\n]*\\n?)+)`,
-        group: 1,
-        flags: "m",
-      },
+      extract,
     });
   }
   return { facts, skipped };

@@ -27,6 +27,7 @@ import {
   PLACEHOLDER,
   recipeFor,
   type SourceRecipe,
+  scannerForFile,
   wholeSeconds,
 } from "@silica/core";
 import {
@@ -159,6 +160,12 @@ export async function generate(ctx: PinContext, request: GenerateRequest): Promi
   const fetched = await mapLimited(targets, ctx.concurrency, (t) => fetchSource(ctx, t.recipe, ms));
   const snapshot = await ctx.okf.snapshot();
   const now = ctx.clock.now();
+  const byConcept = new Map<string, Fact[]>();
+  for (const f of snapshot.listFacts()) {
+    const list = byConcept.get(f.concept);
+    if (list) list.push(f);
+    else byConcept.set(f.concept, [f]);
+  }
   const concepts: GeneratedConcept[] = [];
   const pending: Pending[][] = [];
   const claimed = new Map<string, string>();
@@ -187,7 +194,7 @@ export async function generate(ctx: PinContext, request: GenerateRequest): Promi
       target,
       got.fetched,
       snapshot.getFact,
-      (c) => snapshot.listFacts().filter((f) => f.concept === c),
+      (c) => byConcept.get(c) ?? [],
       now,
     );
     concepts.push(made.concept);
@@ -354,7 +361,8 @@ function conceptOf(
   const skipped: Skipped[] = [];
   const proposed: ProposedFact[] = source.facts.map(declared);
   let scanTitle: string | undefined;
-  for (const name of source.scanners) {
+  const location = recipe.kind === "http" ? new URL(recipe.url).pathname : resourceOf(recipe);
+  for (const name of source.scanners ?? [scannerForFile(location)]) {
     const scanned =
       name === "markdown"
         ? markdownScanner.scan(fetched.text, {
@@ -492,7 +500,9 @@ function conceptOf(
   }
   // A fact of this source whose region is gone from it is set to the placeholder, not deleted.
   const proposedIds = new Set(proposed.map((p) => p.id));
-  for (const old of listFacts(target.concept)) {
+  // A scanner that found nothing in the document (wrong kind of text) is no proof of removal.
+  const unreadable = proposed.length === 0 && skipped.length > 0;
+  for (const old of unreadable ? [] : listFacts(target.concept)) {
     if (
       proposedIds.has(old.id) ||
       old.mode !== "derived" ||

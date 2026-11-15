@@ -224,7 +224,7 @@ function stamp(
     (v) =>
       isPlainObject(v) &&
       typeof v.by === "string" &&
-      (v.by === "process:silica" || v.by.startsWith("process:silica/")),
+      (v.by === entry.by || v.by === "process:silica" || v.by.startsWith("process:silica/")),
   );
   if (isPlainObject(list)) {
     // A bare mapping is a one-element list (OKF 5.2): write it as a list with the entry replaced.

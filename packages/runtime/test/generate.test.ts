@@ -506,4 +506,45 @@ describe("generate", () => {
     expect((await engine.check()).errors).toEqual([]);
     expect((await engine.verify({ facts: "all" })).ok).toBe(true);
   });
+
+  it("does not set facts to the placeholder when the document is no longer the kind it was", async () => {
+    const { engine, store } = await deploy();
+    await writeFile(
+      join(store, "snapshots", "package.json"),
+      JSON.stringify({ name: "a", version: "1.0.0" }),
+    );
+    const config = configOf({
+      v: 1,
+      sources: [{ from: { kind: "file", path: "snapshots/package.json" }, concept: "x/pkg" }],
+    });
+    await engine.generate({ config, write: true });
+    await writeFile(join(store, "snapshots", "package.json"), "<html>error</html>");
+    const report = await engine.generate({ config, write: true });
+    expect(report.concepts[0]?.facts).toEqual([]);
+    expect(await read(join(store, "x/pkg.md"))).not.toContain("_Not found._");
+  });
+
+  it("chooses the scanner of each file of a glob by its name", async () => {
+    const { engine, store } = await deploy();
+    await mkdir(join(store, "snapshots", "svc"), { recursive: true });
+    await writeFile(
+      join(store, "snapshots", "svc", "package.json"),
+      JSON.stringify({ name: "svc", version: "1.0.0" }),
+    );
+    const report = await engine.generate({
+      config: configOf({
+        v: 1,
+        sources: [
+          {
+            from: { kind: "file", dir: "snapshots/svc", glob: "package.json" },
+            concept: "x/{stem}",
+          },
+        ],
+      }),
+    });
+    expect(report.concepts[0]?.facts.map((f) => f.key)).toEqual([
+      "x/package#package-name",
+      "x/package#package-version",
+    ]);
+  });
 });

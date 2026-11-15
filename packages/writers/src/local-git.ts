@@ -64,8 +64,8 @@ async function propose(
   const base = options.base ?? (await defaultBase(remote, at(top)));
 
   // An open pull request of this branch is the answer; nothing is pushed again.
-  const signedIn = ghPath !== null && (await gh(ghPath, ["auth", "status"], at(top))).ok;
-  if (ghPath !== null && signedIn) {
+  const ghReady = ghPath !== null && (await gh(ghPath, ["auth", "status"], at(top))).ok;
+  if (ghPath !== null && ghReady) {
     const open = await gh(
       ghPath,
       ["pr", "list", "--head", req.branch, "--state", "open", "--json", "url", "--jq", ".[0].url"],
@@ -138,7 +138,7 @@ async function propose(
       "git push",
     );
 
-    if (ghPath !== null && signedIn && !expired()) {
+    if (ghPath !== null && ghReady && !expired()) {
       const made = await gh(
         ghPath,
         [

@@ -154,7 +154,7 @@ current text (labelled `re-derived`) and proposes the correction to the store. W
 `write.mode` in the store's `.silica/config.yaml`; without it, or with `disabled`, nothing is written:
 
 ```yaml
-write: { mode: local }   # or: recipe, disabled
+write: { mode: local } # or: recipe, disabled
 ```
 
 - `local`: a branch of the store's repository is made in a separate git worktree (under the state

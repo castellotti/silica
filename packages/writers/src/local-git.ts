@@ -3,6 +3,7 @@
 // pushed with the user's own git credentials, and opened as a pull request with `gh` when it is
 // installed and signed in. Without `gh` the pushed branch is returned.
 
+import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@silica/core";
@@ -23,7 +24,7 @@ export interface LocalGitOptions {
 }
 
 /** Branches Silica may reset and force-push: only its own. */
-const OWN_BRANCH = /^silica\/[a-z0-9][a-z0-9-]*$/;
+const OWN_BRANCH = /^silica\/[a-z0-9-]+$/;
 
 const FAILED = (detail: string): WriteOutcome => ({ status: "failed", detail });
 
@@ -82,16 +83,16 @@ async function propose(
   if (expired()) return FAILED("the time limit was reached");
 
   await step(git(["fetch", "--quiet", remote, base], at(top)), "git fetch");
-  const dir = join(options.worktrees, req.branch.replace("/", "-"));
-  await removeWorktree(dir, at(top));
+  const dir = join(
+    options.worktrees,
+    `${req.branch.replace("/", "-")}-${randomBytes(4).toString("hex")}`,
+  );
   await mkdir(dirname(dir), { recursive: true });
   try {
-    // `-B` starts the branch again from the base: an older local branch of the same name is reset.
+    // Detached: no local branch is created or reset, so a branch of the same name checked out
+    // elsewhere is never disturbed.
     await step(
-      git(
-        ["worktree", "add", "--quiet", "--force", "-B", req.branch, dir, `${remote}/${base}`],
-        at(top),
-      ),
+      git(["worktree", "add", "--quiet", "--detach", dir, `${remote}/${base}`], at(top)),
       "git worktree add",
     );
     for (const edit of req.edits) {
@@ -118,10 +119,11 @@ async function propose(
     // Only a branch of Silica's own is overwritten: a stale remote branch of the same name must not
     // make the push fail, and nothing else on the remote is replaced.
     const listed = await step(
-      git(["ls-remote", "--heads", remote, req.branch], at(dir)),
+      git(["ls-remote", remote, `refs/heads/${req.branch}`], at(dir)),
       "git ls-remote",
     );
-    const expect = listed.split(/\s/)[0] ?? "";
+    const line = listed.split("\n").find((l) => l.endsWith(`\trefs/heads/${req.branch}`));
+    const expect = line?.split(/\s/)[0] ?? "";
     await step(
       git(
         [
@@ -129,7 +131,7 @@ async function propose(
           "--quiet",
           `--force-with-lease=${req.branch}:${expect}`,
           remote,
-          `${req.branch}:${req.branch}`,
+          `HEAD:refs/heads/${req.branch}`,
         ],
         at(dir),
       ),
@@ -173,7 +175,7 @@ async function propose(
       detail: `The branch ${req.branch} was pushed to ${remote}. Open a pull request from it into ${base}${ghPath === null ? "" : " (gh is not installed or not signed in)"}.`,
     };
   } finally {
-    await removeWorktree(dir, at(top));
+    await removeWorktree(dir, { cwd: top, timeoutMs: 30_000 });
   }
 }
 

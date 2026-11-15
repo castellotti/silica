@@ -703,7 +703,7 @@ export class Engine {
       },
       clock: this.#clock,
       parseYaml: yamlForExtract,
-      capabilities: { llm: false, write: "disabled" },
+      capabilities: { llm: false, write: writer.kind },
       repair: { writer, ledger: this.state },
       defer: (writes: Promise<void>) => void this.#track(writes),
       ...(listed ? { listed } : {}),
@@ -725,8 +725,8 @@ export class Engine {
       });
     }
     if (mode === "recipe") {
-      const pathPrefix = (await bundlePrefix(root)) ?? "";
-      return recipeWriter({ base: await defaultBranch(root), pathPrefix });
+      const [prefix, base] = await Promise.all([bundlePrefix(root), defaultBranch(root)]);
+      return recipeWriter({ base, pathPrefix: prefix ?? "" });
     }
     return disabledWriter;
   }

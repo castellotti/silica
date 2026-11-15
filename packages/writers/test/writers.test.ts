@@ -121,6 +121,21 @@ describe("local-git writer", () => {
     expect(git(remote, "show", "silica/a-port-1234abcd:bundle/a.md")).toBe("port: 9090");
   });
 
+  it("leaves a same-named branch checked out in the store untouched", async () => {
+    git(work, "checkout", "-q", "-b", "silica/a-port-1234abcd");
+    const before = git(work, "rev-parse", "HEAD");
+    const out = await writer(null).propose(request(), deadline());
+    expect(out.status).toBe("queued");
+    expect(git(work, "rev-parse", "HEAD")).toBe(before);
+    expect(git(work, "branch", "--list", "silica/*")).toContain("silica/a-port-1234abcd");
+    expect(git(work, "worktree", "list").split("\n")).toHaveLength(1);
+  });
+
+  it("accepts a branch whose slug is empty", async () => {
+    const out = await writer(null).propose(request({ branch: "silica/-1234abcd" }), deadline());
+    expect(out.status).toBe("queued");
+  });
+
   it("can be repeated", async () => {
     const w = writer(null);
     expect((await w.propose(request(), deadline())).status).toBe("queued");

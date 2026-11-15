@@ -1,4 +1,4 @@
-// Runs `git` and `gh` without a shell: no inherited `GIT_*` variables, no prompts, no hooks, no
+// Runs `git` and `gh` without a shell: no inherited repository-location `GIT_*` variables, no prompts, no hooks, no
 // fsmonitor, no automatic maintenance. The user's own configuration (identity, credentials, signing)
 // still applies, since these writers act with the user's credentials.
 
@@ -25,10 +25,23 @@ const GIT_CONFIG = [
   "maintenance.auto=false",
 ];
 
+/** Variables that would point git at another repository; credentials and config pass through. */
+const REPO_LOCATION = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+  "GIT_PREFIX",
+  "GIT_CEILING_DIRECTORIES",
+]);
+
 function environment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (!k.toUpperCase().startsWith("GIT_")) env[k] = v;
+    if (!REPO_LOCATION.has(k.toUpperCase())) env[k] = v;
   }
   env.GIT_TERMINAL_PROMPT = "0";
   env.GH_PROMPT_DISABLED = "1";

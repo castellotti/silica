@@ -60,6 +60,7 @@ import { type GenerateReport, type GenerateRequest, generate } from "./generate.
 import { githubAuthFromEnv } from "./github-auth.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
+import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
 export interface FetcherSettings {
@@ -941,6 +942,36 @@ export class Engine {
       unknown,
       unchecked,
     };
+  }
+
+  /**
+   * The submit gate: a value with the source it was found in. Silica fetches the source itself and
+   * checks the value against it; a value the source supports becomes a fact and is proposed to the
+   * store through its writer, like a repair. Nothing the submitter says about the source is trusted.
+   */
+  async submit(request: SubmitRequest): Promise<SubmitResult> {
+    const context = await this.#pinContext(request.store);
+    const runtime = this.#one(request.store);
+    const { writer, credit } = this.#writerFor(runtime, context.store);
+    const day = this.#clock.now().toISOString().slice(0, 10);
+    return submit(
+      {
+        ...context,
+        write: context.store.config.write,
+        repair: { writer, ledger: this.state },
+        credit,
+        gaps: {
+          list: async () =>
+            (await this.state.listGaps({ store: context.storeId })).map((g) => ({
+              id: g.id,
+              ...(g.concept !== undefined ? { concept: g.concept } : {}),
+            })),
+          set: (id, status) => this.state.setGapStatus(id, status),
+        },
+        count: () => this.#track(this.state.count({ deployment: { submits: 1 } }, day)),
+      },
+      request,
+    );
   }
 
   /**

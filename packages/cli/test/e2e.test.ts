@@ -223,4 +223,41 @@ describe("the bundled CLI", () => {
     expect((await silica(["verify-pr", "--base", "main"])).code).toBe(2);
     expect((await silica(["review", "abc"])).code).toBe(2);
   });
+
+  it("submits a value with its source: accepted when the source supports it, rejected when not", async () => {
+    const ok = await silica([
+      "submit",
+      "--target",
+      "services/service-a",
+      "--title",
+      "Build command copy",
+      "--value",
+      "npm run build",
+      "--file",
+      "snapshots/service-a/README.markdown",
+      "--json",
+    ]);
+    expect(ok.code).toBe(0);
+    expect(JSON.parse(ok.out)).toMatchObject({
+      outcome: "accepted",
+      mode: "derived",
+      key: "services/service-a#build-command-copy",
+      storeUpdate: { status: "disabled" },
+    });
+    const bad = await silica([
+      "submit",
+      "--target",
+      "services/service-a",
+      "--title",
+      "Wrong",
+      "--value",
+      "The server listens on port 9999.",
+      "--file",
+      "snapshots/service-a/README.markdown",
+    ]);
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain("rejected (not-in-source)");
+    expect(bad.out).toContain("9999");
+    expect((await silica(["submit", "--target", "x"])).code).toBe(2);
+  });
 });

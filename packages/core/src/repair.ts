@@ -80,7 +80,7 @@ export function repairChange(
 }
 
 /** `a/b#c d` → `a-b-c-d`: lowercase letters and digits, single hyphens, at most 40 characters. */
-function slug(text: string): string {
+export function slugOf(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -98,10 +98,10 @@ export function repairBranch(drifts: readonly Drift[]): string {
   const [only] = drifts;
   if (only !== undefined && drifts.length === 1) {
     // The key is hashed in, so keys that slug alike (or not at all) keep apart branches.
-    return `silica/${slug(only.fact.key)}-${sha256Hex(`${only.fact.key}\n${only.liveValue}`).slice(0, 8)}`;
+    return `silica/${slugOf(only.fact.key)}-${sha256Hex(`${only.fact.key}\n${only.liveValue}`).slice(0, 8)}`;
   }
   const lines = drifts.map((d) => `${d.fact.key}\n${sha256Hex(d.liveValue)}`).sort();
-  const label = slug(only?.fact.sourceId ?? "") || "facts";
+  const label = slugOf(only?.fact.sourceId ?? "") || "facts";
   return `silica/${label}-${sha256Hex(lines.join("\n")).slice(0, 8)}`;
 }
 
@@ -226,7 +226,9 @@ async function repairGroup(
 ): Promise<Map<FactKey, StoreUpdate>> {
   const out = new Map<FactKey, StoreUpdate>();
   const fresh: Drift[] = [];
-  const entries = await Promise.all(group.map((drift) => remembered(deps, drift, now)));
+  const entries = await Promise.all(
+    group.map((drift) => remembered(deps, drift.fact.key, drift.liveValue, now)),
+  );
   group.forEach((drift, i) => {
     const entry = entries[i];
     if (entry === undefined) fresh.push(drift);
@@ -235,25 +237,29 @@ async function repairGroup(
   if (fresh.length === 0) return out;
 
   const changes = fresh.map((d) => repairChange(deps.store, d, deps.write, now));
-  const proposal = await propose(fresh, changes, deps, deadline, now);
+  const automerge = deps.write.automerge === "derived-only";
+  const text = repairText(fresh, now.toISOString().slice(0, 10), {
+    automerge,
+    ...(deps.contributor !== undefined ? { contributor: deps.contributor } : {}),
+  });
+  const proposal = await propose(changes, repairBranch(fresh), text, automerge, deps, deadline);
   for (const drift of fresh) out.set(drift.fact.key, updateOf(proposal));
-  await Promise.all(fresh.map((drift) => remember(deps, drift, proposal, now)));
+  await Promise.all(
+    fresh.map((drift) => remember(deps, drift.fact.key, drift.liveValue, proposal, now)),
+  );
   return out;
 }
 
 /** The ledger entry of this fact and value, while it lasts. */
 async function remembered(
   deps: RepairDeps,
-  drift: Drift,
+  key: FactKey,
+  value: string,
   now: Date,
 ): Promise<LedgerEntry | undefined> {
   if (deps.ledger === undefined) return undefined;
   try {
-    const entry = await deps.ledger.getLedger(
-      deps.store,
-      drift.fact.key,
-      sha256Hex(drift.liveValue),
-    );
+    const entry = await deps.ledger.getLedger(deps.store, key, sha256Hex(value));
     return entry !== undefined && Date.parse(entry.expires) > now.getTime() ? entry : undefined;
   } catch {
     return undefined;
@@ -262,7 +268,8 @@ async function remembered(
 
 async function remember(
   deps: RepairDeps,
-  drift: Drift,
+  key: FactKey,
+  value: string,
   outcome: WriteOutcome,
   now: Date,
 ): Promise<void> {
@@ -273,8 +280,8 @@ async function remember(
   const window = deps.ledgerWindowMs ?? DEFAULT_LEDGER_WINDOW_MS;
   const entry: LedgerEntry = {
     store: deps.store,
-    key: drift.fact.key,
-    valueHash: sha256Hex(drift.liveValue),
+    key,
+    valueHash: sha256Hex(value),
     status: outcome.status,
     ...(outcome.url !== undefined ? { url: outcome.url } : {}),
     expires: wholeSeconds(new Date(now.getTime() + window)),
@@ -287,13 +294,14 @@ async function remember(
   }
 }
 
-/** Computes the edits, builds the texts, checks them for privacy and hands them to the writer. */
+/** Computes the edits, checks the texts for privacy and hands the request to the writer. */
 async function propose(
-  drifts: readonly Drift[],
   changes: ChangeSet[],
+  branch: string,
+  text: { commitMessage: string; title: string; body: string },
+  automerge: boolean,
   deps: RepairDeps,
   deadline: Deadline,
-  now: Date,
 ): Promise<WriteOutcome> {
   if (deps.clock.now().getTime() >= deadline.expiresAt) {
     return { status: "failed", detail: "the time limit of the lookup was reached" };
@@ -307,19 +315,7 @@ async function propose(
   if (edits.length === 0) {
     return { status: "failed", detail: "the store already holds this text" };
   }
-  const automerge = deps.write.automerge === "derived-only";
-  const text = repairText(drifts, now.toISOString().slice(0, 10), {
-    automerge,
-    ...(deps.contributor !== undefined ? { contributor: deps.contributor } : {}),
-  });
-  const request: WriteRequest = {
-    store: deps.store,
-    changes,
-    edits,
-    branch: repairBranch(drifts),
-    automerge,
-    ...text,
-  };
+  const request: WriteRequest = { store: deps.store, changes, edits, branch, automerge, ...text };
   try {
     const opts = { attribution: deps.write.attribution };
     assertTextPrivate(request.commitMessage, "commit-message", opts);
@@ -330,6 +326,77 @@ async function propose(
   } catch (e) {
     return { status: "failed", detail: messageOf(e) };
   }
+}
+
+/** What a submission asks the store to take. */
+export interface SubmittedChange {
+  key: FactKey;
+  /** The new value of the locus. */
+  value: string;
+  change: ChangeSet;
+  /** Where it was read, for the pull request text. */
+  source: { resource: string; rev?: string };
+  /** `derived`, `pinned` or `attested`, as the fact will be checked. */
+  mode: string;
+}
+
+/** The branch of a submission: the fact key and the value, hashed. */
+export function submitBranch(key: FactKey, value: string): string {
+  return `silica/${slugOf(key)}-${sha256Hex(`${key}\n${value}`).slice(0, 8)}`;
+}
+
+/**
+ * Proposes one submitted change through the writer, once: a submission already proposed (the
+ * ledger remembers it) returns what happened the first time. Never throws.
+ */
+export async function proposeSubmission(
+  sub: SubmittedChange,
+  deps: RepairDeps,
+  deadline: Deadline,
+): Promise<StoreUpdate> {
+  const now = deps.clock.now();
+  const known = await remembered(deps, sub.key, sub.value, now);
+  if (known) return updateOf({ ...known, detail: REMEMBERED[known.status] });
+  const automerge = false; // A submission came from outside: a person reads it.
+  const title = `Add ${sub.key} from a submission`.replace(
+    "Add ",
+    `${sub.change.op === "update-fact" ? "Correct" : "Add"} `,
+  );
+  const trailer =
+    deps.contributor !== undefined && LABEL.test(deps.contributor)
+      ? ["", `Contributed-by: ${deps.contributor}`]
+      : [];
+  const lines = [`- ${sub.key}: ${sub.source.resource}${shortRev(sub.source.rev)}`];
+  const text = {
+    title,
+    commitMessage: [
+      title,
+      "",
+      `Checked against the source (${sub.mode}):`,
+      ...lines,
+      ...trailer,
+      "",
+    ].join("\n"),
+    body: [
+      "A client submitted this value with a source. Silica fetched the source itself and checked the",
+      `value against it (${sub.mode}) before proposing the change.`,
+      "",
+      ...lines,
+      "",
+      "The verify-pr check repeats this from the source before a merge. Auto-merge was not requested.",
+      "",
+    ].join("\n"),
+  };
+  const outcome = await propose(
+    [sub.change],
+    submitBranch(sub.key, sub.value),
+    text,
+    automerge,
+    deps,
+    deadline,
+  );
+  await remember(deps, sub.key, sub.value, outcome, now);
+  return updateOf(outcome);
 }
 
 function messageOf(e: unknown): string {

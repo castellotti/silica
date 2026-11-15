@@ -58,6 +58,13 @@ Commands:
   review --watch [--merge] [--once] [--interval <seconds>]
                                   The reviewer process: check each open silica/* pull request once
                                   per head commit, publish the report, merge what is fit if asked.
+  submit --target <fact-key|concept> (--value <text> | --value-file <file>)
+         (--url <url> | --file <path> | --git <repo> --path <p> [--ref <r>])
+         [--extract <json>] [--title <t>] [--gap <id>]
+                                  Offer a value and the source it was found in. Silica fetches the
+                                  source itself; a value the source supports (exactly, or by its
+                                  terms) becomes a fact and is proposed to the store, otherwise it
+                                  is rejected with what is missing. Exit code 1 if not accepted.
   gaps list [--status <status>]   List recorded knowledge gaps.
   status                          Show the stores, directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]

@@ -46,7 +46,7 @@ export function lineEnd(text: string, pos: number): number {
 }
 
 /** Offset of the start of the line holding `pos`. */
-export function lineStart(text: string, pos: number): number {
+function lineStart(text: string, pos: number): number {
   let i = pos;
   while (i > 0 && text[i - 1] !== "\n" && text[i - 1] !== "\r") i--;
   return i;

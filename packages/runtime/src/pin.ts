@@ -103,6 +103,9 @@ function effective(fact: Fact): Fact {
 
 type Region = { ok: true; fetched: Fetched } | { ok: false; reason: PinFailure; detail: string };
 
+/** A pin waiting to be written, with the report entry it belongs to. */
+type Pending = { change: ChangeSet; result: PinnedFact };
+
 function sourceKey(recipe: SourceRecipe): string {
   return JSON.stringify(recipe);
 }
@@ -145,7 +148,7 @@ export async function pinFacts(ctx: PinContext, request: PinRequest): Promise<Pi
   const results = await mapLimited(facts, ctx.concurrency, (fact) =>
     pinOne(ctx, fact, request, explicit, region),
   );
-  const changes: { change: ChangeSet; result: PinnedFact }[] = [];
+  const changes: Pending[] = [];
   results.forEach((r, i) => {
     const fact = effective(facts[i] as Fact);
     if (r.action === "set" && r.pin !== undefined && request.write) {
@@ -325,17 +328,14 @@ async function pinOne(
  * The changes the store can write. A change it refuses leaves its fact refused, with the reason,
  * and does not stop the others.
  */
-async function acceptable(
-  ctx: PinContext,
-  changes: { change: ChangeSet; result: PinnedFact }[],
-): Promise<{ change: ChangeSet; result: PinnedFact }[]> {
+async function acceptable(ctx: PinContext, changes: Pending[]): Promise<Pending[]> {
   try {
     await ctx.okf.applyChanges(changes.map((c) => c.change));
     return changes;
   } catch (e) {
     if (!(e instanceof ChangeError)) throw e;
   }
-  const accepted: { change: ChangeSet; result: PinnedFact }[] = [];
+  const accepted: Pending[] = [];
   for (const c of changes) {
     try {
       await ctx.okf.applyChanges([...accepted, c].map((a) => a.change));

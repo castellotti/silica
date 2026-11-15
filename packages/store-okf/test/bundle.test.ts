@@ -1,7 +1,7 @@
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadBundle } from "../src/bundle.ts";
+import { isExcluded, loadBundle, readSnapshot } from "../src/bundle.ts";
 import { brief, concept, md, tempBundle } from "./helpers.ts";
 
 const SERVICE = concept(["type: Service", "title: Service A"], "# Run", "", "npm start");
@@ -148,6 +148,82 @@ describe("store config", () => {
     );
     expect(bundle.config.sources.allow).toEqual([]);
     expect(brief(bundle.issues)).toEqual([issue]);
+  });
+});
+
+describe("exclude", () => {
+  const BROKEN = "no frontmatter at all\n";
+  const config = (exclude: string) => `exclude: ${exclude}\n`;
+
+  async function ids(files: Record<string, string>, exclude: string) {
+    const bundle = await loadBundle(
+      await tempBundle({ ".silica/config.yaml": config(exclude), ...files }),
+    );
+    return { ids: [...bundle.concepts.keys()], issues: brief(bundle.issues) };
+  }
+
+  it("skips markdown under an excluded directory, at any depth, without checking it", async () => {
+    const r = await ids(
+      { "a.md": SERVICE, "tools/b.md": BROKEN, "tools/deep/c.md": BROKEN, "d/e.md": SERVICE },
+      "[tools]",
+    );
+    expect(r).toEqual({ ids: ["a", "d/e"], issues: [] });
+  });
+
+  it("matches whole segments: a longer name or a file with the same stem is still read", async () => {
+    const r = await ids(
+      {
+        "tools.md": SERVICE,
+        "tools-extra/a.md": SERVICE,
+        "x/tools/b.md": SERVICE,
+        "tools/c.md": BROKEN,
+      },
+      "[tools]",
+    );
+    expect(r.ids).toEqual(["tools", "tools-extra/a", "x/tools/b"]);
+    expect(r.issues).toEqual([]);
+  });
+
+  it("excludes a nested path and leaves its siblings", async () => {
+    const r = await ids({ "a/b/x.md": BROKEN, "a/c/y.md": SERVICE }, "[a/b]");
+    expect(r.ids).toEqual(["a/c/y"]);
+  });
+
+  it("reads everything when the list is empty, and reports the same broken file", async () => {
+    const r = await ids({ "tools/b.md": BROKEN }, "[]");
+    expect(r.ids).toEqual(["tools/b"]);
+    expect(r.issues).toContain("error okf-frontmatter tools/b.md");
+  });
+
+  it("never excludes the store config, and an invalid exclude is an error with defaults", async () => {
+    const r = await ids({ "a.md": SERVICE, "tools/b.md": SERVICE }, "[.silica]");
+    expect(r.issues).toEqual(["error store-config .silica/config.yaml exclude[0]"]);
+    expect(r.ids).toEqual(["a", "tools/b"]);
+  });
+
+  it("does not change the content hash when only excluded files change", async () => {
+    const root = await tempBundle({
+      ".silica/config.yaml": config("[tools]"),
+      "a.md": SERVICE,
+      "tools/b.md": BROKEN,
+    });
+    const before = (await readSnapshot(root)).contentHash;
+    await writeFile(join(root, "tools/b.md"), "other\n");
+    expect((await readSnapshot(root)).contentHash).toBe(before);
+  });
+});
+
+describe("isExcluded", () => {
+  it.each([
+    ["tools/a.md", ["tools"], true],
+    ["tools", ["tools"], true],
+    ["tools-x/a.md", ["tools"], false],
+    ["x/tools/a.md", ["tools"], false],
+    ["a/b/c.md", ["a/b"], true],
+    ["a/bc/c.md", ["a/b"], false],
+    ["a.md", [], false],
+  ])("%s with %j is %s", (path, exclude, expected) => {
+    expect(isExcluded(path, exclude)).toBe(expected);
   });
 });
 

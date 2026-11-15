@@ -163,7 +163,7 @@ export class OkfStore implements StoreAdapter {
 /** Whether the snapshot holds exactly the commit's bundle files, byte for byte. */
 function matchesTree(snapshot: Snapshot, tree: Map<string, string>, commit: string): boolean {
   let expected = 0;
-  for (const path of tree.keys()) if (isBundlePath(path)) expected++;
+  for (const path of tree.keys()) if (isBundlePath(path, snapshot.exclude)) expected++;
   if (expected !== snapshot.files.length) return false;
   return snapshot.files.every(({ file, bytes }) => tree.get(file) === blobId(bytes, commit));
 }

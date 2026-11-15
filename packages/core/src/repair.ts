@@ -90,7 +90,8 @@ function slug(text: string): string {
 export function repairBranch(drifts: readonly Drift[]): string {
   const [only] = drifts;
   if (only !== undefined && drifts.length === 1) {
-    return `silica/${slug(only.fact.key)}-${sha256Hex(only.liveValue).slice(0, 8)}`;
+    // The key is hashed in, so keys that slug alike (or not at all) keep apart branches.
+    return `silica/${slug(only.fact.key)}-${sha256Hex(`${only.fact.key}\n${only.liveValue}`).slice(0, 8)}`;
   }
   const lines = drifts.map((d) => `${d.fact.key}\n${sha256Hex(d.liveValue)}`).sort();
   const label = slug(only?.fact.sourceId ?? "") || "facts";
@@ -163,7 +164,8 @@ export async function repairDrifted(
   const now = deps.clock.now();
   const groups = new Map<string, Drift[]>();
   for (const drift of drifts) {
-    const key = drift.fact.sourceId ?? "";
+    // Facts with no source have nothing in common: each goes out alone.
+    const key = drift.fact.sourceId ?? `\0${drift.fact.key}`;
     const group = groups.get(key);
     if (group) group.push(drift);
     else groups.set(key, [drift]);
@@ -185,19 +187,18 @@ async function repairGroup(
 ): Promise<Map<FactKey, StoreUpdate>> {
   const out = new Map<FactKey, StoreUpdate>();
   const fresh: Drift[] = [];
-  for (const drift of group) {
-    const entry = await remembered(deps, drift, now);
+  const entries = await Promise.all(group.map((drift) => remembered(deps, drift, now)));
+  group.forEach((drift, i) => {
+    const entry = entries[i];
     if (entry === undefined) fresh.push(drift);
     else out.set(drift.fact.key, updateOf({ ...entry, detail: REMEMBERED[entry.status] }));
-  }
+  });
   if (fresh.length === 0) return out;
 
   const changes = fresh.map((d) => repairChange(deps.store, d, deps.write, now));
   const proposal = await propose(fresh, changes, deps, deadline, now);
-  for (const drift of fresh) {
-    out.set(drift.fact.key, updateOf(proposal));
-    await remember(deps, drift, proposal, now);
-  }
+  for (const drift of fresh) out.set(drift.fact.key, updateOf(proposal));
+  await Promise.all(fresh.map((drift) => remember(deps, drift, proposal, now)));
   return out;
 }
 
@@ -253,6 +254,9 @@ async function propose(
   deadline: Deadline,
   now: Date,
 ): Promise<WriteOutcome> {
+  if (deps.clock.now().getTime() >= deadline.expiresAt) {
+    return { status: "failed", detail: "the time limit of the lookup was reached" };
+  }
   let edits: FileEdit[];
   try {
     edits = await deps.adapter.applyChanges(changes);

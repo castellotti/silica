@@ -291,7 +291,12 @@ async function repairAll(
       deadline,
     );
   } catch {
-    return new Map();
+    return new Map(
+      drifts.map((d) => [
+        d.fact.key,
+        { status: "queued", detail: "The store could not be updated now." } as StoreUpdate,
+      ]),
+    );
   }
 }
 

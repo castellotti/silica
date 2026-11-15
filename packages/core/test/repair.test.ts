@@ -1,5 +1,6 @@
 import {
   type ChangeSet,
+  type Drift,
   type Fact,
   type FactHit,
   type FactKey,
@@ -200,6 +201,15 @@ describe("repair of drifted facts", () => {
     expect(repairBranch([drift("b"), drift("a")])).toBe(one);
     expect(repairBranch([drift("a"), drift("c")])).not.toBe(one);
     expect(repairChange("main", drift("a"), config().write, at).value).toBe("9090");
+  });
+
+  it("keeps the branches of keys that slug alike apart", () => {
+    const at = (key: string): Drift => ({
+      fact: { ...fact("a", "port"), key: key as FactKey },
+      liveValue: "9090",
+      source: { id: "docs", resource: URL_A },
+    });
+    expect(repairBranch([at("a/b#c")])).not.toBe(repairBranch([at("a-b#c")]));
   });
 
   it("repairs the facts of different sources in separate requests", async () => {

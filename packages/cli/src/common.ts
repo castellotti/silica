@@ -59,8 +59,9 @@ Commands:
                                   The reviewer process: check each open silica/* pull request once
                                   per head commit, publish the report, merge what is fit if asked.
   submit --target <fact-key|concept> (--value <text> | --value-file <file>)
-         (--url <url> | --file <path> | --git <repo> --path <p> [--ref <r>])
-         [--extract <json>] [--title <t>] [--gap <id>]
+         (--url <url> | --file <path> | --git <repo> --path <p> [--ref <r>]
+          | --attested --expires <YYYY-MM-DD>)
+         [--extract <json>] [--title <t>] [--gap <id>] [--deadline <ms>]
                                   Offer a value and the source it was found in. Silica fetches the
                                   source itself; a value the source supports (exactly, or by its
                                   terms) becomes a fact and is proposed to the store, otherwise it

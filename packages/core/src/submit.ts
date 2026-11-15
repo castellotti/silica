@@ -57,6 +57,7 @@ function jsonPointers(text: string): string[] {
       ? node.map((v, i): [string, unknown] => [String(i), v])
       : Object.entries(node as Record<string, unknown>);
     for (const [key, value] of entries) {
+      if (out.length >= MAX_CANDIDATES) return;
       const at = `${pointer}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
       out.push(at);
       walk(value, at);
@@ -73,6 +74,7 @@ function exactCandidates(text: string): Extract[] {
   const blocks = scanMarkdown(text);
   // The innermost sections first, so a code block is named by the heading nearest to it.
   const sized = blocks.headings
+    .slice(0, MAX_CANDIDATES)
     .map((h) => ({ h, range: findSection(blocks, h.text, h.level) }))
     .filter(
       (x): x is { h: (typeof blocks.headings)[number]; range: NonNullable<typeof x.range> } =>
@@ -86,8 +88,11 @@ function exactCandidates(text: string): Extract[] {
     seen.add(h.text);
     out.push({ kind: "md-section", heading: h.text, level: h.level });
   }
+  const named = new Set<number>(); // each block is named once, by its innermost heading
   for (const { h, range } of sized) {
-    codeBlocksIn(blocks, range).forEach((_, index) => {
+    codeBlocksIn(blocks, range).forEach((block, index) => {
+      if (named.has(block.line)) return;
+      named.add(block.line);
       if (out.length < MAX_CANDIDATES) out.push({ kind: "md-codeblock", heading: h.text, index });
     });
   }
@@ -99,7 +104,7 @@ function sectionsSmallestFirst(text: string): Extract[] {
   const blocks = scanMarkdown(text);
   const seen = new Set<string>();
   const found: Array<{ spec: Extract; size: number }> = [];
-  for (const h of blocks.headings) {
+  for (const h of blocks.headings.slice(0, MAX_CANDIDATES)) {
     if (seen.has(h.text)) continue;
     seen.add(h.text);
     const range = findSection(blocks, h.text, h.level);
@@ -143,12 +148,19 @@ export function planFact(input: PlanInput): PlanResult {
     return failure(claimed, normalise(got.value), pinned);
   }
 
+  // Derived only when exactly one region of the source reproduces the value (the whole text always
+  // wins): a short value such as `30` can equal unrelated fields, and the choice would be a guess.
+  const matches: Array<{ spec: Extract; pin: Pin }> = [];
   for (const spec of exactCandidates(text)) {
     const got = extract(spec, text, extractOptions);
     if (!got.ok || normalise(got.value) !== claimed) continue;
     const built = build("derived", spec);
-    if (built.ok) return { ok: true, mode: "derived", extract: spec, pin: built.pin };
+    if (!built.ok) continue;
+    if (spec.kind === "whole") return { ok: true, mode: "derived", extract: spec, pin: built.pin };
+    matches.push({ spec, pin: built.pin });
   }
+  const only = matches.length === 1 ? matches[0] : undefined;
+  if (only) return { ok: true, mode: "derived", extract: only.spec, pin: only.pin };
   for (const spec of [...sectionsSmallestFirst(text), { kind: "whole" } as Extract]) {
     const built = build("pinned", spec);
     if (built.ok) return { ok: true, mode: "pinned", extract: spec, pin: built.pin };

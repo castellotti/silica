@@ -1,7 +1,8 @@
 // The `submit` command: a value with the source it was found in, for the store to check and take.
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
+import { MAX_SUBMIT_VALUE } from "@silica/core";
 import type { SubmitResult } from "@silica/runtime";
 import {
   EXIT,
@@ -63,7 +64,14 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
   let value = typeof values.value === "string" ? values.value : undefined;
   if (typeof values["value-file"] === "string") {
     if (value !== undefined) throw new UsageError("Give --value or --value-file, not both.");
-    value = await readFile(resolve(io.cwd, values["value-file"]), "utf8").catch(() => {
+    const file = resolve(io.cwd, values["value-file"]);
+    const info = await stat(file).catch(() => {
+      throw new UsageError(`Cannot read ${values["value-file"]}.`);
+    });
+    if (!info.isFile() || info.size > MAX_SUBMIT_VALUE * 4) {
+      throw new UsageError(`${values["value-file"]} is not a file of a reasonable size.`);
+    }
+    value = await readFile(file, "utf8").catch(() => {
       throw new UsageError(`Cannot read ${values["value-file"]}.`);
     });
   }
@@ -80,6 +88,9 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
     values.attested === true && { kind: "attested" },
   ].filter(Boolean);
   if (sources.length !== 1) throw new UsageError(usage);
+  if ((values.path !== undefined || values.ref !== undefined) && values.git === undefined) {
+    throw new UsageError("--path and --ref go with --git.");
+  }
   const store = storeOf(values);
   const result = await withEngine(values, io, (engine) =>
     engine.submit({

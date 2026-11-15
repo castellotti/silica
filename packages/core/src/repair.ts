@@ -341,8 +341,8 @@ export interface SubmittedChange {
 }
 
 /** The branch of a submission: the fact key and the value, hashed. */
-export function submitBranch(key: FactKey, value: string): string {
-  return `silica/${slugOf(key)}-${sha256Hex(`${key}\n${value}`).slice(0, 8)}`;
+export function submitBranch(key: FactKey, value: string, via = ""): string {
+  return `silica/${slugOf(key)}-${sha256Hex(`${key}\n${value}${via ? `\n${via}` : ""}`).slice(0, 8)}`;
 }
 
 /**
@@ -353,15 +353,16 @@ export async function proposeSubmission(
   sub: SubmittedChange,
   deps: RepairDeps,
   deadline: Deadline,
-): Promise<StoreUpdate> {
+): Promise<StoreUpdate & { failed?: boolean }> {
   const now = deps.clock.now();
-  const known = await remembered(deps, sub.key, sub.value, now);
+  // The ledger and the branch are keyed by the value and where it came from, so a repair or a
+  // submission from another source of the same value is a different change.
+  const via = `${sub.mode}\n${sub.source.resource}`;
+  const claim = `${sub.value}\n${via}`;
+  const known = await remembered(deps, sub.key, claim, now);
   if (known) return updateOf({ ...known, detail: REMEMBERED[known.status] });
   const automerge = false; // A submission came from outside: a person reads it.
-  const title = `Add ${sub.key} from a submission`.replace(
-    "Add ",
-    `${sub.change.op === "update-fact" ? "Correct" : "Add"} `,
-  );
+  const title = `${sub.change.op === "update-fact" ? "Correct" : "Add"} ${sub.key} from a submission`;
   const trailer =
     deps.contributor !== undefined && LABEL.test(deps.contributor)
       ? ["", `Contributed-by: ${deps.contributor}`]
@@ -389,13 +390,15 @@ export async function proposeSubmission(
   };
   const outcome = await propose(
     [sub.change],
-    submitBranch(sub.key, sub.value),
+    submitBranch(sub.key, sub.value, via),
     text,
     automerge,
     deps,
     deadline,
   );
-  await remember(deps, sub.key, sub.value, outcome, now);
+  // A failure (a spent deadline, a bad change) is not remembered: the caller may try again.
+  if (outcome.status === "failed") return { ...updateOf(outcome), failed: true };
+  await remember(deps, sub.key, claim, outcome, now);
   return updateOf(outcome);
 }
 

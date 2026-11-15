@@ -219,14 +219,61 @@ describe("submit gate", () => {
     await engine.settled();
     const [gap] = await engine.state.listGaps();
     expect(gap?.status).toBe("open");
-    // A recipe is handed over, not written: the gap is in progress.
-    await engine.submit({
+    const wrong = await engine.submit({
       target: A,
       gapId: gap?.id as string,
       title: "Billing owner",
       value: "The server listens on port 8787.",
       source: README,
     });
+    expect(wrong).toMatchObject({ outcome: "rejected", reason: "invalid" });
+    // A recipe is handed over, not written: the gap is in progress.
+    await engine.submit({
+      target: "services/service-b",
+      gapId: gap?.id as string,
+      title: "Billing owner",
+      value: "The server listens on port 8787.",
+      source: README,
+    });
     expect((await engine.state.listGaps())[0]?.status).toBe("in-progress");
+  });
+
+  it("rejects a title that is markup, or a section the concept already has", async () => {
+    const { engine } = await deploy();
+    const base = { target: A, value: "The server listens on port 8787.", source: README };
+    for (const title of ["# Big", "   ", "x".repeat(81)]) {
+      expect((await engine.submit({ ...base, title })).reason).toBe("invalid");
+    }
+  });
+
+  it("rejects an unknown gap", async () => {
+    const { engine } = await deploy();
+    const r = await engine.submit({
+      target: A,
+      gapId: "nope",
+      title: "Port",
+      value: "The server listens on port 8787.",
+      source: README,
+    });
+    expect(r).toMatchObject({ outcome: "rejected", reason: "invalid" });
+  });
+
+  it("rejects an attestation that never ends or is not a date", async () => {
+    const { engine } = await deploy(async (store) => {
+      const file = join(store, ".silica/config.yaml");
+      await replace(file, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+      await replace(file, "attribution: none", "attribution: credit");
+    });
+    for (const attestExpires of ["9999-12-31", "2026-02-31", "2026-01-01"]) {
+      const r = await engine.submit({
+        target: A,
+        title: "Owner decision",
+        value: "Team X owns it.",
+        source: { kind: "attested" },
+        attestExpires,
+        contributor: "team-x",
+      });
+      expect(r.reason).toBe("invalid");
+    }
   });
 });

@@ -3,7 +3,6 @@ import {
   type Fact,
   type FactKey,
   type FileEdit,
-  type LedgerEntry,
   planFact,
   proposeSubmission,
   type StoreConfig,
@@ -79,6 +78,15 @@ describe("planFact", () => {
       ok: true,
       mode: "derived",
       extract: { kind: "whole" },
+    });
+  });
+
+  it("does not guess between regions that equal the value", () => {
+    const r = plan("30", JSON.stringify({ retries: 30, timeout: 30 }));
+    expect(r).not.toMatchObject({ mode: "derived" });
+    expect(plan("30", JSON.stringify({ retries: 30, timeout: 5 }))).toMatchObject({
+      mode: "derived",
+      extract: { kind: "json-pointer", pointer: "/retries" },
     });
   });
 
@@ -178,22 +186,33 @@ describe("proposeSubmission", () => {
     expect(first.status).toBe("pr-opened");
     expect(again).toMatchObject({ status: "pr-opened", url: "https://example.com/pr/1" });
     expect(w.requests).toHaveLength(1);
-    expect(w.requests[0]?.branch).toBe(submitBranch(sub.key, "v"));
+    expect(w.requests[0]?.branch).toBe(
+      submitBranch(sub.key, "v", `${sub.mode}\n${sub.source.resource}`),
+    );
     expect(w.requests[0]?.automerge).toBe(false);
     expect(w.requests[0]?.title).toBe("Add a#x from a submission");
   });
 
-  it("does not retry a failed write within the window", async () => {
+  it("reports a failed write and allows a retry", async () => {
     const w = new W();
     w.outcome = { status: "failed", detail: "denied" };
     const state = new MemoryState();
     const d = deps(w, state);
-    expect((await proposeSubmission(sub, d, { expiresAt: Date.now() + 60_000 })).status).toBe(
-      "queued",
-    );
+    const first = await proposeSubmission(sub, d, { expiresAt: Date.now() + 60_000 });
+    expect(first).toMatchObject({ status: "queued", failed: true });
     await proposeSubmission(sub, d, { expiresAt: Date.now() + 60_000 });
-    expect(w.requests).toHaveLength(1);
-    const entry = [...state.ledger.values()][0] as LedgerEntry;
-    expect(entry.status).toBe("failed");
+    expect(w.requests).toHaveLength(2);
+    expect(state.ledger.size).toBe(0);
+  });
+
+  it("does not mistake a repair or another source for the same submission", async () => {
+    const w = new W();
+    const state = new MemoryState();
+    const d = deps(w, state);
+    await proposeSubmission(sub, d, { expiresAt: Date.now() + 60_000 });
+    const other = { ...sub, source: { ...sub.source, resource: "https://other.example.com/x" } };
+    await proposeSubmission(other, d, { expiresAt: Date.now() + 60_000 });
+    expect(w.requests).toHaveLength(2);
+    expect(w.requests[0]?.branch).not.toBe(w.requests[1]?.branch);
   });
 });

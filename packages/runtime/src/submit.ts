@@ -5,6 +5,7 @@
 import {
   assertRecordPrivate,
   type ChangeSet,
+  canonicalValue,
   claimedText,
   conceptIdProblem,
   type Extract,
@@ -61,6 +62,12 @@ export type SubmitReason =
   | "no-terms"
   | "not-in-source"
   | "cannot-write";
+
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** The longest an attestation may last. */
+const MAX_ATTEST_DAYS = 366;
+
+const sameRecipe = (a: unknown, b: unknown): boolean => canonicalValue(a) === canonicalValue(b);
 
 export interface SubmitResult {
   store: string;
@@ -140,9 +147,14 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   // 2. The target: an existing fact to correct, or a concept to add one to.
   const snapshot = await ctx.okf.snapshot();
   let target = request.target;
-  if (target === undefined && request.gapId !== undefined) {
+  if (request.gapId !== undefined) {
     const gap = (await ctx.gaps.list()).find((g) => g.id === request.gapId);
-    target = gap?.concept;
+    if (gap === undefined) return invalid(`The store has no gap ${sentence(request.gapId, 80)}.`);
+    const gapConcept = target?.split("#")[0];
+    if (target !== undefined && gap.concept !== undefined && gapConcept !== gap.concept) {
+      return invalid("The gap is about a different concept than the target.");
+    }
+    target ??= gap.concept;
   }
   if (target === undefined) {
     return refuse(
@@ -161,6 +173,20 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   }
   if (!target.includes("#") && inConcept.length === 0) {
     return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
+  }
+
+  if (existing === undefined) {
+    const title = sectionTitle(request, target);
+    if (title === "" || title.length > 80 || /^[#>\-*|]/.test(title) || title.includes("\u0000")) {
+      return invalid("The title must be a short plain line that does not start with markup.");
+    }
+    if (
+      inConcept.some(
+        (f) => ("section" in f.at ? f.at.section : "").toLowerCase() === title.toLowerCase(),
+      )
+    ) {
+      return invalid(`The concept already has a section called "${title}"; give another --title.`);
+    }
   }
 
   // 3. The source: permitted, and (unless attested) fetched by Silica.
@@ -187,8 +213,23 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
         "An attestation names who made it, so it needs a store that credits contributors and a labelled caller.",
       );
     }
-    if (request.attestExpires === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(request.attestExpires)) {
-      return invalid("An attested value needs attestExpires, a date (YYYY-MM-DD).");
+    if (!LABEL.test(request.contributor)) {
+      return invalid("The contributor label is not one an attestation can carry.");
+    }
+    const ends = request.attestExpires;
+    const endsAt =
+      ends !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(ends)
+        ? Date.parse(`${ends}T00:00:00Z`)
+        : Number.NaN;
+    if (
+      Number.isNaN(endsAt) ||
+      new Date(endsAt).toISOString().slice(0, 10) !== ends ||
+      endsAt <= now.getTime() ||
+      endsAt > now.getTime() + MAX_ATTEST_DAYS * 86_400_000
+    ) {
+      return invalid(
+        `An attested value needs attestExpires, a real date (YYYY-MM-DD) after today and within ${MAX_ATTEST_DAYS} days.`,
+      );
     }
     mode = "attested";
     attest = {
@@ -251,7 +292,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     existing.state === "present" &&
     claimedText(existing.value ?? "") === claimedText(request.value) &&
     existing.mode === mode &&
-    JSON.stringify(existing.source) === JSON.stringify(recipe)
+    sameRecipe(existing.source, recipe)
   ) {
     return {
       store: storeId,
@@ -313,6 +354,15 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     deadline,
   );
   await ctx.count().catch(() => undefined);
+  if (storeUpdate.failed) {
+    return refuse(
+      storeId,
+      "rejected",
+      "cannot-write",
+      `The value is supported by the source, but the store could not take the change: ${sentence(storeUpdate.detail ?? "unknown")}`,
+      { key, mode },
+    );
+  }
   if (request.gapId !== undefined) {
     const done = storeUpdate.status === "pr-opened" || storeUpdate.status === "merged";
     const waiting = storeUpdate.status === "recipe" || storeUpdate.status === "queued";
@@ -333,12 +383,14 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
 /** The id the source goes under: the one an existing fact already uses for this recipe. */
 function sourceIdFor(recipe: SourceRecipe, existing: Fact | undefined, inConcept: Fact[]): string {
   const same = [existing, ...inConcept].find(
-    (f) => f?.sourceId !== undefined && JSON.stringify(f.source) === JSON.stringify(recipe),
+    (f) => f?.sourceId !== undefined && sameRecipe(f.source, recipe),
   );
   if (same?.sourceId) return same.sourceId;
   const taken = new Set(inConcept.map((f) => f.sourceId));
   const wanted = slugOf(sourceResource(recipe)).slice(0, 30) || "source";
-  return taken.has(wanted) ? `${wanted}-${sha256Hex(JSON.stringify(recipe)).slice(0, 6)}` : wanted;
+  return taken.has(wanted)
+    ? `${wanted}-${sha256Hex(canonicalValue(recipe) ?? "").slice(0, 6)}`
+    : wanted;
 }
 
 /** The fact a submission makes: an existing one corrected, or a new section of the concept. */
@@ -357,7 +409,7 @@ function factSkeleton(
       fact: { ...rest, state: "present", value: request.value, source: recipe, sourceId },
     };
   }
-  const title = (request.title ?? sectionName(request, target)).trim();
+  const title = sectionTitle(request, target);
   const taken = new Set(inConcept.map((f) => f.id));
   const base = slugOf(title) || "fact";
   let id = base;
@@ -377,7 +429,9 @@ function factSkeleton(
   };
 }
 
-function sectionName(request: SubmitRequest, target: string): string {
+/** The name of the new section: one plain line, as the submitter titled it or the value begins. */
+function sectionTitle(request: SubmitRequest, target: string): string {
   const first = request.value.split("\n").find((l) => l.trim() !== "") ?? target;
-  return first.replace(/^#+\s*/, "").slice(0, 60);
+  const raw = request.title ?? first.replace(/^#+\s*/, "").slice(0, 60);
+  return raw.replace(/\s+/g, " ").trim();
 }

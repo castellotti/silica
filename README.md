@@ -35,7 +35,8 @@ Planned integrations include an MCP server (local or networked) and plugins for 
 
 ## Command line
 
-The `silica` command reads one store and never writes to it:
+The `silica` command reads a store. Only `silica pin --write` and `silica generate --write`
+change its files, and only in the working tree (nothing is committed):
 
 ```sh
 npm run bundle -w @silica/cli          # writes packages/cli/dist/silica.mjs
@@ -44,6 +45,8 @@ cd my-store
 silica check-store                     # OKF and Silica rules; exit code 1 on errors
 silica lookup "service-a port"         # search, check each fact, label the result
 silica verify --all                    # drift check; exit code 1 if a fact is not verified or attested
+silica pin --all                       # compute pins from the sources; add --write to record them
+silica generate generate.yaml         # propose concepts from declared sources; add --write to write them
 silica gaps list                       # knowledge gaps recorded by lookups
 silica status                          # stores, state directory and counters
 ```
@@ -76,6 +79,73 @@ the next-ranked fact with a value takes it, and the empty ones are listed after 
 line each, as known gaps (and in `--json` under `gaps`). Facts that name no verification mode rank
 lower than those that do. Answers carry the fact's text without its footnote markers; the source is
 in the line below the answer.
+
+### Pins
+
+A pin records what a fact's source looked like when the fact was last checked: a hash of the
+extracted source region, the source revision, the time, and `fact`, a fingerprint of the fact
+(its text without footnotes, source recipe, extractor and mode). A later check can then answer
+`unchanged` without comparing text while the source has not moved. `silica pin <fact-key>… | --all`
+fetches each fact's source (once per source) and reports the pin it would write:
+
+- a `pinned` fact is pinned only if it has at least one checkable term and every term occurs in
+  the source region; otherwise it is reported as not pinned, with the missing terms, and the
+  command exits with code 1;
+- a `derived` fact is only compared with its source unless you pass `--derived`;
+- an attested fact, a fact with no mode and a placeholder have nothing to pin;
+- a pin that already says the same (same region hash, revision and fingerprint) is left alone, so
+  running the command again changes nothing while the sources stay put.
+
+Without `--write` nothing is changed. With `--write` the pins are written into the store's files
+in the working tree, as one-line changes to the fact entries; the rest of each file stays as it
+was. Nothing is committed, and a store that Silica keeps as a clone of a remote is not written to:
+add a working copy with `silica store add <id> --path <directory>` and pin there. A `pinned` fact
+whose pin is missing is an error that `silica check-store` reports; `silica pin` restores it.
+
+### Generating a store
+
+`silica generate <generate.yaml>` builds concepts from sources, in code, with no model involved.
+It fetches each source once, scans it, writes one concept per document, and gives every fact a
+`derived` entry (the extractor reproduces what the concept says) and, unless `pin: false`, a pin.
+Without `--write` it reports what it would write and changes nothing. With `--write` the files are
+written into the working tree through the same writer as `silica pin`; nothing is committed, and
+a store that Silica keeps as a clone of a remote is not written to. A second run changes nothing
+while the sources stay put. Provenance is written as footnotes.
+
+```yaml
+v: 1
+pin: true # default; false writes no pins
+sources:
+  - from: { kind: file, dir: docs, glob: "**/*.md" } # a directory and a glob, or `path:` for one file
+    concept: "docs/{path}" # {stem}: file name; {path}: path under dir, without extension
+    type: Document # OKF type of a new concept (default Document)
+    sourceId: doc # key of the recipe in x-silica.sources (default source)
+    codeblocks: [install, run, test, build] # headings whose code blocks become facts (default)
+  - from:
+      { kind: git, repo: "https://git.example.com/team-x/svc", ref: main, dir: docs, glob: "*.md" }
+    concept: "svc/{stem}"
+  - from: { kind: file, path: snapshots/service-a/config.json }
+    concept: services/service-a-config
+    sourceId: config
+    facts: # facts named by hand: the extractor does the work
+      - { id: port, at: { field: port }, extract: { kind: json-pointer, pointer: /server/port } }
+```
+
+The markdown scanner makes a fact of each top-level section (the shallowest heading level, not
+counting a lone first `#` title; sub-sections belong to their section) and of each code block under
+a heading that starts with one of the `codeblocks` words. It leaves a section out, and says why, when
+the section is empty, has footnotes, shares its heading with another section, or holds a
+sub-heading that would end it inside the concept. A source named `package.json` gets the `package-json` scanner (the `name` and `version` as fields
+`package_name` and `version`, and each script as a section `Script: <name>`); one named `Makefile`
+gets the `makefile` scanner (a section `Make target: <name>` holding each target's recipe), which
+needs the store's `allowRegexExtractor` and otherwise reports that the targets were left out. Name
+`scanners: [markdown]` and so on to choose by hand. Running `generate` again is safe: a changed
+section is updated, a new one added, and a fact whose place in the source is gone is set to the
+placeholder and reported (never deleted; `silica verify` then reports it as not covered), and comes
+back when the section does. Text, frontmatter and facts that people added are kept. The sources must be allowed by the store's
+`sources.allow`, as for any fetch. A fact of the store that has the same id but names another
+place, source or extractor, and every hand-written (`pinned` or `attested`) fact, is left alone.
+Exit code 1 if a source could not be read or a fact could not be generated.
 
 ### Store settings
 
@@ -127,7 +197,7 @@ ignored entry is reported. Directory entries are cloned only over `https` unless
 
 ## Development
 
-Requirements: Node.js 22.19 or later, npm, git, and `openssl` (the fetcher tests make a
+Requirements: Node.js 26 or later, npm, git, and `openssl` (the fetcher tests make a
 throwaway certificate for their local HTTPS servers).
 
 ```sh

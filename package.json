@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "engines": {
-    "node": ">=22.19"
+    "node": ">=26"
   },
   "scripts": {
     "build": "tsc -b tsconfig.build.json",

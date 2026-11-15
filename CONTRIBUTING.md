@@ -4,7 +4,7 @@ Thank you for your interest. Silica is pre-alpha, so expect interfaces to change
 
 ## Setup
 
-- Node.js 22.19 or later (22.19 is the minimum supported version).
+- Node.js 26 or later (26.0 is the minimum supported version).
 - npm (ships with Node.js) and git.
 
 ```sh

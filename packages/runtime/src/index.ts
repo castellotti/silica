@@ -34,6 +34,21 @@ export {
   type VerifyReport,
   type VerifyRequest,
 } from "./engine.ts";
+export type {
+  GenerateAction,
+  GeneratedConcept,
+  GeneratedFact,
+  GenerateProblem,
+  GenerateReport,
+  GenerateRequest,
+} from "./generate.ts";
+export type {
+  PinAction,
+  PinFailure,
+  PinnedFact,
+  PinReport,
+  PinRequest,
+} from "./pin.ts";
 export {
   PROJECT_FILE,
   REGISTRY_FILE,

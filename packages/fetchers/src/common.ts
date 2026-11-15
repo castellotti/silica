@@ -12,6 +12,9 @@ import { isSourcePermitted } from "@silica/core";
 
 /** Largest source a fetcher returns (5 MiB). */
 export const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+/** Most files a listing returns. */
+export const MAX_LISTED = 5000;
+
 /** Longest a single fetch may take, whatever the caller's deadline (20 s). */
 export const DEFAULT_TIMEOUT_MS = 20_000;
 

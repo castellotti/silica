@@ -107,8 +107,10 @@ export function parseConcept(
   if (fm !== undefined) checkTimestamps(fm, file, issues);
   reportDuplicateHeadings(blocks, file, issues);
 
-  const { xs, storeInvalid } =
-    fm === undefined ? { xs: undefined, storeInvalid: false } : readBlock(fm, file, issues);
+  const { xs, storeInvalid, unpinned } =
+    fm === undefined
+      ? { xs: undefined, storeInvalid: false, unpinned: [] }
+      : readBlock(fm, file, issues);
   // An invalid x-silica block or listing was reported already; do not report a missing listing
   // on top.
   const invalidBlock =
@@ -118,6 +120,17 @@ export function parseConcept(
   const specs: FactSpec[] = declared ? xs.facts : [{ id: BODY_FACT_ID, at: { body: true } }];
   specs.forEach((spec, i) => {
     const fact = buildFact(concept, spec, blocks, fm, xs, sources);
+    const restorable = unpinned.find((u) => u.id === spec.id);
+    if (restorable !== undefined) {
+      const full = buildFact(concept, restorable, blocks, fm, xs, sources);
+      fact.unpinned = {
+        ...(full.mode !== undefined ? { mode: full.mode } : {}),
+        ...(full.sourceId !== undefined ? { sourceId: full.sourceId } : {}),
+        ...(full.source !== undefined ? { source: full.source } : {}),
+        ...(full.sourceRef !== undefined ? { sourceRef: full.sourceRef } : {}),
+        ...(full.extract !== undefined ? { extract: full.extract } : {}),
+      };
+    }
     if (declared) checkFact(fact, `x-silica.facts[${i}]`, file, config, issues);
     concept.facts.push(fact);
   });
@@ -281,14 +294,14 @@ function readBlock(
   fm: Record<string, unknown>,
   file: string,
   issues: IssueList,
-): { xs: XSilica | undefined; storeInvalid: boolean } {
-  if (!Object.hasOwn(fm, "x-silica")) return { xs: undefined, storeInvalid: false };
+): { xs: XSilica | undefined; storeInvalid: boolean; unpinned: FactSpec[] } {
+  if (!Object.hasOwn(fm, "x-silica")) return { xs: undefined, storeInvalid: false, unpinned: [] };
   const result = readXSilica(fm["x-silica"]);
   for (const w of result.warnings) issues.warn("x-silica", file, w.message, w.path);
   for (const e of result.errors) issues.error("x-silica", file, e.message, e.path);
   return result.ok
-    ? { xs: result.value, storeInvalid: result.storeInvalid }
-    : { xs: undefined, storeInvalid: false };
+    ? { xs: result.value, storeInvalid: result.storeInvalid, unpinned: result.unpinned }
+    : { xs: undefined, storeInvalid: false, unpinned: [] };
 }
 
 /** OKF `sources[]` entries with an id and a resource, by id. Others are tolerated and reported. */

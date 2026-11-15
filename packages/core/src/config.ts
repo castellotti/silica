@@ -39,6 +39,8 @@ export interface StoreConfig {
     confirm?: Confirm;
     automerge: Automerge;
     gate: Gate;
+    /** Add an entry to the store's `log.md` for every change Silica writes. */
+    log: boolean;
   };
   research: { inline: boolean };
   /**

@@ -144,6 +144,43 @@ const src = (path: string, ref?: string, repo = "team-x/repo.git"): SourceRecipe
   ...(ref !== undefined ? { ref } : {}),
 });
 
+describe("GitFetcher list", () => {
+  it("lists the files of a repository at a ref, with the commit as its revision", async () => {
+    const { f } = fetcher();
+    expect(await f.list?.(src(".", "main"), ctx())).toEqual({
+      ok: true,
+      rev: head,
+      paths: ["README.md", "big.txt", "config.json", "docs/guide.md", "latin1.txt"],
+      truncated: false,
+    });
+  });
+
+  it("lists one directory, with paths relative to it, and fetches no blob", async () => {
+    const { f } = fetcher();
+    expect(await f.list?.(src("docs", "main"), ctx())).toEqual({
+      ok: true,
+      rev: head,
+      paths: ["guide.md"],
+      truncated: false,
+    });
+    const repo = (await readdir(cacheDir)).find((name) => name.endsWith(".git")) ?? "";
+    const objects = await readdir(join(cacheDir, repo, "objects", "pack"));
+    expect(objects.some((name) => name.endsWith(".pack"))).toBe(true);
+    // Symbolic links are not regular files and are not listed.
+    const listed = await f.list?.(src(".", "main"), ctx());
+    expect(listed && "paths" in listed ? listed.paths : []).not.toContain("link.md");
+  });
+
+  it("lists nothing for a directory that does not exist, and refuses a source off the allowlist", async () => {
+    const { f } = fetcher();
+    expect(await f.list?.(src("nowhere", "main"), ctx())).toMatchObject({ ok: true, paths: [] });
+    expect(await f.list?.(src(".", "main", "other/repo.git"), ctx())).toMatchObject({
+      ok: false,
+      reason: "not-allowed",
+    });
+  });
+});
+
 describe("GitFetcher", () => {
   it("reads a file at a branch, with the commit id as its revision", async () => {
     const { f } = fetcher();

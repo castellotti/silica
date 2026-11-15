@@ -1,0 +1,26 @@
+{
+  "name": "@silica/scanners",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Silica scanners: deterministic proposals of facts from a source's text.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    ".": {
+      "@silica/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "dependencies": {
+    "@silica/core": "0.0.0"
+  }
+}

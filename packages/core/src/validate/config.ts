@@ -173,13 +173,14 @@ function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | und
   const wo = section(ctx, o.write, wp);
   let write: StoreConfig["write"] | undefined;
   if (wo) {
-    strictKeys(ctx, wo, wp, ["mode", "attribution", "confirm", "automerge", "gate"]);
+    strictKeys(ctx, wo, wp, ["mode", "attribution", "confirm", "automerge", "gate", "log"]);
     const mode = opt(ctx, wo, "mode", wp, enumOf(WRITE_MODES));
     const confirm = opt(ctx, wo, "confirm", wp, enumOf(CONFIRMS));
     write = {
       attribution: opt(ctx, wo, "attribution", wp, enumOf(ATTRIBUTIONS), "none").value,
       automerge: opt(ctx, wo, "automerge", wp, enumOf(AUTOMERGES), "derived-only").value,
       gate: opt(ctx, wo, "gate", wp, enumOf(GATES), "manual").value,
+      log: opt(ctx, wo, "log", wp, bool, false).value,
     };
     if (mode.value !== undefined) write.mode = mode.value;
     if (confirm.value !== undefined) write.confirm = confirm.value;

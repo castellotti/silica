@@ -93,6 +93,85 @@ describe("the bundled CLI", () => {
     expect(drifted.out).toContain("[UNVERIFIED: source changed]");
   });
 
+  it("pins: reports without --write, writes with it, and a second run changes nothing", async () => {
+    const path = join(store, "services/service-b.md");
+    const before = await readFile(path, "utf8");
+    const plain = await silica(["pin", "--all"]);
+    expect(plain).toMatchObject({ code: 0 });
+    expect(plain.out).toContain("[PIN] services/service-b#rate-limit (pinned)");
+    expect(plain.out).toContain("Nothing was changed. Run again with --write");
+    expect(await readFile(path, "utf8")).toBe(before);
+
+    const written = await silica(["pin", "--all", "--derived", "--write", "--json"]);
+    expect(written.code).toBe(0);
+    const report = JSON.parse(written.out);
+    expect(report.files).toEqual(["services/service-a.md", "services/service-b.md"]);
+    expect(report.facts.filter((f: { written: boolean }) => f.written)).toHaveLength(4);
+    const once = await readFile(path, "utf8");
+    expect(once).not.toBe(before);
+    expect((await silica(["verify", "--all"])).code).toBe(0);
+    expect((await silica(["check-store"])).out).toContain("0 errors");
+
+    const again = JSON.parse(
+      (await silica(["pin", "--all", "--derived", "--write", "--json"])).out,
+    );
+    expect(again.files).toEqual([]);
+    expect(await readFile(path, "utf8")).toBe(once);
+  });
+
+  it("exits 1 when a named fact cannot be pinned, and 2 for a usage mistake", async () => {
+    const refused = await silica(["pin", "services/service-b#retention"]);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("[NOT PINNED] services/service-b#retention");
+    expect((await silica(["pin"])).code).toBe(2);
+    expect((await silica(["pin", "--all", "services/service-b#rate-limit"])).code).toBe(2);
+  });
+
+  it("generates concepts from a file, only with --write, and a second run changes nothing", async () => {
+    const file = join(root, "generate.yaml");
+    await writeFile(
+      file,
+      [
+        "v: 1",
+        "sources:",
+        "  - from: { kind: file, dir: snapshots, glob: '**/*.markdown' }",
+        "    concept: 'docs/{path}'",
+        "",
+      ].join("\n"),
+    );
+    const plain = await silica(["generate", file]);
+    expect(plain.code).toBe(0);
+    expect(plain.out).toContain("[NEW] docs/service-b/limits#rate-limiting");
+    expect(plain.out).toContain("Nothing was changed. Run again with --write");
+    await expect(readFile(join(store, "docs/service-b/limits.md"), "utf8")).rejects.toThrow();
+
+    const written = JSON.parse((await silica(["generate", file, "--write", "--json"])).out);
+    expect(written.files).toEqual(["docs/service-a/README.md", "docs/service-b/limits.md"]);
+    expect((await silica(["check-store"])).out).toContain("0 errors");
+    expect((await silica(["verify", "docs/service-b/limits#payload-size"])).code).toBe(0);
+
+    const again = JSON.parse((await silica(["generate", file, "--write", "--json"])).out);
+    expect(again.files).toEqual([]);
+    expect(again.ok).toBe(true);
+  });
+
+  it("exits 1 when a source cannot be read, and 2 for a bad generate file", async () => {
+    const file = join(root, "generate.yaml");
+    await writeFile(
+      file,
+      "v: 1\nsources:\n  - { from: { kind: file, path: snapshots/none.md }, concept: x/none }\n",
+    );
+    const missing = await silica(["generate", file]);
+    expect(missing.code).toBe(1);
+    expect(missing.out).toContain("snapshots/none.md");
+    await writeFile(file, "v: 1\nsources: []\n");
+    const bad = await silica(["generate", file]);
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain("lists no sources");
+    expect((await silica(["generate"])).code).toBe(2);
+    expect((await silica(["generate", join(root, "nope.yaml")])).code).toBe(2);
+  });
+
   it("answers a lookup as JSON and lists the gap it records", async () => {
     const result = await silica(["lookup", "service-a port", "--limit", "1", "--json"]);
     expect(result.code).toBe(0);

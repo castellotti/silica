@@ -201,6 +201,24 @@ describe("exclude", () => {
     expect(r.ids).toEqual(["a", "tools/b"]);
   });
 
+  it("still skips excluded paths when the config has an error elsewhere", async () => {
+    const bundle = await loadBundle(
+      await tempBundle({
+        ".silica/config.yaml": "exclude: [tools]\nformat: notion\n",
+        "a.md": SERVICE,
+        "tools/b.md": BROKEN,
+      }),
+    );
+    expect([...bundle.concepts.keys()]).toEqual(["a"]);
+    expect(brief(bundle.issues)).toEqual(["error store-config .silica/config.yaml format"]);
+  });
+
+  it("reads everything when the exclude list itself is invalid", async () => {
+    const r = await ids({ "a.md": SERVICE, "tools/b.md": SERVICE }, "[tools, /abs]");
+    expect(r.ids).toEqual(["a", "tools/b"]);
+    expect(r.issues).toEqual(["error store-config .silica/config.yaml exclude[1]"]);
+  });
+
   it("does not change the content hash when only excluded files change", async () => {
     const root = await tempBundle({
       ".silica/config.yaml": config("[tools]"),

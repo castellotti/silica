@@ -10,6 +10,7 @@ import {
   conceptIdProblem,
   type Fact,
   type FactKey,
+  isPlainObject,
   type StoreConfig,
   type StoreListing,
   validateStoreConfig,
@@ -121,7 +122,7 @@ export async function readSnapshot(
       files.push(config);
       // Read here only for `exclude`, so the walk can skip those paths; buildBundle reports
       // whatever is wrong with the config.
-      exclude = readConfig(decode(config, new IssueList()), new IssueList()).exclude;
+      exclude = excludeOf(decode(config, new IssueList()));
     }
   } else if (dir !== undefined) {
     issues.error(
@@ -241,6 +242,19 @@ function defaultConfig(): StoreConfig {
   const defaults = validateStoreConfig(null);
   if (!defaults.ok) throw new Error("default store config is invalid");
   return defaults.value;
+}
+
+/**
+ * The `exclude` of a store config, read on its own: one error elsewhere in the config must not
+ * make Silica read what the store asked it to skip. An invalid `exclude` is ignored (and reported
+ * by `buildBundle`, with the rest of the config's errors).
+ */
+function excludeOf(text: string | undefined): string[] {
+  if (text === undefined) return [];
+  const parsed = parseYaml(text);
+  if (!parsed.ok || !isPlainObject(parsed.value) || !("exclude" in parsed.value)) return [];
+  const result = validateStoreConfig({ exclude: parsed.value.exclude });
+  return result.ok ? result.value.exclude : [];
 }
 
 /** The validated store config; the defaults when it is missing or invalid. */

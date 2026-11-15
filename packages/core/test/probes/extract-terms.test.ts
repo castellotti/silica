@@ -148,6 +148,12 @@ describe("term check: known misses", () => {
     expect(result.missing).toEqual([]); // known miss
   });
 
+  it("a stray initial in front of a name is dropped, so a different initial passes", () => {
+    // `X Window System` is checked as `Window System`: a leading single capital never starts a name.
+    const result = checkTerms("The X Window System.", "The Y Window System.");
+    expect(result.missing).toEqual([]); // known miss
+  });
+
   it("plain words carry no terms", () => {
     const result = checkTerms("Caching is enabled by default.", "Caching is disabled by default.");
     expect(result).toEqual({ terms: [], found: [], missing: [], truncated: false }); // known miss: nothing to check

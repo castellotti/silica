@@ -51,6 +51,13 @@ describe("renderVerify: facts that were retried", () => {
     expect(out).not.toContain("Passed on a second attempt");
   });
 
+  it("does not say the source was unreachable twice when the second attempt found something else", () => {
+    const drifted: Verdict = { ...unreachable, problem: "drifted", detail: "The source changed." };
+    const out = renderVerify(report(fact("a#x", drifted, { retried: true })));
+    expect(out).not.toContain("either time");
+    expect(out).toContain("  Checked twice: the source could not be reached the first time.\n");
+  });
+
   it("adds nothing for a fact that was not retried", () => {
     const out = renderVerify(report(fact("a#x", passed), fact("a#y", unreachable)));
     expect(out).not.toContain("second attempt");

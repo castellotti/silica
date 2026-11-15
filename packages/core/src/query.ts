@@ -56,8 +56,9 @@ export function stem(word: string): string {
   return w;
 }
 
-// A UTC offset after a time: `Z`, `+02:00`, `-0500`.
-const OFFSET = "(?:[Zz]|[+-]\\d{2}(?::?\\d{2})?)";
+// A UTC offset written right after a time: `Z`, `+02:00`, `-0500`. Never `+12` or ` -20`: a sign
+// and two digits after a space are a number in the question (`score 3:45 +12`).
+const OFFSET = "(?:[Zz]|[+-]\\d{2}:\\d{2}|[+-]\\d{4})";
 const CLOCK = "\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?";
 
 /**
@@ -67,9 +68,9 @@ const CLOCK = "\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?";
  */
 const MOMENTS = new RegExp(
   [
-    `\\b\\d{4}-\\d{2}-\\d{2}[Tt ]${CLOCK}(?:[ \\t]?${OFFSET})?`,
+    `\\b\\d{4}-\\d{2}-\\d{2}[Tt ]${CLOCK}${OFFSET}?`,
     `\\b\\d{8}[Tt]\\d{4,6}(?:[.,]\\d+)?${OFFSET}?`,
-    `\\b${CLOCK}(?:[ \\t]?(?:[ap]\\.?m\\.?\\b|${OFFSET}(?![\\p{L}\\p{N}])))?`,
+    `\\b${CLOCK}(?:[ \\t]?[ap]\\.?m\\.?\\b|${OFFSET}(?![\\p{L}\\p{N}]))?`,
     `\\b\\d{1,2}[ \\t]?[ap]\\.?m\\b\\.?`,
   ].join("|"),
   "giu",

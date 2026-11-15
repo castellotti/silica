@@ -205,6 +205,14 @@ describe("lookup", () => {
       expect(gapTerms(query)).toEqual(["deploy", "fail"]);
     });
 
+    it("keeps a signed number after a time: it is not a UTC offset", () => {
+      expect(gapTerms("ratio 16:10 -20 percent")).toEqual(["20", "percent", "ratio"]);
+      expect(gapTerms("score 3:45 +12")).toEqual(["12", "scor"]);
+      expect(gapTerms("score 3:45 +1230")).toEqual(["1230", "scor"]);
+      expect(gapTerms("deploys 12:10 -05:00 failed")).toEqual(["deploy", "fail"]);
+      expect(gapTerms("deploys 12:10-0500 failed")).toEqual(["deploy", "fail"]);
+    });
+
     it("keeps dates, numbers and words that only look like times", () => {
       expect(gapTerms("deploys 2026-11-14 failed")).toEqual(["11", "14", "2026", "deploy", "fail"]);
       expect(gapTerms("ports 8787 and 9090")).toEqual(["8787", "9090", "port"]);
@@ -305,6 +313,13 @@ describe("lookup", () => {
         "service-a#h1",
         "service-a#h2",
       ]);
+    });
+
+    it("serves a present fact as an answer, whatever its value field holds", async () => {
+      serve(fact("a", { value: undefined }), fact("b"));
+      const result = await lookup({ query: "x", limit: 1 }, deps, deadline());
+      expect(result.facts.map((f) => f.key)).toEqual(["service-a#a"]);
+      expect(result.gaps).toEqual([]);
     });
 
     it("ignores a placeholder ranked below the top `limit` hits", async () => {

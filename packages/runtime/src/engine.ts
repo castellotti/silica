@@ -812,13 +812,13 @@ export class Engine {
     const attempts = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
       const deadline = { expiresAt: this.#clock.now().getTime() + limit };
       const first = await check(fact, deadline);
-      return { fact, deadline, first, failedAt: Date.now() };
+      return { fact, deadline, first, failedAt: this.#clock.now().getTime() };
     });
     // Facts whose source could not be reached get one more try after the rest of the run, at least
     // VERIFY_RETRY_DELAY_MS after they failed and only within the time they had to begin with.
     const checked = await mapLimited(attempts, VERIFY_CONCURRENCY, async (a) => {
       if (a.first.verdict.problem !== "source-unreachable") return a.first;
-      const wait = Math.max(0, VERIFY_RETRY_DELAY_MS - (Date.now() - a.failedAt));
+      const wait = Math.max(0, VERIFY_RETRY_DELAY_MS - (this.#clock.now().getTime() - a.failedAt));
       if (this.#clock.now().getTime() + wait >= a.deadline.expiresAt) return a.first;
       await this.#sleep(wait);
       return { ...(await check(a.fact, a.deadline)), retried: true as const };

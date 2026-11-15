@@ -187,7 +187,10 @@ export class HttpFetcher implements Fetcher {
     const leave = () => {
       if (--shared.waiters === 0) shared.abort.abort();
     };
-    signal.addEventListener("abort", leave, { once: true });
+    // A caller that has already given up (its signal fired while it was checking a kept body)
+    // leaves at once: an abort event that has happened will not fire again.
+    if (signal.aborted) leave();
+    else signal.addEventListener("abort", leave, { once: true });
     return shared.promise.finally(() => signal.removeEventListener("abort", leave));
   }
 

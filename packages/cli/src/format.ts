@@ -36,7 +36,9 @@ export function renderVerify(report: VerifyReport): string {
       lines.push(
         fact.ok
           ? "  Passed on a second attempt: the source could not be reached the first time."
-          : "  Checked twice: the source could not be reached either time.",
+          : verdict.problem === "source-unreachable"
+            ? "  Checked twice: the source could not be reached either time."
+            : "  Checked twice: the source could not be reached the first time.",
       );
     }
     if (verdict.liveValue !== undefined) {

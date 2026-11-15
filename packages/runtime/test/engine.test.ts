@@ -475,9 +475,8 @@ describe("verify", () => {
       expect(report.facts.filter((f) => f.retried)).toHaveLength(1);
       expect(report.ok).toBe(true);
       expect(waits).toHaveLength(1);
-      // What is left of the two seconds after the first failure: close to all of it.
-      for (const ms of waits) expect(ms).toBeGreaterThan(1000);
-      for (const ms of waits) expect(ms).toBeLessThanOrEqual(VERIFY_RETRY_DELAY_MS);
+      // The engine clock does not move in this test, so the whole delay is left to wait.
+      for (const ms of waits) expect(ms).toBe(VERIFY_RETRY_DELAY_MS);
       expect(VERIFY_RETRY_DELAY_MS).toBeGreaterThanOrEqual(2000);
     });
 

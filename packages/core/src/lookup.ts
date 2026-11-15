@@ -123,7 +123,7 @@ export async function lookup(
   const ranked = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
     (f): f is Fact => f !== undefined,
   );
-  const hasValue = (f: Fact) => f.state === "present" && f.value !== undefined;
+  const hasValue = (f: Fact) => f.state === "present";
   const gapFacts = ranked.slice(0, limit).filter((f) => !hasValue(f));
   const answers = ranked.filter(hasValue).slice(0, limit);
   // Everything that is reported, in rank order.

@@ -286,7 +286,7 @@ function readBlock(
   const result = readXSilica(fm["x-silica"]);
   for (const w of result.warnings) issues.warn("x-silica", file, w.message, w.path);
   for (const e of result.errors) issues.error("x-silica", file, e.message, e.path);
-  const storeInvalid = result.errors.some((e) => e.path.startsWith("x-silica.store"));
+  const storeInvalid = result.errors.some((e) => /^x-silica\.store(?:[.[]|$)/.test(e.path));
   return { xs: result.ok ? result.value : undefined, storeInvalid };
 }
 

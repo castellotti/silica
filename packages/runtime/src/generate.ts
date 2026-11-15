@@ -10,6 +10,7 @@ import {
   canonicalValue,
   claimedText,
   conceptIdFor,
+  conceptIdProblem,
   type DeclaredFact,
   extract,
   type Fact,
@@ -32,7 +33,7 @@ import {
   type ProposedFact,
   type Skipped,
 } from "@silica/scanners";
-import { ChangeError } from "@silica/store-okf";
+import { ChangeError, isBundlePath, RESERVED_FILES } from "@silica/store-okf";
 import { mapLimited } from "./map-limited.ts";
 import { fetchSource, type PinContext, writeChecked } from "./pin.ts";
 
@@ -117,7 +118,7 @@ export function resourceOf(recipe: SourceRecipe): string {
     case "http":
       return recipe.url;
     case "git":
-      return `${recipe.repo.replace(/(?:\.git)?\/?$/, "")}/blob/${recipe.ref ?? "HEAD"}/${recipe.path}`;
+      return `${recipe.repo.replace(/(?:\.git)?\/?$/, "")}/blob/${recipe.ref ?? "HEAD"}/${recipe.path.split("/").map(encodeURIComponent).join("/")}`;
     case "attested":
       return "attested";
   }
@@ -250,7 +251,26 @@ async function expand(
       });
     }
   }
-  return targets;
+  return targets.filter((t) => {
+    const problem = conceptProblem(ctx, t.concept);
+    if (problem !== undefined) {
+      problems.push({ source: label(t.recipe), detail: `The concept id ${t.concept} ${problem}.` });
+    }
+    return problem === undefined;
+  });
+}
+
+/** Why a concept id cannot be written, or undefined. */
+function conceptProblem(ctx: PinContext, concept: string): string | undefined {
+  const invalid = conceptIdProblem(concept);
+  if (invalid !== undefined) return invalid;
+  if (RESERVED_FILES.has(`${concept.split("/").at(-1)}.md`)) {
+    return "is a reserved file name (index, log)";
+  }
+  if (!isBundlePath(`${concept}.md`, ctx.store.config.exclude)) {
+    return "would not be part of the store (a hidden directory, or excluded)";
+  }
+  return undefined;
 }
 
 async function list(

@@ -362,4 +362,26 @@ describe("generate", () => {
     expect((await engine.verify({ facts: "all" })).ok).toBe(true);
     expect(await read(join(store, "services/service-a-config.md"))).toContain("port: 9090");
   });
+
+  it("reports a concept id it cannot write, and still makes the others", async () => {
+    const { engine, store } = await deploy();
+    await writeFile(join(store, "snapshots", "index.markdown"), "# T\n\n## A\n\ntext\n");
+    await writeFile(join(store, "snapshots", "C#.markdown"), "# T\n\n## A\n\ntext\n");
+    const report = await engine.generate({
+      config: configOf({
+        v: 1,
+        sources: [
+          { from: { kind: "file", dir: "snapshots", glob: "*.markdown" }, concept: "{stem}" },
+          {
+            from: { kind: "file", path: "snapshots/service-b/limits.markdown" },
+            concept: ".hidden/x",
+          },
+        ],
+      }),
+    });
+    expect(report.concepts).toEqual([]);
+    expect(report.problems.map((p) => p.detail).join("\n")).toMatch(
+      /contains '#'[\s\S]*reserved file name[\s\S]*hidden directory/,
+    );
+  });
 });

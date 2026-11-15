@@ -118,7 +118,7 @@ function checkFrom(ctx: Ctx, v: unknown, path: string): GenerateFrom | undefined
   if (!many && p.value === undefined) {
     return ctx.error(path, "name 'path' (one file) or 'dir' with 'glob' (several)");
   }
-  const location = (p.value ?? dir.value) as string;
+  const location = ((p.value ?? dir.value) as string).replace(/(?<=.)\/+$/, "");
   const recipe: Record<string, unknown> = { kind, path: location };
   if (kind === "git") {
     recipe.repo = repo;

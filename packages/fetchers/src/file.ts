@@ -92,17 +92,19 @@ export class FileFetcher implements Fetcher {
     }
     const paths: string[] = [];
     let truncated = false;
+    const started = Date.now();
     const walk = async (dir: string, prefix: string, depth: number): Promise<void> => {
       let entries: Dirent[];
       try {
         entries = await readdir(dir, { withFileTypes: true });
       } catch (e) {
         if (depth === 0) throw e;
+        truncated = true; // files may be missing
         return;
       }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       for (const entry of entries) {
-        if (paths.length >= MAX_LISTED) {
+        if (truncated || paths.length >= MAX_LISTED || time.ms - (Date.now() - started) <= 0) {
           truncated = true;
           return;
         }

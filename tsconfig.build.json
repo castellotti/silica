@@ -9,6 +9,7 @@
     { "path": "packages/state-file/tsconfig.build.json" },
     { "path": "packages/writers/tsconfig.build.json" },
     { "path": "packages/runtime/tsconfig.build.json" },
+    { "path": "packages/review/tsconfig.build.json" },
     { "path": "packages/cli/tsconfig.build.json" }
   ]
 }

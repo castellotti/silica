@@ -29,6 +29,7 @@ import {
   type StoreReport,
 } from "./format.ts";
 import { initStore } from "./init.ts";
+import { reviewCommand, verifyPrCommand } from "./review.ts";
 import { directoryCommand, storeCommand } from "./stores.ts";
 
 export { EXIT, type Io };
@@ -66,6 +67,10 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await pin(rest, io);
       case "generate":
         return await generate(rest, io);
+      case "review":
+        return await reviewCommand(rest, io);
+      case "verify-pr":
+        return await verifyPrCommand(rest, io);
       case "gaps":
         return await gaps(rest, io);
       case "status":

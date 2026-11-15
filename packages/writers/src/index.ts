@@ -20,3 +20,4 @@ export {
   remoteUrl,
 } from "./local-git.ts";
 export { previewOf, type RecipeOptions, recipeOf, recipeWriter, unavailable } from "./recipe.ts";
+export { gh as runGh, git as runGit, type Ran, type RunOptions } from "./run.ts";

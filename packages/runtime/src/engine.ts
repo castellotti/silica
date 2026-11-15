@@ -164,6 +164,11 @@ export interface VerifyRequest {
   store?: string;
   /** Time limit for each fact; default: the deployment's `deadlineMs`. */
   deadlineMs?: number;
+  /**
+   * Changes a fact before it is checked (for `verify-pr`: a source in the store's own repository
+   * is read from the revision under review).
+   */
+  rewrite?: (fact: Fact) => Fact;
 }
 
 export interface CheckedFact {
@@ -892,6 +897,7 @@ export class Engine {
         else unknown.push(key);
       }
     }
+    if (request.rewrite) facts = facts.map(request.rewrite);
     const egress = this.config.egress?.allow;
     const storeRevision = await store.adapter.revision();
     const deps = {

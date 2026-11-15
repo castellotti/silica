@@ -1,0 +1,206 @@
+import { execFileSync } from "node:child_process";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type PrReport, renderJson, renderMarkdown, verifyPr } from "../src/index.ts";
+
+const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-okf");
+
+let root: string;
+let repo: string;
+
+function git(...args: string[]): string {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_")) env[k] = v;
+  return execFileSync(
+    "git",
+    ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args],
+    { cwd: repo, env, encoding: "utf8" },
+  ).trim();
+}
+
+async function edit(path: string, from: string, to: string): Promise<void> {
+  const file = join(repo, path);
+  const text = await readFile(file, "utf8");
+  if (!text.includes(from)) throw new Error(`${from} not in ${path}`);
+  await writeFile(file, text.replace(from, to));
+}
+
+/** Commits the working tree as the head of a change that starts at `main`. */
+function commit(message: string): void {
+  git("add", "-A");
+  git("commit", "-q", "-m", message);
+}
+
+async function check(over: Partial<Parameters<typeof verifyPr>[0]> = {}): Promise<PrReport> {
+  return verifyPr({
+    repo,
+    base: "main",
+    head: "change",
+    clock: { now: () => new Date("2026-11-12T12:00:00Z") },
+    ...over,
+  });
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "silica-review-"));
+  repo = join(root, "store");
+  await cp(FIXTURE, repo, { recursive: true });
+  git("init", "-q", "-b", "main");
+  commit("initial");
+  git("checkout", "-q", "-b", "change");
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+const A = "services/service-a.md";
+const B = "services/service-b.md";
+
+describe("verify-pr", () => {
+  it("passes a change that re-derives a fact from a source the same change updated", async () => {
+    // The data file and the fact derived from it change together, as in a real pull request.
+    await edit("snapshots/service-a/config.json", '"port": 8787', '"port": 9090');
+    await edit(A, "port: 8787", "port: 9090");
+    commit("Update service-a port");
+    const report = await check();
+    expect(report.facts).toMatchObject([
+      { key: "services/service-a#port", result: "pass-rederived" },
+    ]);
+    expect(report.ok).toBe(true);
+    // The data file is outside any fact, so a person looks at it.
+    expect(report.outside.map((o) => o.path)).toEqual(["snapshots/service-a/config.json"]);
+    expect(report.automergeEligible).toBe(false);
+    expect(report.label).toBe("silica:needs-human");
+  });
+
+  it("makes a change of facts only automerge-eligible", async () => {
+    // service-a's port is derived from config.json, which this change does not touch.
+    await edit(A, "port: 8787", "port: 8787 ");
+    commit("no-op");
+    const none = await check();
+    expect(none.facts).toEqual([]);
+    expect(none.automergeEligible).toBe(false);
+
+    git("checkout", "-q", "main");
+    await edit("snapshots/service-a/config.json", '"port": 8787', '"port": 9090');
+    commit("source moved");
+    git("checkout", "-q", "-B", "change");
+    await edit(A, "port: 8787", "port: 9090");
+    commit("repair");
+    const report = await check({ base: "HEAD~1" });
+    expect(report.facts.map((f) => f.result)).toEqual(["pass-rederived"]);
+    expect(report.outside).toEqual([]);
+    expect(report.automergeEligible).toBe(true);
+    expect(report.label).toBe("silica:auto");
+  });
+
+  it("fails a hand-edited value that does not match its source", async () => {
+    await edit(A, "port: 8787", "port: 1");
+    commit("hand edit");
+    const report = await check();
+    expect(report.ok).toBe(false);
+    expect(report.facts).toMatchObject([{ key: "services/service-a#port", result: "fail" }]);
+    expect(report.facts[0]?.detail).toContain("no longer matches");
+    expect(report.automergeEligible).toBe(false);
+  });
+
+  it("passes a pinned fact whose region still matches, and an attested fact", async () => {
+    await edit(
+      B,
+      'at: "2026-11-01T10:00:00Z"\n        fact',
+      'at: "2026-11-02T10:00:00Z"\n        fact',
+    );
+    await edit(B, 'expires: "2027-11-01T10:00:00Z"', 'expires: "2027-12-01T10:00:00Z"');
+    commit("refresh pin and attestation");
+    const report = await check();
+    expect(report.facts.map((f) => [f.key, f.result])).toEqual([
+      ["services/service-b#rate-limit", "pass-pinned"],
+      ["services/service-b#retention", "attested"],
+    ]);
+    expect(report.ok).toBe(true);
+    expect(report.automergeEligible).toBe(false);
+  });
+
+  it("flags text outside the facts, and a file that is not a concept", async () => {
+    await edit(
+      B,
+      "description: Limits and retention policy of service-b.",
+      "description: Changed.",
+    );
+    await writeFile(join(repo, "README.txt"), "hello");
+    commit("prose");
+    const report = await check();
+    expect(report.ok).toBe(true);
+    expect(report.outside.map((o) => o.path).sort()).toEqual([B, "README.txt"].sort());
+    expect(report.outside.find((o) => o.path === B)?.reason).toContain("frontmatter");
+  });
+
+  it("flags a change to a fact with no mode, a removed fact, and a new concept", async () => {
+    await edit(B, "# Owner\n\n_Not found._", "# Owner\n\nTeam X.");
+    commit("owner");
+    expect((await check()).outside[0]?.reason).toContain("no source");
+
+    await writeFile(
+      join(repo, "services/service-c.md"),
+      "---\ntype: Service\ntitle: service-c\ndescription: New.\n---\n\nText.\n",
+    );
+    commit("new concept");
+    const report = await check();
+    expect(report.outside.map((o) => o.path)).toContain("services/service-c.md");
+  });
+
+  it("fails the check when a commit message names a person", async () => {
+    await edit(A, "port: 8787", "port: 8787 ");
+    commit("Tidy\n\nSigned-off-by: Someone <someone@example.com>");
+    const report = await check();
+    expect(report.ok).toBe(false);
+    expect(report.privacy.length).toBeGreaterThan(0);
+    expect(report.privacy[0]?.where).toContain("commit");
+  });
+
+  it("reads a git source that points into the store's own repository from the head revision", async () => {
+    await edit(
+      A,
+      "port: { kind: file, path: snapshots/service-a/config.json }".length > 0
+        ? "config: { kind: file, path: snapshots/service-a/config.json }"
+        : "",
+      "config: { kind: git, repo: https://git.example.com/team-x/store.git, path: snapshots/service-a/config.json }",
+    );
+    commit("source is the store's own repository");
+    git("checkout", "-q", "-B", "change-base");
+    await edit("snapshots/service-a/config.json", '"port": 8787', '"port": 9090');
+    await edit(A, "port: 8787", "port: 9090");
+    commit("change data and fact together");
+    const report = await check({
+      base: "change",
+      head: "change-base",
+      ownRepo: (url) => url === "https://git.example.com/team-x/store.git",
+    });
+    expect(report.facts).toMatchObject([
+      { key: "services/service-a#port", result: "pass-rederived" },
+    ]);
+  });
+
+  it("renders the same report as JSON and markdown", async () => {
+    await edit(A, "port: 8787", "port: 1");
+    commit("hand edit");
+    const report = await check();
+    expect(JSON.parse(renderJson(report))).toMatchObject({
+      ok: false,
+      label: "silica:needs-human",
+    });
+    const md = renderMarkdown(report);
+    expect(md).toContain("## Silica check: FAILED");
+    expect(md).toContain("`services/service-a#port` | FAIL");
+  });
+
+  it("leaves no worktree behind", async () => {
+    await edit(A, "port: 8787", "port: 8787 ");
+    commit("no-op");
+    await check();
+    expect(git("worktree", "list").split("\n")).toHaveLength(1);
+  });
+});

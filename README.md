@@ -47,6 +47,8 @@ silica lookup "service-a port"         # search, check each fact, label the resu
 silica verify --all                    # drift check; exit code 1 if a fact is not verified or attested
 silica pin --all                       # compute pins from the sources; add --write to record them
 silica generate generate.yaml         # propose concepts from declared sources; add --write to write them
+silica verify-pr --base main --head HEAD   # the independent check of a store change (see docs/review.md)
+silica review 12 --post               # run that check on pull request 12 and publish the report
 silica gaps list                       # knowledge gaps recorded by lookups
 silica status                          # stores, state directory and counters
 ```

@@ -189,4 +189,38 @@ describe("the bundled CLI", () => {
     expect(result.code).toBe(2);
     expect(result.err).toContain("No Silica configuration was found");
   });
+
+  it("runs verify-pr on two revisions of a store repository, and exits 1 on a failed fact", async () => {
+    const git = (...args: string[]) =>
+      new Promise<void>((done, fail) => {
+        execFile(
+          "git",
+          [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            ...args,
+          ],
+          { cwd: store, env: { PATH: process.env.PATH ?? "", HOME: root } },
+          (error) => (error ? fail(error) : done()),
+        );
+      });
+    await git("init", "-q", "-b", "main");
+    await git("add", "-A");
+    await git("commit", "-q", "-m", "initial");
+    await git("checkout", "-q", "-b", "change");
+    await replace(join(store, "services/service-a.md"), "port: 8787", "port: 1");
+    await git("commit", "-q", "-am", "hand edit");
+    const bad = await silica(["verify-pr", "--base", "main", "--head", "change"]);
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain("## Silica check: FAILED");
+    const json = await silica(["verify-pr", "--base", "main", "--head", "main", "--json"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toMatchObject({ ok: true, facts: [] });
+    expect((await silica(["verify-pr", "--base", "main"])).code).toBe(2);
+    expect((await silica(["review", "abc"])).code).toBe(2);
+  });
 });

@@ -16,6 +16,8 @@ export interface RunOptions {
   cwd: string;
   /** Milliseconds before the process is killed. */
   timeoutMs: number;
+  /** Return stdout exactly as written, not trimmed (file contents). */
+  raw?: boolean;
 }
 
 const GIT_CONFIG = [
@@ -57,12 +59,16 @@ function run(command: string, args: string[], options: RunOptions): Promise<Ran>
         cwd: options.cwd,
         env: environment(),
         timeout: Math.max(1, options.timeoutMs),
-        maxBuffer: 16 * 1024 * 1024,
+        maxBuffer: 64 * 1024 * 1024,
         windowsHide: true,
       },
       (error, stdout, stderr) => {
         if (error === null) {
-          done({ ok: true, stdout: String(stdout).trim(), error: "" });
+          done({
+            ok: true,
+            stdout: options.raw ? String(stdout) : String(stdout).trim(),
+            error: "",
+          });
           return;
         }
         const line = String(stderr).trim().split("\n")[0] ?? "";

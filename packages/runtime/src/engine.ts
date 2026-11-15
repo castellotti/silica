@@ -38,8 +38,9 @@ import { FileStateStore } from "@silica/state-file";
 import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
+import { type GenerateReport, type GenerateRequest, generate } from "./generate.ts";
 import { mapLimited } from "./map-limited.ts";
-import { type PinReport, type PinRequest, pinFacts } from "./pin.ts";
+import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
 export interface FetcherSettings {
@@ -844,23 +845,31 @@ export class Engine {
    * managed clone is not written to.
    */
   async pin(request: PinRequest): Promise<PinReport> {
-    const runtime = this.#one(request.store);
-    const store = await runtime.lookupStore();
-    return pinFacts(
-      {
-        storeId: runtime.status.id,
-        root: runtime.status.root,
-        managed: runtime.status.managed,
-        okf: runtime.adapter,
-        store,
-        egress: this.config.egress?.allow,
-        clock: this.#clock,
-        parseYaml: yamlForExtract,
-        deadlineMs: this.config.deadlineMs,
-        concurrency: VERIFY_CONCURRENCY,
-      },
-      request,
-    );
+    return pinFacts(await this.#pinContext(request.store), request);
+  }
+
+  /**
+   * Builds concepts from the sources a generate configuration declares (see `generate`). With
+   * `write`, they are written into the store's files in the working tree; nothing is committed.
+   */
+  async generate(request: GenerateRequest): Promise<GenerateReport> {
+    return generate(await this.#pinContext(request.store), request);
+  }
+
+  async #pinContext(id: string | undefined): Promise<PinContext> {
+    const runtime = this.#one(id);
+    return {
+      storeId: runtime.status.id,
+      root: runtime.status.root,
+      managed: runtime.status.managed,
+      okf: runtime.adapter,
+      store: await runtime.lookupStore(),
+      egress: this.config.egress?.allow,
+      clock: this.#clock,
+      parseYaml: yamlForExtract,
+      deadlineMs: this.config.deadlineMs,
+      concurrency: VERIFY_CONCURRENCY,
+    };
   }
 
   /** The conformance check of one store (default: see {@link Engine.lookup}). */

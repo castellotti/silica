@@ -68,13 +68,16 @@ class Doc {
   }
 }
 
-/** Heading level for a new section: that of the last heading, one deeper below a lone title. */
+/**
+ * Heading level for a new section: that of the document's top-level sections (the shallowest
+ * heading level, not counting a lone first `#` title), so a new section is never nested in the
+ * sub-section that happens to come last. Two (below a title) when there are no sections yet.
+ */
 function newSectionLevel(blocks: MdBlocks): number {
   const headings = blocks.headings;
-  const last = headings.at(-1);
-  if (last === undefined) return 2;
-  const onlyTitle = headings.length === 1 && last.level === 1;
-  return onlyTitle ? 2 : last.level;
+  const lone = headings[0]?.level === 1 && headings.filter((h) => h.level === 1).length === 1;
+  const sections = lone ? headings.slice(1) : headings;
+  return sections.length === 0 ? 2 : Math.min(...sections.map((h) => h.level));
 }
 
 function refLabels(text: string): string[] {

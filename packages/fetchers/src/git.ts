@@ -11,6 +11,7 @@ import {
   type Fetched,
   type Fetcher,
   type FetchFailure,
+  type Listed,
   type Probed,
   parseGitRepo,
   type SourceRecipe,
@@ -24,6 +25,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   decodeText,
   failure,
+  MAX_LISTED,
   mediaTypeOf,
   timedOut,
   withinBudget,
@@ -124,8 +126,7 @@ export class GitFetcher implements Fetcher {
   async fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure> {
     const target = this.#target(src);
     if ("ok" in target) return target;
-    const name = createHash("sha256").update(target.key).digest("hex").slice(0, 32);
-    const cache = join(this.#options.cacheDir, `${name}.git`);
+    const cache = this.#cacheOf(target);
     // The fetcher's own time limit starts once it is this operation's turn; the caller's deadline
     // applies to the wait as well.
     return this.#serial(cache, ctx, () =>
@@ -133,7 +134,8 @@ export class GitFetcher implements Fetcher {
     );
   }
 
-  async #fetchIn(cache: string, s: Session): Promise<Fetched | FetchFailure> {
+  /** Makes the commit the ref names available in the cache, and returns its id. */
+  async #commitIn(cache: string, s: Session): Promise<{ ok: true; sha: string } | FetchFailure> {
     if ((await packCount(cache)) > (this.#options.maxCachePacks ?? 64)) {
       await rm(cache, { recursive: true, force: true });
     }
@@ -170,6 +172,58 @@ export class GitFetcher implements Fetcher {
       if (resolved.code !== 0) return gitFailure(resolved);
       sha = resolved.stdout.toString("utf8").trim();
     }
+    return { ok: true, sha };
+  }
+
+  async list(src: SourceRecipe, ctx: FetchCtx): Promise<Listed | FetchFailure> {
+    const target = this.#target(src, true);
+    if ("ok" in target) return target;
+    const cache = this.#cacheOf(target);
+    return this.#serial(cache, ctx, () =>
+      this.#session(target, ctx, (s) => this.#listIn(cache, s)),
+    );
+  }
+
+  async #listIn(cache: string, s: Session): Promise<Listed | FetchFailure> {
+    const commit = await this.#commitIn(cache, s);
+    if (!commit.ok) return commit;
+    const dir = s.target.path;
+    // Trees only: the file names come from the commit's trees, no blob is fetched.
+    const tree = await git(
+      s,
+      cache,
+      ["ls-tree", "-r", "-z", commit.sha, ...(dir === "" ? [] : ["--", `${dir}/`])],
+      { lazy: false, maxStdout: 8 * 1024 * 1024 },
+    );
+    if (tree.overflow) return failure("too-large", "the repository lists too many files");
+    if (tree.code !== 0) return gitFailure(tree);
+    const prefix = dir === "" ? "" : `${dir}/`;
+    const paths: string[] = [];
+    for (const entry of tree.stdout.toString("utf8").split("\0")) {
+      const m = /^(\d+) (\w+) [0-9a-f]+\t(.*)$/s.exec(entry);
+      if (m === null) continue;
+      if (m[2] !== "blob" || (m[1] !== "100644" && m[1] !== "100755")) continue;
+      const path = m[3] as string;
+      if (path.startsWith(prefix)) paths.push(path.slice(prefix.length));
+    }
+    paths.sort();
+    return {
+      ok: true,
+      rev: commit.sha,
+      paths: paths.slice(0, MAX_LISTED),
+      truncated: paths.length > MAX_LISTED,
+    };
+  }
+
+  #cacheOf(target: Target): string {
+    const name = createHash("sha256").update(target.key).digest("hex").slice(0, 32);
+    return join(this.#options.cacheDir, `${name}.git`);
+  }
+
+  async #fetchIn(cache: string, s: Session): Promise<Fetched | FetchFailure> {
+    const commit = await this.#commitIn(cache, s);
+    if (!commit.ok) return commit;
+    const sha = commit.sha;
 
     const listed = await git(s, cache, ["ls-tree", "-z", sha, "--", s.target.path], {
       lazy: false,
@@ -191,7 +245,7 @@ export class GitFetcher implements Fetcher {
   }
 
   /** Validates the recipe: kind, allowlists, an https remote, a plain ref and a relative path. */
-  #target(src: SourceRecipe): Target | FetchFailure {
+  #target(src: SourceRecipe, directory = false): Target | FetchFailure {
     if (src.kind !== "git") return failure("not-allowed", `not a git source: ${src.kind}`);
     const refused = checkAllowed(src, this.#options);
     if (refused) return refused;
@@ -206,7 +260,7 @@ export class GitFetcher implements Fetcher {
       .split("/")
       .filter((s) => s !== "" && s !== ".")
       .join("/");
-    if (path === "") return failure("not-found", "the path names no file");
+    if (path === "" && !directory) return failure("not-found", "the path names no file");
     const port = repo.port ?? "443";
     const authority = repo.port === undefined ? repo.host : `${repo.host}:${repo.port}`;
     return {

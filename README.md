@@ -35,8 +35,8 @@ Planned integrations include an MCP server (local or networked) and plugins for 
 
 ## Command line
 
-The `silica` command reads a store. Only `silica pin --write` changes its files, and only in
-the working tree (nothing is committed):
+The `silica` command reads a store. Only `silica pin --write` and `silica generate --write`
+change its files, and only in the working tree (nothing is committed):
 
 ```sh
 npm run bundle -w @silica/cli          # writes packages/cli/dist/silica.mjs
@@ -46,6 +46,7 @@ silica check-store                     # OKF and Silica rules; exit code 1 on er
 silica lookup "service-a port"         # search, check each fact, label the result
 silica verify --all                    # drift check; exit code 1 if a fact is not verified or attested
 silica pin --all                       # compute pins from the sources; add --write to record them
+silica generate generate.yaml         # propose concepts from declared sources; add --write to write them
 silica gaps list                       # knowledge gaps recorded by lookups
 silica status                          # stores, state directory and counters
 ```
@@ -100,6 +101,44 @@ in the working tree, as one-line changes to the fact entries; the rest of each f
 was. Nothing is committed, and a store that Silica keeps as a clone of a remote is not written to:
 add a working copy with `silica store add <id> --path <directory>` and pin there. A `pinned` fact
 whose pin is missing is an error that `silica check-store` reports; `silica pin` restores it.
+
+### Generating a store
+
+`silica generate <generate.yaml>` builds concepts from sources, in code, with no model involved.
+It fetches each source once, scans it, writes one concept per document, and gives every fact a
+`derived` entry (the extractor reproduces what the concept says) and, unless `pin: false`, a pin.
+Without `--write` it reports what it would write and changes nothing. With `--write` the files are
+written into the working tree through the same writer as `silica pin`; nothing is committed, and
+a store that Silica keeps as a clone of a remote is not written to. A second run changes nothing
+while the sources stay put. Provenance is written as footnotes.
+
+```yaml
+v: 1
+pin: true # default; false writes no pins
+sources:
+  - from: { kind: file, dir: docs, glob: "**/*.md" } # a directory and a glob, or `path:` for one file
+    concept: "docs/{path}" # {stem}: file name; {path}: path under dir, without extension
+    type: Document # OKF type of a new concept (default Document)
+    sourceId: doc # key of the recipe in x-silica.sources (default source)
+    codeblocks: [install, run, test, build] # headings whose code blocks become facts (default)
+  - from:
+      { kind: git, repo: "https://git.example.com/team-x/svc", ref: main, dir: docs, glob: "*.md" }
+    concept: "svc/{stem}"
+  - from: { kind: file, path: snapshots/service-a/config.json }
+    concept: services/service-a-config
+    sourceId: config
+    facts: # facts named by hand: the extractor does the work
+      - { id: port, at: { field: port }, extract: { kind: json-pointer, pointer: /server/port } }
+```
+
+The markdown scanner makes a fact of each top-level section (the shallowest heading level, not
+counting a lone first `#` title; sub-sections belong to their section) and of each code block under
+a heading that starts with one of the `codeblocks` words. It leaves a section out, and says why, when
+the section is empty, has footnotes, shares its heading with another section, or holds a
+sub-heading that would end it inside the concept. The sources must be allowed by the store's
+`sources.allow`, as for any fetch. A fact of the store that has the same id but names another
+place, source or extractor, and every hand-written (`pinned` or `attested`) fact, is left alone.
+Exit code 1 if a source could not be read or a fact could not be generated.
 
 ### Store settings
 

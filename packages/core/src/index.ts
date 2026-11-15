@@ -5,6 +5,7 @@ export * from "./allow.ts";
 export * from "./config.ts";
 export * from "./extract.ts";
 export * from "./fact-key.ts";
+export * from "./generate.ts";
 export { sha256, sha256Hex, utf8Encode } from "./hash.ts";
 export * from "./lookup.ts";
 export * from "./markdown.ts";

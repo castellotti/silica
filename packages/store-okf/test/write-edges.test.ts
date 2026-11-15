@@ -54,6 +54,23 @@ describe("writing edge cases", () => {
     expect(next).toContain("# Related\n\n- a\n- b\n\n\n[^wp]: Wikipedia\n");
   });
 
+  it("adds a section at the level of the top-level sections, not that of the last sub-section", () => {
+    const previous = md(
+      head("    - id: s", "      at: { section: One }"),
+      "# Title",
+      "",
+      "## One",
+      "",
+      "a",
+      "",
+      "### Inner",
+      "",
+      "b",
+    );
+    const next = apply(change(spec("Two", "t"), "c", { op: "create-fact" }), previous);
+    expect(next).toContain("### Inner\n\nb\n\n## Two\n\nc\n");
+  });
+
   it("works on a file with no final newline", () => {
     const previous = `${head("    - id: s", "      at: { section: One }")}# One\n\nold`;
     expect(apply(change(spec("One"), "new"), previous)).toBe(previous.replace("old", "new"));

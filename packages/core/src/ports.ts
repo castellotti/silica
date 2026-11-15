@@ -70,8 +70,24 @@ export interface Fetched {
   mediaType: string;
 }
 
+/** The regular files under a directory of a source, for the generator. */
+export interface Listed {
+  ok: true;
+  /** Revision of the listing: the commit for git, a hash of the file names for a directory. */
+  rev: string;
+  /** Paths relative to the listed directory, `/`-separated, sorted. */
+  paths: string[];
+  /** True when the listing stopped at the cap. */
+  truncated: boolean;
+}
+
 export interface Fetcher {
   readonly kind: Exclude<SourceKind, "attested">;
+  /**
+   * Lists the files under the directory the recipe's `path` names (`.` for a whole repository).
+   * Absent on fetchers that cannot list.
+   */
+  list?(src: SourceRecipe, ctx: FetchCtx): Promise<Listed | FetchFailure>;
   /** Cheap revision check. */
   probe(src: SourceRecipe, ctx: FetchCtx): Promise<Probed | FetchFailure>;
   fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure>;

@@ -1,11 +1,11 @@
 // The `silica` command. `main` takes its arguments and surroundings as parameters and returns the
 // exit code, so tests can run it in-process; `bin.ts` connects it to the real process.
 
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { GapStatus } from "@silica/core";
+import { type GapStatus, validateGenerateConfig } from "@silica/core";
 import type { Engine } from "@silica/runtime";
-import { OkfStore } from "@silica/store-okf";
+import { OkfStore, parseYaml } from "@silica/store-okf";
 import {
   EXIT,
   helped,
@@ -21,6 +21,7 @@ import {
 import {
   renderCheck,
   renderGaps,
+  renderGenerate,
   renderPin,
   renderStatus,
   renderVerify,
@@ -63,6 +64,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await verify(rest, io);
       case "pin":
         return await pin(rest, io);
+      case "generate":
+        return await generate(rest, io);
       case "gaps":
         return await gaps(rest, io);
       case "status":
@@ -193,6 +196,47 @@ async function pin(args: readonly string[], io: Io): Promise<number> {
     }),
   );
   print(io, values, report, () => renderPin(report));
+  return report.ok ? EXIT.ok : EXIT.failed;
+}
+
+async function generate(args: readonly string[], io: Io): Promise<number> {
+  const { values, positionals } = parse(args, {
+    write: { type: "boolean" },
+    deadline: { type: "string" },
+  });
+  if (helped(values, io)) return EXIT.ok;
+  const file = positionals[0];
+  if (file === undefined || positionals.length > 1) {
+    throw new UsageError("Usage: silica generate <generate.yaml> [--write] [--store <id>].");
+  }
+  const deadlineMs =
+    values.deadline === undefined ? undefined : positiveInt(values.deadline, "--deadline");
+  let text: string;
+  try {
+    text = await readFile(resolve(file), "utf8");
+  } catch {
+    throw new UsageError(`Cannot read ${file}.`);
+  }
+  const yaml = parseYaml(text);
+  if (!yaml.ok) throw new UsageError(`${file} is not valid YAML: ${yaml.message}`);
+  const checked = validateGenerateConfig(yaml.value);
+  if (!checked.ok) {
+    const problems = checked.errors.map(
+      (e) => `  ${e.path === "" ? "(file)" : e.path}: ${e.message}`,
+    );
+    throw new UsageError(`${file} is not a valid generate file:\n${problems.join("\n")}`);
+  }
+  const store = storeOf(values);
+  const report = await withEngine(values, io, (engine) =>
+    engine.generate({
+      config: checked.value,
+      ...(store !== undefined ? { store } : {}),
+      ...(values.write === true ? { write: true } : {}),
+      ...(typeof SILICA_VERSION === "string" ? { generator: `silica/${SILICA_VERSION}` } : {}),
+      ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+    }),
+  );
+  print(io, values, report, () => renderGenerate(report));
   return report.ok ? EXIT.ok : EXIT.failed;
 }
 

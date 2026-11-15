@@ -35,6 +35,14 @@ export {
   type VerifyRequest,
 } from "./engine.ts";
 export type {
+  GenerateAction,
+  GeneratedConcept,
+  GeneratedFact,
+  GenerateProblem,
+  GenerateReport,
+  GenerateRequest,
+} from "./generate.ts";
+export type {
   PinAction,
   PinFailure,
   PinnedFact,

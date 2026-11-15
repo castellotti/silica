@@ -4,6 +4,7 @@ import { type GapRecord, labelOf, oneLine, shortRev } from "@silica/core";
 import type {
   Clash,
   DirectoryStatus,
+  GenerateReport,
   ListedStore,
   PinReport,
   StoreStatus,
@@ -112,6 +113,56 @@ export function renderPin(report: PinReport): string {
     );
   } else if (set > 0) {
     lines.push("", "Nothing was changed. Run again with --write to write the pins.");
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+const GENERATE_LABEL = {
+  created: "NEW",
+  updated: "UPDATED",
+  unchanged: "UNCHANGED",
+  kept: "KEPT",
+  refused: "NOT GENERATED",
+} as const;
+
+export function renderGenerate(report: GenerateReport): string {
+  const facts = report.concepts.flatMap((c) => c.facts);
+  const tally = (action: string) => facts.filter((f) => f.action === action).length;
+  const done = report.write ? "written" : "to write";
+  const lines = [
+    `Silica store "${report.store}" at ${shortRev(report.storeRevision)}: ` +
+      `${count(report.concepts.length, "concept")}, ${count(facts.length, "fact")}: ` +
+      `${tally("created")} new, ${tally("updated")} updated, ${tally("unchanged")} unchanged, ` +
+      `${tally("kept")} kept, ${tally("refused")} not generated; ${count(report.files.length, "file")} ${done}.`,
+  ];
+  for (const concept of report.concepts) {
+    lines.push(
+      "",
+      `${concept.created ? "New concept" : "Concept"} ${oneLine(concept.concept)} from ${oneLine(concept.source)}`,
+    );
+    for (const fact of concept.facts) {
+      if (fact.action === "unchanged") continue;
+      lines.push(
+        `  [${GENERATE_LABEL[fact.action]}] ${oneLine(fact.key)}: ${oneLine(fact.detail)}`,
+      );
+    }
+    for (const left of concept.skipped) {
+      lines.push(`  [LEFT OUT] ${oneLine(left.what)}: ${oneLine(left.reason)}`);
+    }
+  }
+  if (report.problems.length > 0) {
+    lines.push("", `Sources with a problem (${report.problems.length}):`);
+    for (const p of report.problems) lines.push(`  ${oneLine(p.source)}: ${oneLine(p.detail)}`);
+  }
+  if (report.write) {
+    lines.push(
+      "",
+      report.files.length > 0
+        ? `Wrote ${report.files.join(", ")}. Nothing was committed.`
+        : "Nothing was written.",
+    );
+  } else if (report.files.length > 0) {
+    lines.push("", "Nothing was changed. Run again with --write to write these files.");
   }
   return `${lines.join("\n")}\n`;
 }

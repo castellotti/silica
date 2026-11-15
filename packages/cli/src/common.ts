@@ -40,6 +40,10 @@ Commands:
                                   pins are written into the store's files (no commit). Derived
                                   facts are only compared unless --derived. Exit code 1 if any
                                   fact could not be pinned.
+  generate <generate.yaml>        Build concepts from the sources the file declares: one concept
+           [--write]              per document, a derived fact per section, with pins. Without
+                                  --write nothing is changed; with it the files are written (no
+                                  commit). Exit code 1 if a source or fact could not be generated.
   gaps list [--status <status>]   List recorded knowledge gaps.
   status                          Show the stores, directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]

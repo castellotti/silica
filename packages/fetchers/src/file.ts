@@ -1,14 +1,15 @@
 // The `file` fetcher: local files under the roots named by `file` allow rules.
 
-import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
-import { isAbsolute, resolve, sep } from "node:path";
+import { constants, type Dirent } from "node:fs";
+import { open, readdir, realpath } from "node:fs/promises";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import type {
   AllowRule,
   FetchCtx,
   Fetched,
   Fetcher,
   FetchFailure,
+  Listed,
   Probed,
   SourceRecipe,
 } from "@silica/core";
@@ -20,6 +21,7 @@ import {
   DEFAULT_MAX_BYTES,
   decodeText,
   failure,
+  MAX_LISTED,
   mediaTypeOf,
   timedOut,
 } from "./common.ts";
@@ -32,6 +34,9 @@ export interface FileFetcherOptions extends AllowOptions {
   /** Clock for deadlines, in epoch milliseconds. Default `Date.now`. */
   now?: () => number;
 }
+
+/** Deepest directory a listing enters. */
+const MAX_DEPTH = 24;
 
 const OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0);
 
@@ -60,6 +65,65 @@ export class FileFetcher implements Fetcher {
     if (text === undefined) return failure("unsupported-media-type", "the file is not UTF-8 text");
     // The media type follows the name the fact uses, not the name a link points to.
     return { ok: true, rev: contentRev(read.bytes), text, mediaType: mediaTypeOf(read.path) };
+  }
+
+  /**
+   * The regular files under a directory, found without following symbolic links. A directory
+   * named `.git` or `node_modules` is not entered.
+   */
+  async list(src: SourceRecipe, ctx: FetchCtx): Promise<Listed | FetchFailure> {
+    if (src.kind !== "file") return failure("not-allowed", `not a file source: ${src.kind}`);
+    const refused = checkAllowed(src, this.#options);
+    if (refused) return refused;
+    const time = budget(ctx, Number.POSITIVE_INFINITY, this.#options.now ?? Date.now);
+    if (time.ms <= 0) return timedOut(time);
+    const { base, allow, egress } = this.#options;
+    let root: string;
+    try {
+      root = await realpath(isAbsolute(src.path) ? src.path : resolve(base, src.path));
+    } catch {
+      return failure("not-found", "the directory does not exist");
+    }
+    if (
+      !(await insideRoots(root, allow, base)) ||
+      (egress && !(await insideRoots(root, egress, base)))
+    ) {
+      return failure("not-allowed", "the directory's real path is outside the allowed roots");
+    }
+    const paths: string[] = [];
+    let truncated = false;
+    const walk = async (dir: string, prefix: string, depth: number): Promise<void> => {
+      let entries: Dirent[];
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch (e) {
+        if (depth === 0) throw e;
+        return;
+      }
+      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const entry of entries) {
+        if (paths.length >= MAX_LISTED) {
+          truncated = true;
+          return;
+        }
+        if (entry.isFile()) paths.push(prefix + entry.name);
+        else if (
+          entry.isDirectory() &&
+          depth < MAX_DEPTH &&
+          entry.name !== ".git" &&
+          entry.name !== "node_modules"
+        ) {
+          await walk(join(dir, entry.name), `${prefix}${entry.name}/`, depth + 1);
+        }
+      }
+    };
+    try {
+      await walk(root, "", 0);
+    } catch {
+      return failure("unreachable", "the directory could not be read");
+    }
+    paths.sort();
+    return { ok: true, rev: contentRev(Buffer.from(paths.join("\n"))), paths, truncated };
   }
 
   async #read(

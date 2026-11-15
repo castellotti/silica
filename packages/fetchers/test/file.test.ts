@@ -44,6 +44,30 @@ afterAll(async () => {
 const fetcher = (options: Partial<ConstructorParameters<typeof FileFetcher>[0]> = {}) =>
   new FileFetcher({ base, allow: ALLOW, ...options });
 
+describe("FileFetcher list", () => {
+  it("lists regular files under a directory, sorted, without following links", async () => {
+    const listed = await fetcher().list?.({ kind: "file", path: "snapshots" }, ctx());
+    expect(listed).toMatchObject({ ok: true, truncated: false });
+    const paths = listed && "paths" in listed ? listed.paths : [];
+    expect(paths).toEqual(
+      ["binary.txt", "config.json", "latin1.txt", "notes.txt", "service-a/README.md"].sort(),
+    );
+    expect(paths).not.toContain("escape.md");
+    expect(paths).not.toContain("escape-dir/secret.md");
+  });
+
+  it("refuses a directory outside the allowed roots", async () => {
+    expect(await fetcher().list?.({ kind: "file", path: "other" }, ctx())).toMatchObject({
+      ok: false,
+      reason: "not-allowed",
+    });
+    expect(await fetcher().list?.({ kind: "file", path: "snapshots/none" }, ctx())).toMatchObject({
+      ok: false,
+      reason: "not-found",
+    });
+  });
+});
+
 describe("FileFetcher", () => {
   it("reads an allowed file, with a content hash as its revision", async () => {
     const result = await fetcher().fetch(

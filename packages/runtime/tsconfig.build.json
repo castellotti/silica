@@ -9,6 +9,7 @@
   "references": [
     { "path": "../core/tsconfig.build.json" },
     { "path": "../fetchers/tsconfig.build.json" },
+    { "path": "../scanners/tsconfig.build.json" },
     { "path": "../state-file/tsconfig.build.json" },
     { "path": "../store-okf/tsconfig.build.json" }
   ]

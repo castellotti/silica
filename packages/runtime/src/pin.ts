@@ -184,7 +184,11 @@ export async function pinFacts(ctx: PinContext, request: PinRequest): Promise<Pi
   };
 }
 
-async function fetchSource(ctx: PinContext, recipe: SourceRecipe, ms: number): Promise<Region> {
+export async function fetchSource(
+  ctx: PinContext,
+  recipe: SourceRecipe,
+  ms: number,
+): Promise<Region> {
   if (recipe.kind === "attested") {
     return {
       ok: false,
@@ -377,7 +381,11 @@ function changeFor(ctx: PinContext, fact: Fact, pin: Pin): ChangeSet {
 }
 
 /** Writes a file only if it still holds what the edit was computed from. */
-async function writeChecked(path: string, previous: string | null, next: string): Promise<void> {
+export async function writeChecked(
+  path: string,
+  previous: string | null,
+  next: string,
+): Promise<void> {
   let current: string | null = null;
   try {
     current = await readFile(path, "utf8");

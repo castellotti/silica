@@ -7,11 +7,11 @@ import {
   isDatetime,
   isPlainObject,
   type MdBlocks,
+  readXSilica,
   type SourceRef,
   type StoreConfig,
   type StoreListing,
   scanMarkdown,
-  validateXSilica,
   type XSilica,
 } from "@silica/core";
 import type { IssueList } from "./issues.ts";
@@ -104,9 +104,12 @@ export function parseConcept(
   if (fm !== undefined) checkTimestamps(fm, file, issues);
   reportDuplicateHeadings(blocks, file, issues);
 
-  const xs = fm === undefined ? undefined : readXSilica(fm, file, issues);
-  // An invalid x-silica block was reported already; do not report a missing listing on top.
-  const invalidBlock = xs === undefined && fm !== undefined && Object.hasOwn(fm, "x-silica");
+  const { xs, storeInvalid } =
+    fm === undefined ? { xs: undefined, storeInvalid: false } : readBlock(fm, file, issues);
+  // An invalid x-silica block or listing was reported already; do not report a missing listing
+  // on top.
+  const invalidBlock =
+    (xs === undefined && fm !== undefined && Object.hasOwn(fm, "x-silica")) || storeInvalid;
   if (!invalidBlock) checkListing(concept, xs, file, config, issues);
   const declared = xs !== undefined && xs.facts.length > 0;
   const specs: FactSpec[] = declared ? xs.facts : [{ id: BODY_FACT_ID, at: { body: true } }];
@@ -233,19 +236,21 @@ function checkFact(
   }
 }
 
-function readXSilica(
+/**
+ * Reads the `x-silica` block, keeping what is valid: one bad fact entry or recipe is an error but
+ * leaves the others served. Only a block that cannot be read at all gives no `xs`.
+ */
+function readBlock(
   fm: Record<string, unknown>,
   file: string,
   issues: IssueList,
-): XSilica | undefined {
-  if (!Object.hasOwn(fm, "x-silica")) return undefined;
-  const result = validateXSilica(fm["x-silica"]);
+): { xs: XSilica | undefined; storeInvalid: boolean } {
+  if (!Object.hasOwn(fm, "x-silica")) return { xs: undefined, storeInvalid: false };
+  const result = readXSilica(fm["x-silica"]);
   for (const w of result.warnings) issues.warn("x-silica", file, w.message, w.path);
-  if (!result.ok) {
-    for (const e of result.errors) issues.error("x-silica", file, e.message, e.path);
-    return undefined;
-  }
-  return result.value;
+  for (const e of result.errors) issues.error("x-silica", file, e.message, e.path);
+  const storeInvalid = result.errors.some((e) => e.path.startsWith("x-silica.store"));
+  return { xs: result.ok ? result.value : undefined, storeInvalid };
 }
 
 /** OKF `sources[]` entries with an id and a resource, by id. Others are tolerated and reported. */

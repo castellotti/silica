@@ -34,6 +34,7 @@ export {
   isLevel,
   isProblem,
   MAX_REGEX_PATTERN,
+  readXSilica,
   validateExtract,
   validateFactSpec,
   validateLocus,
@@ -41,6 +42,7 @@ export {
   validateVerdict,
   validateXSilica,
   XSILICA_VERSION,
+  type XSilicaReading,
 } from "./validate/model.ts";
 export { validateProjectFile, validateRegistry } from "./validate/registry.ts";
 export {

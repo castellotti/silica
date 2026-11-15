@@ -3,6 +3,7 @@ import {
   isProblem,
   LEVELS,
   PROBLEMS,
+  readXSilica,
   type Validation,
   validateExtract,
   validateFactSpec,
@@ -453,5 +454,63 @@ describe("verdict", () => {
     expect(isLevel("verified")).toBe(false);
     expect(isProblem("missing")).toBe(false);
     expect(isLevel(1)).toBe(false);
+  });
+});
+
+describe("readXSilica (lenient)", () => {
+  const ok = { id: "ok", at: { body: true } };
+
+  it("agrees with the strict validator on a valid block", () => {
+    const strict = validateXSilica(exampleXSilica);
+    const lenient = readXSilica(exampleXSilica);
+    expect(lenient).toMatchObject({ ok: true, errors: [], warnings: strict.warnings });
+    expect(lenient.ok && lenient.value).toEqual(strict.ok && strict.value);
+  });
+
+  it("keeps valid facts next to an invalid one, which the strict validator rejects whole", () => {
+    const value = { v: 1, facts: [ok, { id: "x", at: { section: "S" }, mode: "pinned" }] };
+    expect(validateXSilica(value).ok).toBe(false);
+    const read = readXSilica(value);
+    expect(read.ok).toBe(true);
+    expect(read.ok && read.value.facts).toEqual([ok, { id: "x", at: { section: "S" } }]);
+    expect(read.errors.map((e) => e.path)).toContain("x-silica.facts[1].source");
+  });
+
+  it("drops an entry whose id or locus is invalid", () => {
+    const read = readXSilica({
+      v: 1,
+      facts: [ok, { id: "Bad Id", at: { body: true } }, { id: "n" }, 5],
+    });
+    expect(read.ok && read.value.facts).toEqual([ok]);
+    expect(read.errors.map((e) => e.path)).toEqual(
+      expect.arrayContaining(["x-silica.facts[1].id", "x-silica.facts[2].at", "x-silica.facts[3]"]),
+    );
+  });
+
+  it("drops an invalid source recipe and keeps the others", () => {
+    const read = readXSilica({
+      v: 1,
+      sources: { a: { kind: "file", path: "a.txt" }, b: { kind: "file" } },
+    });
+    expect(read.ok && Object.keys(read.value.sources)).toEqual(["a"]);
+    expect(read.errors.map((e) => e.path)).toEqual(["x-silica.sources.b.path"]);
+  });
+
+  it("keeps the first of two facts with one id", () => {
+    const read = readXSilica({ v: 1, facts: [ok, { ...ok, at: { section: "S" } }] });
+    expect(read.ok && read.value.facts).toEqual([ok]);
+    expect(read.errors).toEqual([
+      { path: "x-silica.facts[1].id", message: expect.stringContaining("duplicate") },
+    ]);
+  });
+
+  it.each([[[]], [{ v: 2 }], [{}]])("cannot read %j at all", (value) => {
+    expect(readXSilica(value).ok).toBe(false);
+  });
+
+  it("reports a facts value that is not a list and reads no facts", () => {
+    const read = readXSilica({ v: 1, facts: {} });
+    expect(read.ok && read.value.facts).toEqual([]);
+    expect(read.errors.map((e) => e.path)).toEqual(["x-silica.facts"]);
   });
 });

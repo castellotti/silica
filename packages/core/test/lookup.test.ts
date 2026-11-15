@@ -181,6 +181,76 @@ describe("lookup", () => {
     );
   });
 
+  describe("gap terms leave out moments finer than a day", () => {
+    it.each([
+      ["an ISO date-time with Z", "deploys on 2026-11-14T12:10:00Z failed"],
+      [
+        "an ISO date-time with fraction and offset",
+        "deploys on 2026-11-14T12:10:00.250+02:00 failed",
+      ],
+      ["an offset without a colon", "deploys on 2026-11-14T12:10:00-0500 failed"],
+      ["minutes only", "deploys on 2026-11-14T12:10 failed"],
+      ["a space instead of T", "deploys on 2026-11-14 12:10:30 failed"],
+      ["a lower-case t and z", "deploys on 2026-11-14t12:10:00z failed"],
+      ["the compact form", "deploys on 20261114T121000Z failed"],
+      ["a time of day", "deploys at 12:10 failed"],
+      ["a time with seconds", "deploys at 9:30:15 failed"],
+      ["a time with a fraction", "deploys at 09:30:15.25 failed"],
+      ["a time with am or pm", "deploys at 9:30 pm failed"],
+      ["a time with dots", "deploys at 9:30 p.m. failed"],
+      ["an hour with am", "deploys at 9am failed"],
+      ["an hour with pm and a space", "deploys at 10 PM failed"],
+      ["a time with Z", "deploys at 12:10Z failed"],
+    ])("%s", (_name, query) => {
+      expect(gapTerms(query)).toEqual(["deploy", "fail"]);
+    });
+
+    it("keeps dates, numbers and words that only look like times", () => {
+      expect(gapTerms("deploys 2026-11-14 failed")).toEqual(["11", "14", "2026", "deploy", "fail"]);
+      expect(gapTerms("ports 8787 and 9090")).toEqual(["8787", "9090", "port"]);
+      expect(gapTerms("ratio 16:9 and 3:2")).toEqual(["16", "2", "3", "9", "ratio"]);
+      expect(gapTerms("service-a v2 on 5 machines")).toEqual(["5", "machin", "servic", "v2"]);
+      expect(gapTerms("the team am pm schedule")).toEqual(["pm", "schedul", "team"]);
+      expect(gapTerms("10 apples")).toEqual(["10", "appl"]);
+    });
+
+    it("leaves no fragment of a time behind", () => {
+      const terms = gapTerms("Deploys at 2026-11-14T12:10:00Z and 09:30 failed");
+      for (const fragment of ["12t10", "14t12", "00z", "10", "30", "00", "09", "12"]) {
+        expect(terms).not.toContain(fragment);
+      }
+    });
+
+    it("gives the same gap for a question with and without a time", () => {
+      expect(gapTerms("billing teams at 2026-11-14T12:10:00Z")).toEqual(gapTerms("billing teams"));
+      expect(gapId("main", gapTerms("billing teams at 9:30"))).toBe(
+        gapId("main", gapTerms("billing teams")),
+      );
+    });
+
+    it("a query that is only a time has no terms", () => {
+      expect(gapTerms("2026-11-14T12:10:00Z")).toEqual([]);
+      expect(gapTerms("12:10")).toEqual([]);
+    });
+
+    it("a lookup whose query contains a time still records its gap, with no time in it", async () => {
+      const result = await lookup(
+        { query: "Which teams own billing at 2026-11-14T12:10:00Z or 09:30?" },
+        deps,
+        deadline(),
+      );
+      const terms = ["bill", "team"];
+      expect(result.research?.gapId).toBe(gapId("main", terms));
+      expect([...state.gaps.values()]).toMatchObject([{ terms, count: 1 }]);
+      expect(JSON.stringify([...state.gaps.values()])).not.toMatch(/12t10|00z|\b30\b/);
+    });
+
+    it("search still sees the whole query", async () => {
+      await lookup({ query: "billing 12:10" }, deps, deadline());
+      expect(store.searches.map((s) => s.query)).toEqual(["billing 12:10"]);
+    });
+  });
+
   it("keeps each gap term once", () => {
     expect(gapTerms("billing billing bills Billing teams team")).toEqual(["bill", "team"]);
   });

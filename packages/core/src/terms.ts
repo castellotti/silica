@@ -84,6 +84,7 @@ const UNITS = [
   "k",
   "m",
   "g",
+  "l",
   "%",
   "px",
   "em",
@@ -151,8 +152,8 @@ const NAME_STOP = new Set(
   ).split(" "),
 );
 
-/** Between the two ends of a range: `10-20`, `10 – 20`, `10 to 20`. */
-const RANGE = "(?:[ \\t]?[-–][ \\t]?|[ \\t]+to[ \\t]+)";
+/** Between the two ends of a range: `10-20`, `10 – 20`, `10—20`, `10 to 20`. */
+const RANGE = "(?:[ \\t]?[-–—][ \\t]?|[ \\t]+to[ \\t]+)";
 
 // Ordered: earlier kinds claim their text first, so a URL's host is not also a hostname term.
 const PATTERNS: [TermKind, RegExp][] = [
@@ -172,7 +173,7 @@ const PATTERNS: [TermKind, RegExp][] = [
   // Timestamps, dates, times and grouped numbers are whole terms, never split into pieces.
   [
     "number",
-    /(?<![\w.-])(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?(?:(?:[ \t]?[-–][ \t]?|[ \t]+to[ \t]+)\d+(?:\.\d+)?)?)(?![\w.-]*\w)/g,
+    /(?<![\w.-])(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?(?:(?:[ \t]?[-–—][ \t]?|[ \t]+to[ \t]+)\d+(?:\.\d+)?)?)(?:[sS][tT]|[nN][dD]|[rR][dD]|[tT][hH])?(?![\w.-]*\w)/g,
   ],
   ["name", /\b[A-Z][\w'&]*(?:[ \t]+[A-Z][\w'&]*)+/g],
 ];
@@ -205,10 +206,19 @@ function classify(kind: TermKind, text: string): Term | undefined {
       }
       return { kind: "identifier", text, caseSensitive: true }; // a file name or dotted name
     }
-    case "quantity":
+    case "quantity": {
+      // `us` (microseconds) is a unit only in lower case: `1,500 US` is a number and a word.
+      const unit = /[a-zµ]+$/i.exec(text)?.[0];
+      if (unit !== undefined && unit !== "us" && unit.toLowerCase() === "us") return undefined;
       return { kind, text, caseSensitive: false };
-    case "number":
-      return text.replace(/\D/g, "").length < 2 ? undefined : { kind, text, caseSensitive: false };
+    }
+    case "number": {
+      // An ordinal (`250,000th`, `3rd`) states the number; the suffix is not part of the term.
+      const digits = text.replace(/(?<=\d)(?:st|nd|rd|th)$/i, "");
+      return digits.replace(/\D/g, "").length < 2
+        ? undefined
+        : { kind, text: digits, caseSensitive: false };
+    }
     case "identifier": {
       if (/^(?:[A-Za-z]\.)+[A-Za-z]$/.test(text)) return undefined; // e.g, i.e
       const sensitive = /[_.$]/.test(text) || /[a-z][A-Z]|[A-Z]{2,}[a-z]/.test(text);
@@ -218,7 +228,13 @@ function classify(kind: TermKind, text: string): Term | undefined {
     }
     case "name": {
       const words = text.split(/[ \t]+/);
-      while (words.length > 0 && NAME_STOP.has(words[0] as string)) words.shift();
+      // A name does not start with a stop word or a single capital letter (`L B6ZE` after `1.6`).
+      while (
+        words.length > 0 &&
+        (NAME_STOP.has(words[0] as string) || /^[A-Z]$/.test(words[0] as string))
+      ) {
+        words.shift();
+      }
       return words.length >= 2 ? { kind, text: words.join(" "), caseSensitive: false } : undefined;
     }
   }
@@ -299,13 +315,23 @@ function termPattern(term: Term): RegExp {
   // A number or quantity may follow `~` (about 5 ms), but may not be one group of a larger
   // grouped number (1,000 in 21,000). Other terms may not follow `~` (`~/a` is not `/a`).
   const before = numeric ? "(?<![\\w.-]|(?<!\\d)\\d{1,3},)" : "(?<![\\w./~-])";
-  const after = numeric ? "(?![\\w~]|[./-][\\w]|,\\d{3}(?!\\d))" : "(?![\\w~]|[./-][\\w])";
+  // A slash ends a number, quantity, version, name or hyphenated identifier (`100 km/h`,
+  // `MX-5/Miata`); after code, paths, URLs and dotted or underscored names it joins the word.
+  const slashEnds =
+    numeric ||
+    term.kind === "version" ||
+    term.kind === "name" ||
+    (term.kind === "identifier" && /-/.test(term.text) && !/[_.$]/.test(term.text));
+  const joins = slashEnds ? "[.-]" : "[./-]";
+  const after = numeric ? `(?![\\w~]|${joins}[\\w]|,\\d{3}(?!\\d))` : `(?![\\w~]|${joins}[\\w])`;
+  // `250,000th` and `250,000` state the same number.
+  const ordinal = term.kind === "number" ? "(?:st|nd|rd|th)?" : "";
   const flags = term.caseSensitive ? "u" : "iu";
-  return new RegExp(`${before}${body}${after}`, flags);
+  return new RegExp(`${before}${body}${ordinal}${after}`, flags);
 }
 
-const RANGE_TEXT = /^(-?\d[\d.,]*)(?:\s*[-–]\s*|\s+to\s+)(\d[\d.,]*)\s*(.*)$/;
-const RANGE_PATTERN = "(?:\\s*[-–]\\s*|\\s+to\\s+)";
+const RANGE_TEXT = /^(-?\d[\d.,]*)(?:\s*[-–—]\s*|\s+to\s+)(\d[\d.,]*)\s*(.*)$/;
+const RANGE_PATTERN = "(?:\\s*[-–—]\\s*|\\s+to\\s+)";
 
 /** Digits with an optional comma before every group of three from the right. */
 function thousands(digits: string): string {

@@ -235,3 +235,178 @@ describe("checkTerms", () => {
     expect(checkTerms("port 8787", "port 8787").truncated).toBe(false);
   });
 });
+
+// Phase 1.6 (item 8): correct statements the check could not pass. Each block shows the term
+// found where the source states it, and the nearest wrong value still failing.
+describe("ordinals", () => {
+  it.each([
+    ["the 250,000th car", "250,000"],
+    ["the 23rd generation", "23"],
+    ["the 1,000,000th unit", "1,000,000"],
+    ["the 250,000TH car", "250,000"],
+  ])("%s gives the number without its suffix", (value, term) => {
+    expect(kinds(value)).toEqual([["number", term, false]]);
+  });
+
+  it("a single-digit ordinal gives no term, like a single digit", () => {
+    expect(extractTerms("the 3rd generation")).toEqual([]);
+    expect(extractTerms("step 3")).toEqual([]);
+  });
+
+  it("matches with or without the suffix, in either direction", () => {
+    expect(checkTerms("the 250,000th car", "The 250,000th car was built").missing).toEqual([]);
+    expect(checkTerms("the 250,000th car", "car number 250,000").missing).toEqual([]);
+    expect(checkTerms("the 250,000th car", "car number 250000").missing).toEqual([]);
+    expect(checkTerms("car number 250,000", "the 250,000th car").missing).toEqual([]);
+    expect(checkTerms("the 23rd", "the 23rd generation").missing).toEqual([]);
+  });
+
+  it.each([
+    ["part of a larger number", "the 1,250,000th car"],
+    ["a larger number without the suffix", "car number 1,250,000"],
+    ["a neighbouring number", "the 250,001th car"],
+    ["a neighbouring number, no suffix", "car number 250,001"],
+    ["a longer group", "the 250,0000th car"],
+    ["a word that only starts like a suffix", "the 250,000thing"],
+    ["a different ordinal of another number", "the 25,000th car"],
+  ])("a near miss still fails: %s", (_name, region) => {
+    expect(checkTerms("the 250,000th car", region).missing).toEqual(["250,000"]);
+  });
+
+  it("a different small ordinal still fails", () => {
+    expect(checkTerms("the 23rd generation", "the 24th generation").missing).toEqual(["23"]);
+    expect(checkTerms("the 23rd generation", "the 123rd generation").missing).toEqual(["23"]);
+  });
+});
+
+describe("a slash after a term", () => {
+  it.each([
+    ["quantity", "top speed 100 km/h", [["quantity", "100 km", false]]],
+    [
+      "decimal and number",
+      "bore 14.20/16 inch",
+      [
+        ["version", "14.20", true],
+        ["number", "16", false],
+      ],
+    ],
+    ["hyphenated identifier", "the MX-5/Miata", [["identifier", "MX-5", false]]],
+  ] as Array<[string, string, [TermKind, string, boolean][]]>)(
+    "%s: the term ends at the slash",
+    (_n, value, expected) => {
+      expect(kinds(value)).toEqual(expected);
+    },
+  );
+
+  it("finds the term in a region that continues with a slash", () => {
+    expect(checkTerms("top speed 100 km", "Top speed: 100 km/h").missing).toEqual([]);
+    expect(checkTerms("top speed 100 km/h", "Top speed: 100 km/h").missing).toEqual([]);
+    expect(checkTerms("bore 14.20/16 inch", "Bore 14.20/16 inch").missing).toEqual([]);
+    expect(checkTerms("the MX-5/Miata", "Sold as the MX-5/Miata in 1989").missing).toEqual([]);
+    expect(checkTerms("the Mazda Roadster", "the Mazda Roadster/Miata").missing).toEqual([]);
+    expect(checkTerms("Mazda MX-5 and 14", "Mazda MX-5/Miata and 14/16").missing).toEqual([]);
+  });
+
+  it.each([
+    ["another number before the slash", "top speed 120 km/h", "Top speed: 100 km/h"],
+    ["another unit before the slash", "top speed 100 km/h", "Top speed: 100 m/h"],
+    ["a longer number ending at the slash", "bore 4.20/16", "Bore 14.20/16"],
+    ["a different decimal", "bore 14.21/16", "Bore 14.20/16"],
+    ["a different second number", "bore 14.20/18", "Bore 14.20/16"],
+    ["a different hyphenated name", "the MX-5/Miata", "the MX-6/Miata"],
+    ["a name extended by a dot", "the MX-5/Miata", "the MX-5.1/Miata"],
+  ])("a near miss still fails: %s", (_name, value, region) => {
+    expect(checkTerms(value, region).missing.length).toBeGreaterThan(0);
+  });
+
+  it("a dot or hyphen still joins the term to the next word", () => {
+    expect(checkTerms("takes 100 km", "takes 100 km.h").missing).toEqual(["100 km"]);
+    expect(checkTerms("takes 100 km", "takes 100 km-h").missing).toEqual(["100 km"]);
+    expect(checkTerms("port 8787", "port 8787.5").missing).toEqual(["8787"]);
+  });
+
+  it("code spans, paths and URLs keep the strict rule", () => {
+    expect(checkTerms("run `npm`", "run npm/x").missing).toEqual(["npm"]);
+    expect(checkTerms("see src/core/x", "see src/core/x/y").missing).toEqual(["src/core/x"]);
+    expect(checkTerms("see /etc/app", "see /etc/app/x").missing).toEqual(["/etc/app"]);
+    expect(checkTerms("at https://example.com/a", "at https://example.com/a/b").missing).toEqual([
+      "https://example.com/a",
+    ]);
+    expect(checkTerms("set my_var", "set my_var/x").missing).toEqual(["my_var"]);
+    expect(checkTerms("call os.path", "call os.path/x").missing).toEqual(["os.path"]);
+  });
+});
+
+describe("the unit us", () => {
+  it("is a unit in lower case only", () => {
+    expect(kinds("takes 5 us")).toEqual([["quantity", "5 us", false]]);
+    expect(kinds("takes 5us")).toEqual([["quantity", "5us", false]]);
+    expect(kinds("takes 1,500 US dollars")).toEqual([["number", "1,500", false]]);
+    expect(kinds("10 US states")).toEqual([["number", "10", false]]);
+    expect(kinds("a 10-20 Us range")).toEqual([["number", "10-20", false]]);
+  });
+
+  it("a capitalised US is a word after a number, so only the number must occur", () => {
+    expect(checkTerms("1,500 US dollars", "1,500 dollars").missing).toEqual([]);
+  });
+
+  it("a number with its lower-case unit still needs the unit", () => {
+    expect(checkTerms("takes 5 us", "takes 5 ms").missing).toEqual(["5 us"]);
+    expect(checkTerms("takes 5 us", "takes 6 us").missing).toEqual(["5 us"]);
+    expect(checkTerms("1,500 US dollars", "1,600 dollars").missing).toEqual(["1,500"]);
+  });
+});
+
+describe("a single capital letter in a name", () => {
+  it("does not start a multi-word name", () => {
+    expect(kinds("a 1.6 L B6ZE engine")).toEqual([["quantity", "1.6 L", false]]);
+    expect(kinds("model Z Mazda Roadster")).toEqual([["name", "Mazda Roadster", false]]);
+  });
+
+  it("still takes part in the middle of a name", () => {
+    expect(kinds("Vitamin C Tablets")).toEqual([["name", "Vitamin C Tablets", false]]);
+  });
+
+  it("the quantity of a litre unit is checked", () => {
+    expect(checkTerms("1.6 L B6ZE", "1.6 L B6ZE").missing).toEqual([]);
+    expect(checkTerms("1.6 L B6ZE", "1.6 litre engine").missing).toEqual(["1.6 L"]);
+    expect(checkTerms("1.6 L B6ZE", "1.8 L B6ZE").missing).toEqual(["1.6 L"]);
+    expect(checkTerms("1.6 L B6ZE", "1.6 LB6ZE").missing).toEqual(["1.6 L"]);
+  });
+
+  it("a name of two or more words must still occur whole", () => {
+    expect(checkTerms("the Mazda Roadster", "the Mazda Coupe").missing).toEqual(["Mazda Roadster"]);
+    expect(checkTerms("Vitamin C Tablets", "Vitamin D Tablets").missing).toEqual([
+      "Vitamin C Tablets",
+    ]);
+  });
+});
+
+describe("the em dash in a range", () => {
+  it.each([
+    ["quantity", "takes 10—20 ms", [["quantity", "10—20 ms", false]]],
+    ["spaced quantity", "takes 10 — 20 ms", [["quantity", "10 — 20 ms", false]]],
+    ["number range", "ports 8000—8100", [["number", "8000—8100", false]]],
+  ] as Array<[string, string, [TermKind, string, boolean][]]>)("%s", (_n, value, expected) => {
+    expect(kinds(value)).toEqual(expected);
+  });
+
+  it("matches in every spelling of the separator", () => {
+    expect(checkTerms("takes 10—20 ms", "takes 10-20 ms").missing).toEqual([]);
+    expect(checkTerms("takes 10-20 ms", "takes 10—20 ms").missing).toEqual([]);
+    expect(checkTerms("takes 10 — 20 ms", "takes 10 to 20 ms").missing).toEqual([]);
+    expect(checkTerms("takes 10 to 20 ms", "takes 10–20ms").missing).toEqual([]);
+    expect(checkTerms("ports 8000—8100", "ports 8000-8100").missing).toEqual([]);
+  });
+
+  it.each([
+    ["a changed end", "takes 10—20 ms", "takes 10—30 ms"],
+    ["a changed start", "takes 10—20 ms", "takes 5—20 ms"],
+    ["a changed unit", "takes 10—20 ms", "takes 10—20 s"],
+    ["no separator", "takes 10—20 ms", "takes 10 20 ms"],
+    ["a longer end", "takes 10—20 ms", "takes 10—200 ms"],
+    ["a changed port range", "ports 8000—8100", "ports 8000—8101"],
+  ])("a near miss still fails: %s", (_name, value, region) => {
+    expect(checkTerms(value, region).missing.length).toBeGreaterThan(0);
+  });
+});

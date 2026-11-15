@@ -28,6 +28,8 @@ export {
   refreshDelay,
   type StoreState,
   type StoreStatus,
+  type UncheckedFact,
+  type UncheckedReason,
   type VerifyReport,
   type VerifyRequest,
 } from "./engine.ts";

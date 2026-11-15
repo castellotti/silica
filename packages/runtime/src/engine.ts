@@ -146,8 +146,21 @@ export interface VerifyReport {
   facts: CheckedFact[];
   /** Requested keys the store does not have. */
   unknown: string[];
-  /** With `all`: facts that name no verification mode, so there is nothing to check. */
-  unchecked: string[];
+  /** With `all`: facts that name no verification mode, so there is nothing to check, and why. */
+  unchecked: UncheckedFact[];
+}
+
+/** Why a fact was not checked: its locus holds the placeholder, does not exist, or it has no mode. */
+export type UncheckedReason = "placeholder" | "absent" | "no-mode";
+
+export interface UncheckedFact {
+  key: string;
+  reason: UncheckedReason;
+}
+
+/** Why a fact with no mode is not checked: what its locus holds comes first. */
+function uncheckedReason(fact: Fact): UncheckedReason {
+  return fact.state === "present" ? "no-mode" : fact.state;
 }
 
 /** Facts one `verify` call checks at the same time. */
@@ -747,10 +760,12 @@ export class Engine {
     const byKey = new Map(all.map((f) => [f.key as string, f]));
     let facts: Fact[];
     const unknown: string[] = [];
-    const unchecked: string[] = [];
+    const unchecked: UncheckedFact[] = [];
     if (request.facts === "all") {
       facts = all.filter((f) => f.mode !== undefined);
-      for (const f of all) if (f.mode === undefined) unchecked.push(f.key);
+      for (const f of all) {
+        if (f.mode === undefined) unchecked.push({ key: f.key, reason: uncheckedReason(f) });
+      }
     } else {
       facts = [];
       for (const key of new Set(request.facts)) {

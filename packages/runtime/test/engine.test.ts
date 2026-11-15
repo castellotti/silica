@@ -400,10 +400,28 @@ describe("verify", () => {
     ]);
     expect(report.facts[4]?.attestExpires).toBe("2027-11-01T10:00:00Z");
     expect(report.unchecked).toEqual([
-      "glossary/deployments#body",
-      "guides/onboarding#body",
-      "services/service-b#owner",
+      { key: "glossary/deployments#body", reason: "no-mode" },
+      { key: "guides/onboarding#body", reason: "no-mode" },
+      { key: "services/service-b#owner", reason: "placeholder" },
     ]);
+  });
+
+  it("says a fact whose locus does not exist is absent, not just unchecked", async () => {
+    const { engine } = await deploy({
+      edit: (s) =>
+        replace(
+          join(s, "services/service-b.md"),
+          "      at: { section: Owner }\n",
+          "      at: { section: Owner }\n    - id: gone\n      at: { section: Gone }\n",
+        ),
+    });
+    const report = await engine.verify({ facts: "all" });
+    expect(report.unchecked).toContainEqual({ key: "services/service-b#gone", reason: "absent" });
+    expect(report.unchecked).toContainEqual({
+      key: "services/service-b#owner",
+      reason: "placeholder",
+    });
+    expect(report.ok).toBe(true);
   });
 
   it("fails on drift, an expired attestation, a fact without a source and an unknown key", async () => {

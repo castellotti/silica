@@ -53,7 +53,50 @@ Every command takes `--json`. Without `--config <file>`, the command uses the fi
 `SILICA_STORE_REMOTE` variables, then your registry (below), then the nearest enclosing directory
 that holds `.silica/config.yaml`. `silica verify` fetches every source again and writes nothing, so it can run
 on a schedule. `silica verify --all` checks the facts that name a verification mode and lists the
-others without failing on them.
+others without failing on them, grouped by why they were not checked:
+
+```text
+Not checked, the store holds a placeholder (2):
+  services/service-b#owner
+  …
+Not checked, the fact's place in its concept does not exist (1):
+  …
+Not checked, no verification mode (3):
+  …
+```
+
+In `--json` output, `unchecked` is a list of `{ "key": …, "reason": "placeholder" | "absent" |
+"no-mode" }`. A fact whose source could not be reached is tried once more at the end of the run, at
+least two seconds after it failed and within its own time limit; the report says which facts passed
+or failed on that second attempt.
+
+`silica lookup` answers with the facts that have a value, best first, up to `--limit`. A fact whose
+place in the store holds the placeholder (`_Not found._`), or does not exist, takes no answer slot:
+the next-ranked fact with a value takes it, and the empty ones are listed after the answers, one
+line each, as known gaps (and in `--json` under `gaps`). Facts that name no verification mode rank
+lower than those that do. Answers carry the fact's text without its footnote markers; the source is
+in the line below the answer.
+
+### Store settings
+
+A store's own settings are in `.silica/config.yaml`. Besides the source allowlist and write policy,
+`exclude` lists directories (or files) that Silica never reads, relative to the store root:
+
+```yaml
+exclude: [tools, drafts/old]
+```
+
+Markdown files at or under an excluded path are not concepts, are not checked by `silica check-store`,
+and do not count when Silica compares the files it read with the store's git commit, so a store
+that keeps helper notes or scripts in its repository still reports a clean revision. Entries match
+whole path segments (`tools` does not exclude `tools-extra`), and `.gitignore` is not consulted.
+Paths starting with `.` are never read anyway and cannot be listed; `.silica/config.yaml` is always
+read.
+
+`silica check-store` also warns about pins that cannot work: a pinned fact whose text has no
+checkable term (a number, version, name or code span) can only ever become stale, and a pin
+without a fact fingerprint, or with one that no longer matches the fact, can never report
+`unchanged`.
 
 ### Several stores and directories
 

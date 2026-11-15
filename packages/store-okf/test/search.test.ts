@@ -106,6 +106,27 @@ describe("ranking", () => {
     expect(idx.search("deployment", 5).map((h) => h.key)).toEqual(["b-checked#f", "a-plain#body"]);
   });
 
+  it("does not halve the score of a placeholder, so it can be reported as a known gap", () => {
+    const facts = () => [
+      "x-silica:",
+      "  v: 1",
+      "  sources: { s: { kind: file, path: a.txt } }",
+      "  facts:",
+      "    - { id: a, at: { section: Recalls }, source: s, mode: derived, extract: { kind: whole } }",
+      "    - { id: b, at: { section: Recalls } }",
+    ];
+    const body = ["# Recalls", "", "Brake recall."];
+    const filled = index(["c", ["title: Car", ...facts()], ...body]);
+    const hole = index(["c", ["title: Car", ...facts()], "# Recalls", "", "_Not found._"]);
+    const full = filled.search("car recalls", 5);
+    // With a value and no mode, fact b scores half of fact a (same locus, same title)...
+    expect(full[1]?.score).toBeCloseTo((full[0]?.score ?? 0) / 2, 12);
+    // ...as a placeholder it keeps its full score: it is a gap to report, not an unverifiable answer.
+    const placeholder = hole.search("car recalls", 5).find((h) => h.key === "c#b");
+    const sourced = hole.search("car recalls", 5).find((h) => h.key === "c#a");
+    expect(placeholder?.score).toBeGreaterThan((sourced?.score ?? 0) * 0.9);
+  });
+
   it("weights a section heading above the section text", () => {
     const idx = index([
       "service",

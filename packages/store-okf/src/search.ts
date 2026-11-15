@@ -19,7 +19,11 @@ const B = 0.75;
 /** Weight of query terms added by alias expansion, relative to the terms the caller typed. */
 const EXPANSION_WEIGHT = 0.5;
 
-/** A fact with no verification mode cannot be checked, so it ranks at half the score it earns. */
+/**
+ * A fact that has a value but no verification mode cannot be checked, so it ranks at half the
+ * score it earns. A placeholder or absent fact is not that: it has no value to be unverifiable, and
+ * is reported as a known gap, so it keeps its full score and can be seen as one.
+ */
 const UNVERIFIABLE_FACTOR = 0.5;
 
 /** Field weights: a term in a concept title counts three times as much as one in a fact value. */
@@ -31,7 +35,7 @@ interface Doc {
   tf: Map<string, number>;
   /** Weighted length. */
   length: number;
-  /** Multiplies the score: 1, or {@link UNVERIFIABLE_FACTOR} for a fact with no mode. */
+  /** Multiplies the score: 1, or {@link UNVERIFIABLE_FACTOR} for a valued fact with no mode. */
   factor: number;
 }
 
@@ -76,7 +80,8 @@ export class SearchIndex {
           [heading, WEIGHTS.heading],
           [fact.value === undefined ? "" : normalise(stripFootnotes(fact.value)), WEIGHTS.value],
         ]);
-        this.#add(fact.key, shared, own, fact.mode === undefined ? UNVERIFIABLE_FACTOR : 1);
+        const unverifiable = fact.mode === undefined && fact.state === "present";
+        this.#add(fact.key, shared, own, unverifiable ? UNVERIFIABLE_FACTOR : 1);
       }
     }
     const total = this.#docs.reduce((sum, d) => sum + d.length, 0);

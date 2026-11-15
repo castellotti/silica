@@ -36,6 +36,9 @@ export interface HttpFetcherOptions extends AllowOptions, AddressOptions {
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 /** Validators remembered per URL for conditional probes. */
 const MAX_CACHE = 256;
+/** Bodies a probe downloaded, kept for the fetch that follows it: how many, and for how long. */
+const MAX_BODIES = 8;
+const BODY_TTL_MS = 60_000;
 const USER_AGENT = "silica-fetcher";
 
 interface Validators {
@@ -51,6 +54,23 @@ interface Body {
   validators: Omit<Validators, "rev">;
 }
 
+/** The result of reading a URL: a body (with every URL that was requested to get it), or a revision. */
+type Outcome = { ok: true; body: Body; hops: URL[] } | { ok: true; rev: string } | FetchFailure;
+
+/** One request several callers wait for; it is cancelled when the last of them gives up. */
+interface Shared {
+  promise: Promise<Outcome>;
+  abort: AbortController;
+  waiters: number;
+}
+
+/** A body a probe downloaded, and when. */
+interface Stored {
+  body: Body;
+  hops: URL[];
+  at: number;
+}
+
 /**
  * Fetches `https` URLs. Before every request, including each redirect, the URL must pass both
  * allowlists and every address its host resolves to must pass the address policy; the connection
@@ -64,6 +84,10 @@ export class HttpFetcher implements Fetcher {
   /** Node's default roots plus the extra authorities, built once; undefined without extras. */
   readonly #tls: SecureContext | undefined;
   readonly #validators = new Map<string, Validators>();
+  /** Requests under way for a URL, shared by every caller that asks for it meanwhile. */
+  readonly #inflight = new Map<string, Shared>();
+  /** Bodies downloaded by `probe`, newest last. */
+  readonly #bodies = new Map<string, Stored>();
 
   constructor(options: HttpFetcherOptions) {
     this.#options = options;
@@ -76,7 +100,10 @@ export class HttpFetcher implements Fetcher {
   async probe(src: SourceRecipe, ctx: FetchCtx): Promise<Probed | FetchFailure> {
     const result = await this.#get(src, ctx, true);
     if (!result.ok) return result;
-    return { ok: true, rev: "rev" in result ? result.rev : this.#remember(src, result.body) };
+    if ("rev" in result) return { ok: true, rev: result.rev };
+    // Keep the body: the fetch that follows a changed revision needs it.
+    if (src.kind === "http") this.#keep(src.url, result);
+    return { ok: true, rev: this.#remember(src, result.body) };
   }
 
   async fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure> {
@@ -107,11 +134,64 @@ export class HttpFetcher implements Fetcher {
     return rev;
   }
 
-  async #get(
-    src: SourceRecipe,
-    ctx: FetchCtx,
-    conditional: boolean,
-  ): Promise<{ ok: true; body: Body } | { ok: true; rev: string } | FetchFailure> {
+  /** Keeps a body for later fetches, dropping the oldest beyond the limit. */
+  #keep(url: string, body: { body: Body; hops: URL[] }): void {
+    this.#bodies.delete(url);
+    if (this.#bodies.size >= MAX_BODIES) {
+      const oldest = this.#bodies.keys().next().value;
+      if (oldest !== undefined) this.#bodies.delete(oldest);
+    }
+    this.#bodies.set(url, { ...body, at: (this.#options.now ?? Date.now)() });
+  }
+
+  /**
+   * A kept body for `url`, if it is young enough and every URL it was read through passes both
+   * allowlists and the address policy now, exactly as for a new request.
+   */
+  async #reuse(url: string): Promise<Outcome | undefined> {
+    const kept = this.#bodies.get(url);
+    if (kept === undefined) return undefined;
+    if ((this.#options.now ?? Date.now)() - kept.at >= BODY_TTL_MS) {
+      this.#bodies.delete(url);
+      return undefined;
+    }
+    for (const hop of kept.hops) {
+      const refused = checkAllowed({ kind: "http", url: hop.href }, this.#options);
+      if (refused) return failure("not-allowed", "the source is not on the allowlist");
+      const resolved = await resolvePublic(hop.hostname, this.#options);
+      if (!resolved.ok) return resolved;
+    }
+    return { ok: true, body: kept.body, hops: kept.hops };
+  }
+
+  /**
+   * Reads a URL without validators. A request already under way for the URL is joined instead
+   * of making another; it is aborted only when every caller has given up.
+   */
+  #share(url: string, signal: AbortSignal): Promise<Outcome> {
+    let entry = this.#inflight.get(url);
+    if (entry === undefined || entry.abort.signal.aborted) {
+      const abort = new AbortController();
+      const created: Shared = {
+        abort,
+        waiters: 0,
+        promise: this.#follow(new URL(url), undefined, abort.signal).finally(() => {
+          if (this.#inflight.get(url) === created) this.#inflight.delete(url);
+        }),
+      };
+      this.#inflight.set(url, created);
+      entry = created;
+    }
+    const shared = entry;
+    shared.waiters++;
+    const leave = () => {
+      if (--shared.waiters === 0) shared.abort.abort();
+    };
+    signal.addEventListener("abort", leave, { once: true });
+    return shared.promise.finally(() => signal.removeEventListener("abort", leave));
+  }
+
+  async #get(src: SourceRecipe, ctx: FetchCtx, conditional: boolean): Promise<Outcome> {
     if (src.kind !== "http") return failure("not-allowed", `not an http source: ${src.kind}`);
     const refused = checkAllowed(src, this.#options);
     if (refused) return refused;
@@ -121,15 +201,17 @@ export class HttpFetcher implements Fetcher {
       this.#options.now ?? Date.now,
     );
     const known = conditional ? this.#validators.get(src.url) : undefined;
-    return withinBudget(time, (signal) => this.#follow(new URL(src.url), known, signal));
+    const url = src.url;
+    return withinBudget(time, async (signal) => {
+      if (known !== undefined) return this.#follow(new URL(url), known, signal);
+      // A fetch takes the body a probe has just downloaded; a probe always asks the server.
+      return (conditional ? undefined : await this.#reuse(url)) ?? this.#share(url, signal);
+    });
   }
 
-  async #follow(
-    start: URL,
-    known: Validators | undefined,
-    signal: AbortSignal,
-  ): Promise<{ ok: true; body: Body } | { ok: true; rev: string } | FetchFailure> {
+  async #follow(start: URL, known: Validators | undefined, signal: AbortSignal): Promise<Outcome> {
     const maxRedirects = this.#options.maxRedirects ?? 5;
+    const hops: URL[] = [];
     let url = start;
     for (let hop = 0; ; hop++) {
       if (hop > 0) {
@@ -139,6 +221,7 @@ export class HttpFetcher implements Fetcher {
       }
       const resolved = await resolvePublic(url.hostname, this.#options);
       if (!resolved.ok) return resolved;
+      hops.push(url);
 
       // A timeout during the request or the body is reported by `withinBudget`, whatever this returns.
       const response = await this.#request(url, resolved.address, known, signal);
@@ -164,7 +247,8 @@ export class HttpFetcher implements Fetcher {
       if (status === 304 && known) return { ok: true, rev: known.rev };
       if (status === 404 || status === 410) return failure("not-found", `HTTP ${status}`);
       if (status !== 200) return failure("unreachable", `HTTP ${status}`);
-      return this.#body(res);
+      const body = await this.#body(res);
+      return body.ok ? { ok: true, body: body.body, hops } : body;
     }
   }
 

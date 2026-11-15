@@ -307,9 +307,151 @@ describe("HttpFetcher", () => {
 
     it("never sends a conditional request from fetch", async () => {
       const { f } = fetcher();
-      await f.probe(http("/etag"), ctx());
+      // The first fetch remembers the validators; the second must still ask for the whole body.
+      await f.fetch(http("/etag"), ctx());
       expect(await f.fetch(http("/etag"), ctx())).toMatchObject({ ok: true, text: "content v1" });
-      expect(server.requests[1]?.headers["if-none-match"]).toBeUndefined();
+      expect(server.requests.map((r) => r.headers["if-none-match"])).toEqual([
+        undefined,
+        undefined,
+      ]);
+    });
+  });
+
+  describe("shared requests", () => {
+    it("gives concurrent fetches of one URL one request", async () => {
+      const { f } = fetcher();
+      const results = await Promise.all([1, 2, 3].map(() => f.fetch(http("/readme.md"), ctx())));
+      expect(server.requests).toHaveLength(1);
+      for (const r of results) expect(r).toMatchObject({ ok: true, text: README });
+    });
+
+    it("shares one request between a probe and a fetch, and does not mix URLs", async () => {
+      const { f } = fetcher();
+      const [probed, fetched, other] = await Promise.all([
+        f.probe(http("/readme.md"), ctx()),
+        f.fetch(http("/readme.md"), ctx()),
+        f.fetch(http("/data.json"), ctx()),
+      ]);
+      expect(server.requests.map((r) => r.path).sort()).toEqual(["/data.json", "/readme.md"]);
+      expect(probed).toEqual({ ok: true, rev: sha(README) });
+      expect(fetched).toMatchObject({ ok: true, text: README });
+      expect(other).toMatchObject({ ok: true, text: '{"port":8080}' });
+    });
+
+    it("does not remember a fetched body: the next fetch asks again", async () => {
+      const { f } = fetcher();
+      await f.fetch(http("/readme.md"), ctx());
+      await f.fetch(http("/readme.md"), ctx());
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("lets one caller give up while another keeps waiting on the same request", async () => {
+      const { f } = fetcher();
+      const [short, long] = await Promise.all([
+        f.fetch(http("/slow"), ctx(200)),
+        f.fetch(http("/slow"), ctx(700)),
+      ]);
+      expect(short).toMatchObject({ ok: false, reason: "deadline" });
+      expect(long).toMatchObject({ ok: false, reason: "deadline" });
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it("starts a new request once every caller has given up on the last", async () => {
+      const { f } = fetcher();
+      await f.fetch(http("/slow"), ctx(150));
+      await f.fetch(http("/slow"), ctx(150));
+      expect(server.requests).toHaveLength(2);
+    });
+  });
+
+  describe("reusing a probed body", () => {
+    it("serves the fetch after a probe from the probe's download", async () => {
+      const { f } = fetcher();
+      const probed = await f.probe(http("/readme.md"), ctx());
+      const fetched = await f.fetch(http("/readme.md"), ctx());
+      expect(server.requests).toHaveLength(1);
+      expect(fetched).toMatchObject({ ok: true, text: README, mediaType: "text/markdown" });
+      expect(probed.ok && fetched.ok && probed.rev === fetched.rev).toBe(true);
+    });
+
+    it("converts a reused HTML body like a fresh one", async () => {
+      const { f } = fetcher();
+      await f.probe(http("/page.html"), ctx());
+      const fresh = await fetcher().f.fetch(http("/page.html"), ctx());
+      expect(server.requests).toHaveLength(2);
+      expect(await f.fetch(http("/page.html"), ctx())).toEqual(fresh);
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("keeps serving fetches for a minute, and asks again after", async () => {
+      let offset = 0;
+      const { f } = fetcher({ now: () => Date.now() + offset });
+      await f.probe(http("/readme.md"), ctx(300_000));
+      offset = 59_000;
+      await f.fetch(http("/readme.md"), ctx(300_000));
+      await f.fetch(http("/readme.md"), ctx(300_000));
+      expect(server.requests).toHaveLength(1);
+      offset = 60_001;
+      await f.fetch(http("/readme.md"), ctx(300_000));
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("keeps at most eight bodies, dropping the oldest", async () => {
+      const { f } = fetcher();
+      const url = (n: number) => http(`/readme.md?n=${n}`);
+      for (let n = 1; n <= 9; n++) await f.probe(url(n), ctx());
+      expect(server.requests).toHaveLength(9);
+      await f.fetch(url(9), ctx());
+      expect(server.requests).toHaveLength(9);
+      await f.fetch(url(1), ctx());
+      expect(server.requests).toHaveLength(10);
+    });
+
+    it("keeps a body from a probe whose validators had expired", async () => {
+      const { f } = fetcher();
+      await f.probe(http("/etag"), ctx());
+      version = "v2";
+      expect(await f.probe(http("/etag"), ctx())).toEqual({ ok: true, rev: sha("content v2") });
+      expect(await f.fetch(http("/etag"), ctx())).toMatchObject({ ok: true, text: "content v2" });
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("does not keep the body of a probe answered 304", async () => {
+      const { f } = fetcher();
+      await f.fetch(http("/etag"), ctx()); // remembers the validators
+      await f.probe(http("/etag"), ctx()); // 304
+      await f.fetch(http("/etag"), ctx());
+      expect(server.requests).toHaveLength(3);
+    });
+
+    it("checks the address policy again before reusing a body", async () => {
+      let open = true;
+      const { f, calls } = fetcher({ addressAllowed: (a) => open && loopbackOnly(a) });
+      await f.probe(http("/redirect-ok"), ctx());
+      const before = calls.length;
+      expect(await f.fetch(http("/redirect-ok"), ctx())).toMatchObject({ ok: true, text: README });
+      // One lookup for each URL the body was read through.
+      expect(calls.length - before).toBe(2);
+      open = false;
+      expect(await f.fetch(http("/redirect-ok"), ctx())).toMatchObject({
+        ok: false,
+        reason: "not-allowed",
+      });
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("refuses a reuse when the host no longer resolves to a public address", async () => {
+      const names: Record<string, string> = { ...NAMES };
+      const f = new HttpFetcher({
+        allow: [{ kind: "http", host: `docs.example.com:${port}` }],
+        resolve: resolver(names).resolve,
+        addressAllowed: (a) => a === "127.0.0.1",
+        ca: [cert.cert],
+      });
+      await f.probe(http("/readme.md"), ctx());
+      names["docs.example.com"] = "10.0.0.1";
+      expect(await f.fetch(http("/readme.md"), ctx())).toMatchObject({ ok: false });
+      expect(server.requests).toHaveLength(1);
     });
   });
 

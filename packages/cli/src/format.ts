@@ -32,6 +32,13 @@ export function renderVerify(report: VerifyReport): string {
       lines.push(`  Source: ${oneLine(verdict.source.resource)}${rev}`);
     }
     lines.push(`  ${oneLine(verdict.detail)}`);
+    if (fact.retried) {
+      lines.push(
+        fact.ok
+          ? "  Passed on a second attempt: the source could not be reached the first time."
+          : "  Checked twice: the source could not be reached either time.",
+      );
+    }
     if (verdict.liveValue !== undefined) {
       lines.push(`  Live value: ${oneLine(verdict.liveValue)}`);
     }

@@ -10,6 +10,7 @@ import {
   Engine,
   loadDeploymentConfig,
   refreshDelay,
+  VERIFY_RETRY_DELAY_MS,
 } from "../src/index.ts";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-okf");
@@ -32,7 +33,12 @@ function clock(ms = NOW) {
 
 /** A copy of the fixture store and a deployment file for it; returns the engine. */
 async function deploy(
-  options: { config?: string; clockMs?: number; edit?: (store: string) => Promise<void> } = {},
+  options: {
+    config?: string;
+    clockMs?: number;
+    edit?: (store: string) => Promise<void>;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): Promise<{ engine: Engine; store: string; state: string }> {
   root = await mkdtemp(join(tmpdir(), "silica-engine-"));
   const store = join(root, "store");
@@ -46,6 +52,7 @@ async function deploy(
   const engine = await Engine.start({
     ...loaded,
     clock: clock(options.clockMs),
+    ...(options.sleep ? { sleep: options.sleep } : {}),
     fetchers: {
       resolve: async () => {
         throw new Error("no network in tests");
@@ -439,6 +446,92 @@ describe("verify", () => {
       reason: "placeholder",
     });
     expect(report.ok).toBe(true);
+  });
+
+  describe("retrying an unreachable source", () => {
+    const snapshot = (store: string) => join(store, "snapshots/service-a/config.json");
+    /** The only fact whose source is the config snapshot. */
+    const PORT = ["services/service-a#port"];
+
+    it("checks facts whose source was unreachable once more, no sooner than two seconds later", async () => {
+      const waits: number[] = [];
+      let saved = "";
+      let restore = async () => {};
+      const { engine, store } = await deploy({
+        sleep: async (ms) => {
+          waits.push(ms);
+          await restore();
+        },
+        edit: async (s) => {
+          saved = await readFile(snapshot(s), "utf8");
+          await rm(snapshot(s));
+        },
+      });
+      restore = () => writeFile(snapshot(store), saved);
+      const report = await engine.verify({ facts: "all" });
+      const byKey = new Map(report.facts.map((f) => [f.key, f]));
+      expect(byKey.get("services/service-a#port")).toMatchObject({ ok: true, retried: true });
+      // Facts that read other sources were not touched.
+      expect(report.facts.filter((f) => f.retried)).toHaveLength(1);
+      expect(report.ok).toBe(true);
+      expect(waits).toHaveLength(1);
+      // What is left of the two seconds after the first failure: close to all of it.
+      for (const ms of waits) expect(ms).toBeGreaterThan(1000);
+      for (const ms of waits) expect(ms).toBeLessThanOrEqual(VERIFY_RETRY_DELAY_MS);
+      expect(VERIFY_RETRY_DELAY_MS).toBeGreaterThanOrEqual(2000);
+    });
+
+    it("keeps the second verdict when the source is still unreachable, and marks it", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({
+        sleep: async (ms) => void waits.push(ms),
+        edit: (s) => rm(snapshot(s)),
+      });
+      const report = await engine.verify({ facts: PORT });
+      expect(report.ok).toBe(false);
+      for (const f of report.facts) {
+        expect(f).toMatchObject({ ok: false, retried: true });
+        expect(f.verdict.problem).toBe("source-unreachable");
+      }
+      expect(waits).toHaveLength(1);
+    });
+
+    it("does not retry any other failure", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({
+        sleep: async (ms) => void waits.push(ms),
+        edit: (s) => replace(snapshot(s), "8787", "9090"),
+      });
+      const report = await engine.verify({ facts: "all" });
+      expect(report.facts.find((f) => f.key === "services/service-a#port")).toMatchObject({
+        ok: false,
+        verdict: { problem: "drifted" },
+      });
+      expect(report.facts.some((f) => f.retried)).toBe(false);
+      expect(waits).toEqual([]);
+    });
+
+    it("skips the retry when the fact's own time limit would pass first", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({
+        sleep: async (ms) => void waits.push(ms),
+        edit: (s) => rm(snapshot(s)),
+      });
+      const report = await engine.verify({ facts: PORT, deadlineMs: 1500 });
+      for (const f of report.facts) {
+        expect(f.verdict.problem).toBe("source-unreachable");
+        expect(f.retried).toBeUndefined();
+      }
+      expect(waits).toEqual([]);
+    });
+
+    it("does not retry a verify that found nothing wrong", async () => {
+      const waits: number[] = [];
+      const { engine } = await deploy({ sleep: async (ms) => void waits.push(ms) });
+      const report = await engine.verify({ facts: "all" });
+      expect(report.ok).toBe(true);
+      expect(waits).toEqual([]);
+    });
   });
 
   it("fails on drift, an expired attestation, a fact without a source and an unknown key", async () => {

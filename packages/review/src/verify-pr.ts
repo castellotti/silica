@@ -27,7 +27,6 @@ export interface VerifyPrOptions {
    * `remote`). A `git` source that points into it is read from the head revision.
    */
   ownRepo?: (repo: string) => boolean;
-  /** `attribution` of the store, for the privacy rules. Default: the store's own config. */
   clock?: Clock;
   fetchers?: FetcherSettings;
   deadlineMs?: number;
@@ -90,19 +89,23 @@ export async function verifyPr(options: VerifyPrOptions): Promise<PrReport> {
       .split("\0")
       .filter((p) => p !== "" && (prefix === "" || p.startsWith(`${prefix}/`)))
       .map((p) => (prefix === "" ? p : p.slice(prefix.length + 1)));
-    const read = async (rev: string, root: string) => {
-      const files = new Map<string, string | null>();
-      for (const path of changedPaths) {
-        files.set(path, await show(options.repo, rev, prefix === "" ? path : `${prefix}/${path}`));
-      }
-      void root;
-      return files;
-    };
+    const read = async (rev: string) =>
+      new Map(
+        await Promise.all(
+          changedPaths.map(
+            async (path) =>
+              [
+                path,
+                await show(options.repo, rev, prefix === "" ? path : `${prefix}/${path}`),
+              ] as const,
+          ),
+        ),
+      );
     const [baseSnap, headSnap, baseFiles, headFiles] = await Promise.all([
       snapshot(baseRoot, storeId),
       snapshot(headRoot, storeId),
-      read(base, baseRoot),
-      read(head, headRoot),
+      read(base),
+      read(head),
     ]);
     const baseSide: Side = {
       facts: baseSnap.listFacts(),

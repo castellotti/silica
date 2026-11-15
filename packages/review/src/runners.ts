@@ -43,9 +43,6 @@ function marker(head: string): string {
   return `<!-- silica:verify-pr head=${head} -->`;
 }
 
-/** The leading part of the marker, for finding the report of any head. */
-const MARKER_START = "<!-- silica:verify-pr";
-
 async function fetchRevisions(o: ReviewOptions, pr: PullRequest): Promise<void> {
   for (const sha of [pr.baseSha, pr.headSha]) {
     const r = await runGit(["fetch", "--quiet", o.forge.remote, sha], {
@@ -58,13 +55,10 @@ async function fetchRevisions(o: ReviewOptions, pr: PullRequest): Promise<void> 
 
 async function check(o: ReviewOptions, pr: PullRequest): Promise<PrReport> {
   await fetchRevisions(o, pr);
-  const base = await runGit(["merge-base", pr.baseSha, pr.headSha], {
-    cwd: o.repo,
-    timeoutMs: 30_000,
-  });
+  // verifyPr compares against the merge base itself.
   return verifyPr({
     repo: o.repo,
-    base: base.ok && base.stdout !== "" ? base.stdout : pr.baseSha,
+    base: pr.baseSha,
     head: pr.headSha,
     ownRepo: ownRepoMatcher(o.forge.remote),
     ...(o.prefix !== undefined ? { prefix: o.prefix } : {}),
@@ -77,15 +71,12 @@ async function publish(o: ReviewOptions, pr: PullRequest, report: PrReport): Pro
   const body = renderMarkdown(report);
   await o.forge.comment(pr.number, marker(pr.headSha), body);
   // Green means fit to merge unread; a change a person must read stays pending.
-  await o.forge.status(
-    pr.headSha,
-    !report.ok ? "failure" : report.automergeEligible ? "success" : "pending",
-    report.ok
-      ? report.automergeEligible
-        ? "re-derived from sources; fit to merge"
-        : "passed; a person must read the rest"
-      : "a changed fact does not match its source",
-  );
+  const [state, description] = !report.ok
+    ? (["failure", "a changed fact does not match its source"] as const)
+    : report.automergeEligible
+      ? (["success", "re-derived from sources; fit to merge"] as const)
+      : (["pending", "passed; a person must read the rest"] as const);
+  await o.forge.status(pr.headSha, state, description);
   await o.forge.setLabel(pr.number, report.label, LABELS);
 }
 
@@ -177,5 +168,3 @@ export async function watch(o: WatchOptions): Promise<void> {
     await sleep(o.intervalMs ?? 60_000);
   } while (!o.signal?.aborted);
 }
-
-export { MARKER_START };

@@ -118,12 +118,12 @@ describe("engine lookups over the fixture store", () => {
     const before = await readFile(join(store, "services/service-a.md"), "utf8");
     const result = await engine.lookup({ query: "service-a port", limit: 1 });
     expect(fact(result, "services/service-a#port")).toMatchObject({
-      value: "8787",
-      verdict: { level: "unverified", problem: "drifted", liveValue: "9090" },
+      value: "9090",
+      verdict: { level: "re-derived", verified: true },
       storeUpdate: { status: "disabled" },
     });
     expect(result.research).toBeUndefined();
-    expect(result.summary).toContain("[UNVERIFIED: source changed]");
+    expect(result.summary).toContain("[VERIFIED: re-derived]");
     expect(await readFile(join(store, "services/service-a.md"), "utf8")).toBe(before);
     await engine.settled();
     expect(await engine.state.listGaps()).toEqual([]);
@@ -348,7 +348,7 @@ describe("managed clones", () => {
     await engine.refresh();
     const second = await engine.lookup({ query: "service-a port", limit: 1 });
     expect(second.storeRevision).toBe(git(work, "rev-parse", "HEAD"));
-    expect(fact(second, "services/service-a#port").verdict.liveValue).toBe("9090");
+    expect(fact(second, "services/service-a#port").value).toBe("9090");
   });
 
   it("reports a remote that cannot be cloned instead of failing to start", async () => {

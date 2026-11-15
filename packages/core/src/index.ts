@@ -17,6 +17,7 @@ export * from "./privacy.ts";
 export * from "./query.ts";
 export * from "./registry.ts";
 export * from "./render.ts";
+export * from "./repair.ts";
 export * from "./terms.ts";
 export {
   DEFAULT_DEADLINE_MS,

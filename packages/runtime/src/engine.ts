@@ -8,6 +8,7 @@ import {
   type CrossLookupResult,
   type DeploymentConfig,
   type DirectoryEntry,
+  disabledWriter,
   type Fact,
   isSound,
   type ListedCandidate,
@@ -280,6 +281,7 @@ class StoreRuntime {
       },
       revision: async () => snapshot.revision,
       applyChange: (change) => store.applyChange(change),
+      applyChanges: (changes) => store.applyChanges(changes),
     };
     return { adapter: view, config, fetchers: this.#fetchers.fetchers };
   }
@@ -700,6 +702,8 @@ export class Engine {
       clock: this.#clock,
       parseYaml: yamlForExtract,
       capabilities: { llm: false, write: "disabled" },
+      // Only the `disabled` writer exists so far: a repair is proposed and reported, not written.
+      repair: { writer: disabledWriter, ledger: this.state },
       defer: (writes: Promise<void>) => void this.#track(writes),
       ...(listed ? { listed } : {}),
     };

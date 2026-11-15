@@ -38,6 +38,11 @@ export interface StoreAdapter {
   revision(): Promise<string>;
   /** Pure edit computation; no git. */
   applyChange(change: ChangeSet): Promise<FileEdit[]>;
+  /**
+   * The edits of several changes taken together, each applied to the result of the one before.
+   * Rejects (naming the change) when the store cannot write one of them.
+   */
+  applyChanges(changes: readonly ChangeSet[]): Promise<FileEdit[]>;
 }
 
 export interface FetchCtx {
@@ -93,9 +98,14 @@ export interface Fetcher {
   fetch(src: SourceRecipe, ctx: FetchCtx): Promise<Fetched | FetchFailure>;
 }
 
+/**
+ * One proposal to a writer: the changes of the facts one source change drifted in a store (one
+ * branch, one pull request), their file edits, and the texts the writer sends to the forge. The
+ * texts have passed the privacy validator.
+ */
 export interface WriteRequest {
   store: string;
-  change: ChangeSet;
+  changes: ChangeSet[];
   edits: FileEdit[];
   branch: string;
   commitMessage: string;
@@ -112,8 +122,11 @@ export interface WriteOutcome {
 
 export interface Writer {
   readonly kind: "local-git" | "github" | "gitlab" | "recipe" | "disabled";
-  /** Idempotent. */
-  propose(req: WriteRequest): Promise<WriteOutcome>;
+  /**
+   * Idempotent: the same request (same branch) returns the branch or pull request that exists.
+   * Must finish by the deadline. A failure is returned as `status: "failed"`, not thrown.
+   */
+  propose(req: WriteRequest, deadline: Deadline): Promise<WriteOutcome>;
 }
 
 export interface CachedVerdict {

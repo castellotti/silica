@@ -164,14 +164,16 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
       "Say where the value goes: a fact key to correct (concept#fact), or a concept id to add a fact to.",
     );
   }
-  const existing = target.includes("#") ? snapshot.getFact(target as FactKey) : undefined;
-  const concept = target.includes("#") ? target.slice(0, target.indexOf("#")) : target;
+  const hash = target.indexOf("#");
+  const isFact = hash >= 0;
+  const existing = isFact ? snapshot.getFact(target as FactKey) : undefined;
+  const concept = isFact ? target.slice(0, hash) : target;
   if (conceptIdProblem(concept) !== undefined) return invalid(`'${concept}' is not a concept id.`);
   const inConcept = snapshot.listFacts().filter((f) => f.concept === concept);
-  if (target.includes("#") && existing === undefined) {
+  if (isFact && existing === undefined) {
     return refuse(storeId, "rejected", "unknown-target", `The store has no fact ${target}.`);
   }
-  if (!target.includes("#") && inConcept.length === 0) {
+  if (!isFact && inConcept.length === 0) {
     return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
   }
 
@@ -188,6 +190,9 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
       return invalid(`The concept already has a section called "${title}"; give another --title.`);
     }
   }
+
+  const sourceId = sourceIdFor(recipe, existing, inConcept);
+  const built = factSkeleton(target, concept, request, recipe, existing, inConcept, sourceId);
 
   // 3. The source: permitted, and (unless attested) fetched by Silica.
   const now = ctx.clock.now();
@@ -235,7 +240,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     attest = {
       by: `human:${request.contributor}`,
       at: wholeSeconds(now),
-      expires: `${request.attestExpires}T00:00:00Z`,
+      expires: `${ends}T00:00:00Z`,
     };
   } else {
     if (!isSourcePermitted(recipe, config.sources.allow, ctx.egress)) {
@@ -250,9 +255,8 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     if (!fetched.ok) {
       return refuse(storeId, "rejected", "source-unreachable", sentence(fetched.detail));
     }
-    const base = factSkeleton(target, concept, request, recipe, existing, inConcept);
     const plan = planFact({
-      fact: base.fact,
+      fact: built.fact,
       ...(given ? { extract: given } : {}),
       text: fetched.fetched.text,
       rev: fetched.fetched.rev,
@@ -275,8 +279,6 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   }
 
   // 4. The change.
-  const sourceId = sourceIdFor(recipe, existing, inConcept);
-  const built = factSkeleton(target, concept, request, recipe, existing, inConcept, sourceId);
   const key = built.fact.key;
   const spec = {
     id: built.fact.id,

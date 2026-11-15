@@ -64,9 +64,9 @@ function toNode(value: unknown, path: Path, inFlow: boolean): Node {
 }
 
 /** YAML text of a value as Silica writes it; several lines for a block collection. */
-export function renderYaml(value: unknown, path: Path): string {
+export function renderYaml(value: unknown, path: Path, flow = false): string {
   const doc = new Document(null);
-  doc.contents = toNode(value, path, false);
+  doc.contents = toNode(value, path, flow);
   return doc.toString({ lineWidth: 0, indent: 2 }).replace(/\n$/, "");
 }
 
@@ -142,6 +142,8 @@ export class FrontmatterEditor {
     while (depth < path.length - 1) {
       const pair = findPair(map, path[depth] as string);
       if (!pair) break;
+      // A key with no value (`x-silica:`) is filled in like a missing one.
+      if (pair.value === null || (isScalar(pair.value) && pair.value.value === null)) break;
       if (!isMap(pair.value)) {
         throw new Error(`frontmatter '${path.slice(0, depth + 1).join(".")}' is not a mapping`);
       }
@@ -226,7 +228,9 @@ export class FrontmatterEditor {
     const range = rangeOf(node);
     if (!range) throw new Error("internal error: a node has no position");
     const col = columnOf(this.#fm, range[0]);
-    const text = indentRest(renderYaml(value, path), col, this.#nl);
+    // A collection written inline stays inline: a block list cannot follow `key: `.
+    const flow = (node as { flow?: boolean }).flow === true;
+    const text = indentRest(renderYaml(value, path, flow), col, this.#nl);
     this.#add({ at: range[0], end: trimEnd(this.#fm, range[1]), text });
   }
 

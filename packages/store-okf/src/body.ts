@@ -174,9 +174,10 @@ function textEdits(doc: Doc, at: Locus, write: BodyWrite, ref: SourceRef | undef
   const core = withRefs(coreOf(write.value), labels).split("\n").join(doc.nl);
   if (content === undefined) {
     // An empty section: a blank line, the text, and a blank line before the next heading.
-    const start = doc.starts[s] as number;
+    const start = doc.starts[s] ?? doc.text.length;
     const before = start === doc.text.length && !/\n$|\r$/.test(doc.text) ? doc.nl : "";
-    const after = e < doc.lines.length ? doc.nl : "";
+    // A blank line already inside the (empty) section keeps the heading apart from the next one.
+    const after = e < doc.lines.length && s === e ? doc.nl : "";
     return [{ start, end: start, text: `${before}${doc.nl}${core}${doc.nl}${after}` }];
   }
   // Footnote definitions in the middle of the old content would be lost with it: keep them.
@@ -227,7 +228,8 @@ function fenceFor(content: string): string {
 
 function codeblockEdits(doc: Doc, at: { section: string; index: number }, value: string): Splice[] {
   const range = findSection(doc.blocks, at.section);
-  const content = value.replace(/\r\n?/g, "\n");
+  // One final line break belongs to the value's last line, not to the block.
+  const content = value.replace(/\r\n?/g, "\n").replace(/\n$/, "");
   if (range === undefined) {
     const fence = fenceFor(content);
     const heading = `${"#".repeat(newSectionLevel(doc.blocks))} ${at.section}`;

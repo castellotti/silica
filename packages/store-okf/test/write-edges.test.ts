@@ -1,7 +1,7 @@
 import type { ChangeSet, FactSpec } from "@silica/core";
 import { describe, expect, it } from "vitest";
 import { OkfStore } from "../src/store.ts";
-import { applyChangeToConcept } from "../src/write.ts";
+import { applyChangeToConcept, applyLogEntry } from "../src/write.ts";
 import { defaultConfig, md, tempBundle } from "./helpers.ts";
 
 const config = defaultConfig();
@@ -178,5 +178,92 @@ describe("a written store is a valid store", () => {
       value: expect.stringContaining("Stop it.[^readme]"),
     });
     expect(await store.getFact("svc/a#run")).toMatchObject({ mode: "derived", sourceId: "readme" });
+  });
+});
+
+describe("review fixes", () => {
+  const withSource = (previous: string) =>
+    apply(change(spec("One"), "Text.", { source: SOURCE }), previous);
+
+  it("adds a source to an inline empty list and keeps it inline", () => {
+    const previous = md(
+      "---",
+      "type: T",
+      "sources: []",
+      "x-silica:",
+      "  v: 1",
+      "  facts:",
+      "    - id: s",
+      "      at: { section: One }",
+      "---",
+      "",
+      "# One",
+      "",
+      "old",
+    );
+    const next = withSource(previous);
+    expect(next).toMatch(/^sources: \[ \{.*\} \]$/m);
+    expect(next).toContain("resource: snapshots/readme.markdown");
+  });
+
+  it("fills in an x-silica key that has no value", () => {
+    const previous = md("---", "type: T", "x-silica:", "---", "", "# One", "", "old");
+    const next = apply(
+      change({ id: "s", at: { section: "One" }, source: "readme" }, "Text.", {
+        op: "create-fact",
+        source: SOURCE,
+      }),
+      previous,
+    );
+    expect(next).toContain("v: 1");
+    expect(next).toContain("id: s");
+  });
+
+  it("writes into a heading that is the last line, with no final newline", () => {
+    const previous = `${head("    - id: s", "      at: { section: One }")}# One`;
+    const next = apply(change(spec("One"), "Text."), previous);
+    expect(next.match(/# One/g)).toHaveLength(1);
+    expect(next.endsWith("# One\n\nText.\n")).toBe(true);
+  });
+
+  it("leaves one blank line between an empty section and the next heading", () => {
+    const previous = md(head("    - id: s", "      at: { section: One }"), "# One", "", "# Two");
+    expect(apply(change(spec("One"), "Text."), previous)).toContain("# One\n\nText.\n\n# Two");
+  });
+
+  it("does not add a blank line to a code block whose value ends in a newline", () => {
+    const previous = md(
+      head("    - id: b", "      at: { codeblock: { section: Build, index: 0 } }"),
+      "# Build",
+      "",
+      "```sh",
+      "old",
+      "```",
+    );
+    const at = { codeblock: { section: "Build", index: 0 } };
+    const next = apply(change({ id: "b", at }, "new\n"), previous);
+    expect(next).toContain("```sh\nnew\n```");
+  });
+
+  it("puts a log bullet below a date heading's blank line with the others", () => {
+    const next = applyLogEntry("# Log\n\n## 2026-11-15\n\n* **Update**: a\n", "2026-11-15", {
+      kind: "Update",
+      text: "b",
+    });
+    expect(next).toBe("# Log\n\n## 2026-11-15\n\n* **Update**: b\n* **Update**: a\n");
+  });
+
+  it("writes no log entry for a change that alters nothing", async () => {
+    const root = await tempBundle({
+      "c.md": md(head("    - id: s", "      at: { section: One }"), "# One", "", "Text."),
+    });
+    const store = new OkfStore({ id: "s", root });
+    const edits = await store.applyChanges([
+      change(spec("One"), "Text.", {
+        stamp: { by: "silica", at: "2026-11-15T10:00:00Z" },
+        log: { kind: "Update", text: "x" },
+      }),
+    ]);
+    expect(edits).toEqual([]);
   });
 });

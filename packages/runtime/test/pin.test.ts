@@ -102,6 +102,29 @@ describe("pin", () => {
     expect((await engine.check()).errors).toEqual([]);
   });
 
+  it("adds a log.md entry per pin only when the store's write.log is on", async () => {
+    const { engine, store } = await deploy();
+    const log = await read(join(store, "log.md"));
+    await engine.pin({ facts: "all", write: true });
+    expect(await read(join(store, "log.md"))).toBe(log);
+    engine.close();
+
+    root = await mkdtemp(join(tmpdir(), "silica-pin-"));
+    const logged = join(root, "store");
+    await cp(FIXTURE, logged, { recursive: true });
+    const config = join(logged, ".silica/config.yaml");
+    await writeFile(
+      config,
+      (await read(config)).replace("gate: manual }", "gate: manual, log: true }"),
+    );
+    const other = await start("stores:\n  - { id: main, path: store }\nstate: state\n");
+    const report = await other.pin({ facts: "all", write: true });
+    expect(report.files).toContain("log.md");
+    expect(await read(join(logged, "log.md"))).toMatch(
+      /## 2026-11-15\n\* \*\*Update\*\*: Pinned services\//,
+    );
+  });
+
   it("leaves an up-to-date pin alone, so a second run changes nothing", async () => {
     const { engine, store } = await deploy();
     await engine.pin({ facts: "all", derived: true, write: true });

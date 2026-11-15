@@ -167,7 +167,8 @@ export class OkfStore implements StoreAdapter {
       const path = `${change.concept}.md`;
       const before = await text(path);
       const next = applyChangeToConcept(change, before, config);
-      if (next !== undefined) (files.get(path) as { next: string | null }).next = next;
+      if (next === undefined) continue; // nothing changed: nothing to log either
+      (files.get(path) as { next: string | null }).next = next;
       if (change.log !== undefined) {
         if (change.stamp === undefined)
           throw new ChangeError("a log entry needs a stamp for its date");

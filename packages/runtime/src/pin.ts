@@ -20,7 +20,7 @@ import {
   type PinTermCheck,
   type SourceRecipe,
 } from "@silica/core";
-import type { OkfStore } from "@silica/store-okf";
+import { ChangeError, type OkfStore } from "@silica/store-okf";
 import { mapLimited } from "./map-limited.ts";
 
 /** What `pin` was asked to do. */
@@ -48,7 +48,7 @@ export interface PinRequest {
  */
 export type PinAction = "set" | "current" | "compared" | "skipped" | "refused";
 
-export type PinFailure = PinRefusal | "source-not-allowed" | "source-unreachable";
+export type PinFailure = PinRefusal | "source-not-allowed" | "source-unreachable" | "cannot-write";
 
 export interface PinnedFact {
   key: string;
@@ -145,22 +145,29 @@ export async function pinFacts(ctx: PinContext, request: PinRequest): Promise<Pi
   const results = await mapLimited(facts, ctx.concurrency, (fact) =>
     pinOne(ctx, fact, request, explicit, region),
   );
-  const changes: ChangeSet[] = [];
+  const changes: { change: ChangeSet; result: PinnedFact }[] = [];
   results.forEach((r, i) => {
     const fact = effective(facts[i] as Fact);
     if (r.action === "set" && r.pin !== undefined && request.write) {
-      changes.push(changeFor(ctx.storeId, fact, r.pin));
+      changes.push({ change: changeFor(ctx, fact, r.pin), result: r });
     }
   });
 
   const files: string[] = [];
   if (changes.length > 0) {
-    const edits = await ctx.okf.applyChanges(changes);
+    const accepted = await acceptable(ctx, changes);
+    const edits =
+      accepted.length > 0 ? await ctx.okf.applyChanges(accepted.map((c) => c.change)) : [];
     for (const edit of edits) {
-      await writeChecked(join(ctx.root, edit.path), edit.previous, edit.next);
+      try {
+        await writeChecked(join(ctx.root, edit.path), edit.previous, edit.next);
+      } catch (e) {
+        const done = files.length > 0 ? ` Already written: ${files.join(", ")}.` : "";
+        throw new Error(`${e instanceof Error ? e.message : String(e)}${done}`);
+      }
       files.push(edit.path);
     }
-    for (const r of results) if (r.action === "set") r.written = true;
+    for (const c of accepted) c.result.written = true;
     await confirmWritten(ctx, results);
   }
   return {
@@ -314,10 +321,40 @@ async function pinOne(
   };
 }
 
+/**
+ * The changes the store can write. A change it refuses leaves its fact refused, with the reason,
+ * and does not stop the others.
+ */
+async function acceptable(
+  ctx: PinContext,
+  changes: { change: ChangeSet; result: PinnedFact }[],
+): Promise<{ change: ChangeSet; result: PinnedFact }[]> {
+  try {
+    await ctx.okf.applyChanges(changes.map((c) => c.change));
+    return changes;
+  } catch (e) {
+    if (!(e instanceof ChangeError)) throw e;
+  }
+  const accepted: { change: ChangeSet; result: PinnedFact }[] = [];
+  for (const c of changes) {
+    try {
+      await ctx.okf.applyChanges([...accepted, c].map((a) => a.change));
+      accepted.push(c);
+    } catch (e) {
+      if (!(e instanceof ChangeError)) throw e;
+      c.result.action = "refused";
+      c.result.reason = "cannot-write";
+      c.result.detail = `The pin could not be written: ${e.message}`;
+    }
+  }
+  return accepted;
+}
+
 /** The change that records a pin: the fact entry with its new pin, and the value as it stands. */
-function changeFor(store: string, fact: Fact, pin: Pin): ChangeSet {
+function changeFor(ctx: PinContext, fact: Fact, pin: Pin): ChangeSet {
+  const at = ctx.clock.now().toISOString();
   return {
-    store,
+    store: ctx.storeId,
     concept: fact.concept,
     op: "update-fact",
     fact: {
@@ -329,6 +366,13 @@ function changeFor(store: string, fact: Fact, pin: Pin): ChangeSet {
       pin,
     },
     value: fact.value as string,
+    // The date of the log entry; neither `generated` nor `verified` is touched.
+    ...(ctx.store.config.write.log
+      ? {
+          stamp: { by: "process:silica", at },
+          log: { kind: "Update" as const, text: `Pinned ${fact.key}.` },
+        }
+      : {}),
   };
 }
 

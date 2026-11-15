@@ -468,15 +468,16 @@ function readBlock(ctx: Ctx, v: unknown, path: string, unpinned?: FactSpec[]): X
     const checked = checkFactSpec(ctx, entry, p);
     const spec = checked ?? readableFact(entry);
     if (spec === undefined) return;
-    if (checked === undefined && unpinned !== undefined) {
-      const missing = unpinnedFact(entry);
-      if (missing !== undefined) unpinned.push(missing);
-    }
     if (seen.has(spec.id)) {
       ctx.error(join(p, "id"), `duplicate fact id ${JSON.stringify(spec.id)}`);
       return;
     }
     seen.add(spec.id);
+    // Only the kept entry of an id may be restored: a duplicate must not attach to it.
+    if (checked === undefined && unpinned !== undefined) {
+      const missing = unpinnedFact(entry);
+      if (missing !== undefined) unpinned.push(missing);
+    }
     facts.push(spec);
     if (spec.source !== undefined && !Object.hasOwn(sources, spec.source)) {
       ctx.warn(

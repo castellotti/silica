@@ -302,7 +302,11 @@ export function applyLogEntry(
   const same = groups.find((h) => h.text === date);
   let splice: Splice;
   if (same) {
-    const at = starts[same.bodyStart] ?? text.length;
+    // Past a blank line under the heading, so the new bullet joins the list below it.
+    let first = same.bodyStart;
+    while (first < blocks.lines.length && /^[ \t]*$/.test(blocks.lines[first] as string)) first++;
+    const joins = first < blocks.lines.length && !/^#/.test(blocks.lines[first] as string);
+    const at = starts[joins ? first : same.bodyStart] ?? text.length;
     const lead = at === text.length && !/[\r\n]$/.test(text) ? nl : "";
     splice = { start: at, end: at, text: `${lead}${bullet}${nl}` };
   } else if (groups[0]) {

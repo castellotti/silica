@@ -476,6 +476,16 @@ describe("readXSilica (lenient)", () => {
     expect(read.errors.map((e) => e.path)).toContain("x-silica.facts[1].source");
   });
 
+  it("does not let a duplicate id's missing pin attach to the kept fact", () => {
+    const kept = { id: "p", at: { section: "S" }, source: "s", mode: "derived" };
+    const read = readXSilica({
+      v: 1,
+      sources: { s: { kind: "file", path: "a.md" } },
+      facts: [kept, { ...kept, mode: "pinned", extract: { kind: "md-section", heading: "H" } }],
+    });
+    expect(read.ok && read.unpinned).toEqual([]);
+  });
+
   it("reports a pinned fact with no pin as restorable, and nothing else that is wrong", () => {
     const source = { id: "p", at: { section: "S" }, source: "s", mode: "pinned" };
     const extract = { kind: "md-section", heading: "H" };

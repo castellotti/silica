@@ -26,6 +26,7 @@ import {
   type Pin,
   recipeFor,
   type SourceRecipe,
+  wholeSeconds,
 } from "@silica/core";
 import {
   DEFAULT_MARKDOWN_OPTIONS,
@@ -447,7 +448,7 @@ function conceptOf(
         ? {
             stamp: {
               by: request.generator ?? "silica",
-              at: now.toISOString().replace(/\.\d{3}Z$/, "Z"),
+              at: wholeSeconds(now),
               ...(makes ? { generated: true, verified: true } : {}),
             },
           }

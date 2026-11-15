@@ -110,7 +110,7 @@ export function buildPin(request: PinRequest): PinResult {
     sha256: contentHash(region),
     rev: request.rev,
     // OKF timestamps are quoted ISO 8601 with an offset; whole seconds are enough for a pin.
-    at: request.now.toISOString().replace(/\.\d{3}Z$/, "Z"),
+    at: wholeSeconds(request.now),
     fact: print,
   };
 
@@ -165,4 +165,9 @@ export function isPinCurrent(existing: Pin | undefined, next: Pin): boolean {
     existing.rev === next.rev &&
     existing.fact === next.fact
   );
+}
+
+/** An ISO 8601 UTC timestamp in whole seconds, the form OKF timestamps and pins use. */
+export function wholeSeconds(date: Date): string {
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }

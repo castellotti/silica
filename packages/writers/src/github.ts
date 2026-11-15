@@ -240,7 +240,7 @@ async function propose(
 
   const prefix = o.pathPrefix ?? "";
   for (const edit of req.edits) {
-    const path = `${prefix}${edit.path}`.split("/").map(encodeURIComponent).join("/");
+    const path = segments(`${prefix}${edit.path}`);
     const current = await call(
       "GET",
       `${repo}/contents/${path}?ref=${encodeURIComponent(req.branch)}`,
@@ -281,10 +281,9 @@ async function propose(
   );
   if (made.status === 422) {
     // Most likely a pull request appeared in the meantime.
-    return (
-      (await existing()) ??
-      Promise.reject(new GithubError(`opening the pull request failed: ${describe(422)}`, 422))
-    );
+    const found = await existing();
+    if (found) return found;
+    throw new GithubError(`opening the pull request failed: ${describe(422)}`, 422);
   }
   const url = field(made.data, "html_url");
   if (typeof url !== "string") throw new GithubError("GitHub gave no pull request address", 0);

@@ -71,6 +71,13 @@ export interface FetcherSettings {
   caFile?: string;
 }
 
+const WRITER_KINDS = {
+  local: "local-git",
+  recipe: "recipe",
+  bot: "github",
+  disabled: "disabled",
+} as const;
+
 export interface EngineOptions extends LoadedConfig {
   clock?: Clock;
   fetchers?: FetcherSettings;
@@ -744,15 +751,9 @@ export class Engine {
    */
   #writerFor(runtime: StoreRuntime, store: LookupStore): { writer: Writer; credit: boolean } {
     const policy = resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined);
-    const kinds = {
-      local: "local-git",
-      recipe: "recipe",
-      bot: "github",
-      disabled: "disabled",
-    } as const;
     let made: Promise<Writer> | undefined;
     const lazy: Writer = {
-      kind: kinds[policy.mode],
+      kind: WRITER_KINDS[policy.mode],
       propose: async (req, deadline) => {
         made ??= this.#buildWriter(runtime, policy.mode);
         return (await made).propose(req, deadline);

@@ -6,6 +6,7 @@ import {
   gapTerms,
   type LookupDeps,
   LookupError,
+  type LookupFact,
   labelOf,
   lookup,
   MAX_LOOKUP_LIMIT,
@@ -364,6 +365,26 @@ describe("lookup", () => {
     );
     expect(result.summary).toContain("(service-a#notes)\n  line one\n  \n  line two\n  Source:");
     expect(result.summary).toContain(`Source: ${URL_A} at sha256:${"ab".repeat(6)}\n`);
+  });
+
+  it("answers with the value stripped of footnote references and definitions", async () => {
+    const value = "Listens on port 8080.[^docs]\n\nRun `x[^a]` as is.\n\n[^docs]: Service A docs\n";
+    http.text = "Listens on port 8080.\n\nRun `x[^a]` as is.";
+    serve(fact("port", { value }));
+    const result = await lookup({ query: "port" }, deps, deadline());
+    const answer = result.facts[0] as LookupFact;
+    expect(answer.value.trim()).toBe("Listens on port 8080.\n\nRun `x[^a]` as is.");
+    expect(answer.verdict.level).toBe("re-derived");
+    expect(result.summary).toContain("  Listens on port 8080.\n  \n  Run `x[^a]` as is.\n");
+    expect(result.summary).not.toContain("[^docs]");
+    expect(result.summary).not.toContain("Service A docs");
+  });
+
+  it("does not strip footnotes from the live value, which is source text", async () => {
+    http.text = "Real text.[^1]\n\n[^1]: in the source";
+    serve(fact("port", { value: "Old text." }));
+    const result = await lookup({ query: "port" }, deps, deadline());
+    expect(result.facts[0]?.verdict.liveValue).toBe("Real text.[^1]\n\n[^1]: in the source");
   });
 
   it("keeps every value line indented, so no value can pass for a label", async () => {

@@ -84,6 +84,10 @@ describe("engine lookups over the fixture store", () => {
       "[ATTESTED until 2027-11-01T10:00:00Z] service-b (services/service-b#retention)",
     );
     expect(b.capabilities).toEqual({ llm: false, write: "disabled" });
+    // The concept body cites its source as a footnote; the answer carries no marker or definition.
+    expect(fact(b, "services/service-b#rate-limit").value).not.toContain("[^");
+    expect(b.summary).not.toContain("[^");
+    expect(b.summary).not.toContain("service-b limits");
   });
 
   it("reports drift with the live value, without writing or recording a gap", async () => {

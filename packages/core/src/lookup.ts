@@ -3,6 +3,7 @@
 // drifted fact is reported with its live value and `storeUpdate: disabled`.
 
 import type { AllowRule, StoreConfig } from "./config.ts";
+import { stripFootnotes } from "./markdown.ts";
 import type { Fact, LookupFact, LookupResult, Problem, StoreUpdate, Verdict } from "./model.ts";
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
@@ -125,7 +126,8 @@ export async function lookup(
   const attestExpires = new Map<string, string>();
   const results: LookupFact[] = facts.map((fact, i) => {
     const verdict = verdicts[i] as Verdict;
-    const out: LookupFact = { key: fact.key, title: fact.title, value: fact.value ?? "", verdict };
+    const value = stripFootnotes(fact.value ?? "");
+    const out: LookupFact = { key: fact.key, title: fact.title, value, verdict };
     if (verdict.problem === "drifted") out.storeUpdate = WRITES_DISABLED;
     if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
     return out;

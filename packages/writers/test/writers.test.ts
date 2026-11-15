@@ -27,6 +27,7 @@ function request(over: Partial<WriteRequest> = {}): WriteRequest {
     changes: [change],
     edits: [{ path: "a.md", previous: "port: 8080\n", next: "port: 9090\n" }],
     branch: "silica/a-port-1234abcd",
+    automerge: false,
     commitMessage: "Update a#port from its source\n\nRe-derived.\n",
     title: "Update a#port from its source",
     body: "Body.\n",

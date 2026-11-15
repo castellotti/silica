@@ -109,6 +109,8 @@ export interface WriteRequest {
   changes: ChangeSet[];
   edits: FileEdit[];
   branch: string;
+  /** Whether the store's policy lets the change merge itself once it passes the check. */
+  automerge: boolean;
   commitMessage: string;
   title: string;
   body: string;

@@ -32,6 +32,8 @@ export interface Drift {
   /** The text the source holds now. */
   liveValue: string;
   source: { id: string; resource: string; rev?: string };
+  /** When the live value was read, and whether the verification cache supplied it. */
+  checked?: { at: string; cached: boolean };
 }
 
 export interface RepairDeps {
@@ -43,6 +45,11 @@ export interface RepairDeps {
   ledger?: Pick<StateStore, "getLedger" | "putLedger">;
   clock: Clock;
   ledgerWindowMs?: number;
+  /**
+   * The label of whoever asked (from the transport), written as a `Contributed-by:` trailer. Set
+   * only where the store credits contributors and the writer is a bot; otherwise left out.
+   */
+  contributor?: string;
 }
 
 /** The change that sets a drifted fact to the live value of its source. */
@@ -102,10 +109,31 @@ function shortRev(rev: string | undefined): string {
   return rev === undefined ? "" : ` at ${rev.length > 12 ? rev.slice(0, 12) : rev}`;
 }
 
+/** Labels come from a token or a login, never from free text: a short plain word or none. */
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** The self-check block: what the proposer itself established, for the reviewer to repeat. */
+export function selfCheckReport(drifts: readonly Drift[], automerge: boolean): string {
+  const lines = drifts.map((d) => {
+    const read = d.checked
+      ? `${d.checked.cached ? "from the verification cache" : "read from the source"} at ${d.checked.at}`
+      : "read from the source";
+    return `- ${d.fact.key}: level re-derived, ${read}; new value hash ${sha256Hex(d.liveValue).slice(0, 12)}`;
+  });
+  return [
+    "Self-report by the proposer (not the independent check):",
+    ...lines,
+    automerge
+      ? "Auto-merge was requested because every change is a re-derived fact."
+      : "Auto-merge was not requested.",
+  ].join("\n");
+}
+
 /** The commit message, the pull request title and its body, from fact keys and sources only. */
 export function repairText(
   drifts: readonly Drift[],
   day: string,
+  options: { automerge?: boolean; contributor?: string } = {},
 ): { commitMessage: string; title: string; body: string } {
   const [only] = drifts;
   const title =
@@ -113,12 +141,20 @@ export function repairText(
       ? `Update ${only.fact.key} from its source`
       : `Update ${drifts.length} facts from ${only?.source.resource ?? "their source"}`;
   const lines = drifts.map((d) => `- ${d.fact.key}: ${d.source.resource}${shortRev(d.source.rev)}`);
-  const commitMessage = [title, "", "Re-derived from the source:", ...lines, ""].join("\n");
+  const trailer =
+    options.contributor !== undefined && LABEL.test(options.contributor)
+      ? ["", `Contributed-by: ${options.contributor}`]
+      : [];
+  const commitMessage = [title, "", "Re-derived from the source:", ...lines, ...trailer, ""].join(
+    "\n",
+  );
   const body = [
     "These derived facts no longer matched their source. Silica re-derived each from the",
     "source text and replaced the stored value; nothing else was changed.",
     "",
     ...lines,
+    "",
+    selfCheckReport(drifts, options.automerge ?? false),
     "",
     `Re-derived on ${day}. The verify-pr check repeats this from the source before a merge.`,
     "",
@@ -271,12 +307,17 @@ async function propose(
   if (edits.length === 0) {
     return { status: "failed", detail: "the store already holds this text" };
   }
-  const text = repairText(drifts, now.toISOString().slice(0, 10));
+  const automerge = deps.write.automerge === "derived-only";
+  const text = repairText(drifts, now.toISOString().slice(0, 10), {
+    automerge,
+    ...(deps.contributor !== undefined ? { contributor: deps.contributor } : {}),
+  });
   const request: WriteRequest = {
     store: deps.store,
     changes,
     edits,
     branch: repairBranch(drifts),
+    automerge,
     ...text,
   };
   try {

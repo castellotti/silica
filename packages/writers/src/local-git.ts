@@ -201,3 +201,9 @@ export async function bundlePrefix(dir: string): Promise<string | undefined> {
 export async function defaultBranch(dir: string, remote = "origin"): Promise<string> {
   return defaultBase(remote, { cwd: dir, timeoutMs: 10_000 });
 }
+
+/** The URL of the repository's `origin`, if it has one. */
+export async function remoteUrl(dir: string, remote = "origin"): Promise<string | undefined> {
+  const r = await git(["config", "--get", `remote.${remote}.url`], { cwd: dir, timeoutMs: 10_000 });
+  return r.ok && r.stdout !== "" ? r.stdout : undefined;
+}

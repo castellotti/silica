@@ -5,11 +5,13 @@ import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Clock,
+  type Confirmer,
   type CrossLookupResult,
   type DeploymentConfig,
   type DirectoryEntry,
   disabledWriter,
   type Fact,
+  governed,
   isSound,
   type ListedCandidate,
   type ListedHint,
@@ -20,13 +22,16 @@ import {
   lookup,
   matchListed,
   mergeLookups,
+  resolvePolicy,
   resolveScope,
+  type Shell,
   type StoreAdapter,
   type StoreConfig,
   type StoreEntry,
   sha256Hex,
   type Verdict,
   verifyFact,
+  type WritePolicy,
   type Writer,
 } from "@silica/core";
 import {
@@ -38,10 +43,21 @@ import {
 } from "@silica/fetchers";
 import { FileStateStore } from "@silica/state-file";
 import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
-import { bundlePrefix, defaultBranch, localGitWriter, recipeWriter } from "@silica/writers";
+import {
+  bundlePrefix,
+  defaultBranch,
+  githubWriter,
+  localGitWriter,
+  parseGithubRemote,
+  recipeWriter,
+  remoteUrl,
+  tokenSource,
+  unavailable,
+} from "@silica/writers";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
 import { type GenerateReport, type GenerateRequest, generate } from "./generate.ts";
+import { githubAuthFromEnv } from "./github-auth.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
 
@@ -66,6 +82,13 @@ export interface EngineOptions extends LoadedConfig {
    * repositories. For tests.
    */
   allowLocalRemotes?: boolean;
+  /** What runs Silica; sets the write defaults (see `resolvePolicy`). Default `cli`. */
+  shell?: Shell;
+  /**
+   * Shows a proposed change and returns whether to make it. Without it a store that asks before
+   * writing (`write.confirm: interactive`) is never written to.
+   */
+  confirm?: Confirmer;
   /** Waits for `ms` milliseconds; replaced in tests of the retry in {@link Engine.verify}. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -428,6 +451,8 @@ export class Engine {
   readonly #build: (config: StoreConfig, root: string) => LookupStore["fetchers"];
   readonly #defaults: ScopeDefaults;
   readonly #stateDir: string;
+  readonly #shell: Shell;
+  readonly #confirm: Confirmer | undefined;
   readonly #allowLocalRemotes: boolean;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #timers: NodeJS.Timeout[] = [];
@@ -442,6 +467,8 @@ export class Engine {
     this.#clock = options.clock ?? SYSTEM_CLOCK;
     this.#defaults = options.defaults ?? {};
     this.#stateDir = options.stateDir;
+    this.#shell = options.shell ?? "cli";
+    this.#confirm = options.confirm;
     this.#allowLocalRemotes = options.allowLocalRemotes ?? false;
     this.#sleep = options.sleep ?? SYSTEM_SLEEP;
     this.state = new FileStateStore({ dir: options.stateDir });
@@ -686,7 +713,7 @@ export class Engine {
     }));
   }
 
-  #deps(store: LookupStore, writer: Writer, listed?: readonly ListedCandidate[]) {
+  #deps(store: LookupStore, writer: Writer, credit: boolean, listed?: readonly ListedCandidate[]) {
     const egress = this.config.egress?.allow;
     return {
       store,
@@ -704,18 +731,40 @@ export class Engine {
       clock: this.#clock,
       parseYaml: yamlForExtract,
       capabilities: { llm: false, write: writer.kind },
-      repair: { writer, ledger: this.state },
+      repair: { writer, ledger: this.state, credit },
       defer: (writes: Promise<void>) => void this.#track(writes),
       ...(listed ? { listed } : {}),
     };
   }
 
   /**
-   * The writer of a store, from its `write.mode`. Nothing is written unless the store asks: no
-   * mode, `disabled` and (until the GitHub writer exists) `bot` propose and report only.
+   * The writer of a store under its policy (see `resolvePolicy`): what `write.mode` and the shell's
+   * defaults allow, asking first where the store asks. The writer is built only when a change is
+   * actually proposed, so a lookup with nothing to repair runs no git.
    */
-  async #writerFor(runtime: StoreRuntime, store: LookupStore): Promise<Writer> {
-    const mode = store.config.write.mode;
+  #writerFor(runtime: StoreRuntime, store: LookupStore): { writer: Writer; credit: boolean } {
+    const policy = resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined);
+    const kinds = {
+      local: "local-git",
+      recipe: "recipe",
+      bot: "github",
+      disabled: "disabled",
+    } as const;
+    let made: Promise<Writer> | undefined;
+    const lazy: Writer = {
+      kind: kinds[policy.mode],
+      propose: async (req, deadline) => {
+        made ??= this.#buildWriter(runtime, policy.mode);
+        return (await made).propose(req, deadline);
+      },
+    };
+    return {
+      writer: governed(lazy, policy, this.#confirm),
+      credit: policy.mode === "bot" && policy.attribution === "credit",
+    };
+  }
+
+  async #buildWriter(runtime: StoreRuntime, mode: WritePolicy["mode"]): Promise<Writer> {
     const root = runtime.status.root;
     if (mode === "local") {
       return localGitWriter({
@@ -724,9 +773,29 @@ export class Engine {
         now: () => this.#clock.now().getTime(),
       });
     }
-    if (mode === "recipe") {
-      const [prefix, base] = await Promise.all([bundlePrefix(root), defaultBranch(root)]);
-      return recipeWriter({ base, pathPrefix: prefix ?? "" });
+    const [prefix, base, remote] = await Promise.all([
+      bundlePrefix(root),
+      defaultBranch(root),
+      remoteUrl(root),
+    ]);
+    if (mode === "recipe") return recipeWriter({ base, pathPrefix: prefix ?? "" });
+    if (mode === "bot") {
+      const repo = remote === undefined ? undefined : parseGithubRemote(remote);
+      const auth = githubAuthFromEnv(this.config.credentials.github, process.env);
+      if (repo === undefined || auth === undefined) {
+        return unavailable(
+          repo === undefined
+            ? "The store's remote is not a GitHub repository, so the bot writer cannot propose changes."
+            : "No GitHub credential is available (credentials.github in the deployment config, and its environment variable).",
+        );
+      }
+      return githubWriter({
+        repo,
+        token: tokenSource(auth, { now: () => this.#clock.now().getTime() }),
+        base,
+        pathPrefix: prefix ?? "",
+        now: () => this.#clock.now().getTime(),
+      });
     }
     return disabledWriter;
   }
@@ -742,9 +811,8 @@ export class Engine {
     listed?: readonly ListedCandidate[],
   ): Promise<LookupResult> {
     const store = await runtime.lookupStore();
-    return lookup(request, this.#deps(store, await this.#writerFor(runtime, store), listed), {
-      expiresAt,
-    });
+    const { writer, credit } = this.#writerFor(runtime, store);
+    return lookup(request, this.#deps(store, writer, credit, listed), { expiresAt });
   }
 
   /**

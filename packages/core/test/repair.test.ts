@@ -269,3 +269,43 @@ describe("repair of drifted facts", () => {
     expect(writer.requests).toHaveLength(0);
   });
 });
+
+describe("self-check and credit", () => {
+  it("puts a self-report in the pull request body, marked as the proposer's", async () => {
+    serve(fact("a", "port"));
+    await lookup({ query: "port" }, deps, deadline());
+    const body = writer.requests[0]?.body ?? "";
+    expect(body).toContain("Self-report by the proposer (not the independent check):");
+    expect(body).toContain("- a#port: level re-derived, read from the source at");
+    expect(body).toContain("Auto-merge was requested");
+    expect(writer.requests[0]?.automerge).toBe(true);
+  });
+
+  it("does not request auto-merge when the store says never", async () => {
+    deps.store.config = config({ automerge: "never" });
+    serve(fact("a", "port"));
+    await lookup({ query: "port" }, deps, deadline());
+    expect(writer.requests[0]?.automerge).toBe(false);
+    expect(writer.requests[0]?.body).toContain("Auto-merge was not requested.");
+  });
+
+  it("credits the caller only where the store credits and a bot writes", async () => {
+    deps.store.config = config({ attribution: "credit" });
+    deps.repair = { writer, ledger: state, credit: true };
+    serve(fact("a", "port"));
+    await lookup({ query: "port", contributor: "team-x" }, deps, deadline());
+    expect(writer.requests[0]?.commitMessage).toContain("\nContributed-by: team-x\n");
+  });
+
+  it("leaves a contributor out when credit is off, and when the label is not a plain word", async () => {
+    deps.store.config = config({ attribution: "credit" });
+    serve(fact("a", "port"));
+    await lookup({ query: "port", contributor: "team-x" }, deps, deadline());
+    expect(writer.requests[0]?.commitMessage).not.toContain("Contributed-by");
+    state.ledger.clear();
+    deps.repair = { writer, ledger: state, credit: true };
+    await lookup({ query: "port", contributor: "x\nSigned-off-by: me" }, deps, deadline());
+    expect(writer.requests[1]?.commitMessage).not.toContain("Contributed-by");
+    expect(writer.requests[1]?.commitMessage).not.toContain("Signed-off-by");
+  });
+});

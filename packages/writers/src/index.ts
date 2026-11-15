@@ -1,5 +1,22 @@
 /** Name of this package, as published. */
 export const PACKAGE_NAME = "@silica/writers";
 
-export { bundlePrefix, defaultBranch, type LocalGitOptions, localGitWriter } from "./local-git.ts";
-export { previewOf, type RecipeOptions, recipeOf, recipeWriter } from "./recipe.ts";
+export {
+  appJwt,
+  GITHUB_API,
+  type GithubAuth,
+  type GithubOptions,
+  type GithubRepo,
+  githubWriter,
+  parseGithubRemote,
+  type TokenSource,
+  tokenSource,
+} from "./github.ts";
+export {
+  bundlePrefix,
+  defaultBranch,
+  type LocalGitOptions,
+  localGitWriter,
+  remoteUrl,
+} from "./local-git.ts";
+export { previewOf, type RecipeOptions, recipeOf, recipeWriter, unavailable } from "./recipe.ts";

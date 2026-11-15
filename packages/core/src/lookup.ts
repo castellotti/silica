@@ -47,6 +47,11 @@ export interface LookupRequest {
   /** Store id, for the caller to resolve with {@link pickStore}. Default: the first store. */
   store?: string;
   limit?: number;
+  /**
+   * The caller's label from the transport (a token label), never from the query. It is written
+   * only where the store credits contributors and a bot writes.
+   */
+  contributor?: string;
 }
 
 /** One store as the pipeline needs it. */
@@ -79,7 +84,10 @@ export interface LookupDeps {
    * Where a repair of a drifted fact goes (see {@link repairDrifted}). Without it the live value
    * is still returned, and the store update is `disabled`.
    */
-  repair?: Omit<RepairDeps, "store" | "clock" | "adapter" | "write">;
+  repair?: Omit<RepairDeps, "store" | "clock" | "adapter" | "write" | "contributor"> & {
+    /** Credit the caller with a trailer: the store credits and the writer is a bot. */
+    credit?: boolean;
+  };
 }
 
 /** A request the pipeline cannot serve (unknown store, empty query). */
@@ -166,10 +174,11 @@ export async function lookup(
         fact,
         liveValue: verdict.liveValue,
         source: verdict.source ?? unknownSource(fact),
+        checked: { at: verdict.checkedAt, cached: verdict.cached },
       });
     }
   });
-  const updates = await repairAll(drifts, deps, deadline);
+  const updates = await repairAll(drifts, deps, deadline, request.contributor);
   facts.forEach((fact, i) => {
     let verdict = verdicts[i] as Verdict;
     if (fact.state !== "present") {
@@ -276,6 +285,7 @@ async function repairAll(
   drifts: readonly Drift[],
   deps: LookupDeps,
   deadline: Deadline,
+  contributor: string | undefined,
 ): Promise<Map<FactKey, StoreUpdate>> {
   if (drifts.length === 0 || deps.repair === undefined) return new Map();
   try {
@@ -283,6 +293,7 @@ async function repairAll(
       drifts,
       {
         ...deps.repair,
+        ...(contributor !== undefined && deps.repair.credit ? { contributor } : {}),
         store: deps.store.adapter.id,
         adapter: deps.store.adapter,
         write: deps.store.config.write,

@@ -61,3 +61,13 @@ export function recipeWriter(options: RecipeOptions): Writer {
     },
   };
 }
+
+/** The writer of a store that cannot be written to for a reason the user can fix. */
+export function unavailable(reason: string): Writer {
+  return {
+    kind: "disabled",
+    async propose(req): Promise<WriteOutcome> {
+      return { status: "disabled", branch: req.branch, detail: reason };
+    },
+  };
+}

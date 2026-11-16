@@ -20,6 +20,10 @@ const image = args.includes("--image")
   : "silica:dev";
 const TOKEN = "smoke-token-0123456789abcdef";
 
+async function out(...a: string[]): Promise<string> {
+  return (await run(docker, a)).stdout.trim();
+}
+
 function check(ok: boolean, what: string): void {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
   if (!ok) throw new Error(`smoke test failed: ${what}`);
@@ -71,8 +75,7 @@ async function main(): Promise<void> {
       "127.0.0.1::8787",
       image,
     ]);
-    const mapped =
-      (await run(docker, ["port", name, "8787/tcp"])).stdout.trim().split("\n")[0] ?? "";
+    const mapped = (await out("port", name, "8787/tcp")).split("\n")[0] ?? "";
     const port = mapped.slice(mapped.lastIndexOf(":") + 1);
     const base = `http://127.0.0.1:${port}`;
 
@@ -83,9 +86,7 @@ async function main(): Promise<void> {
         () => false,
       );
       if (healthy) break;
-      const running = (await run(docker, ["inspect", "--format", "{{.State.Running}}", name]))
-        .stdout;
-      if (running.trim() !== "true") break;
+      if ((await out("inspect", "--format", "{{.State.Running}}", name)) !== "true") break;
       await new Promise((r) => setTimeout(r, 300));
     }
     if (!healthy) console.error((await run(docker, ["logs", name])).stderr);
@@ -113,16 +114,15 @@ async function main(): Promise<void> {
           arguments: { query: "service-a port" },
         })
       ).structuredContent as { facts: Array<{ key: string; verdict: { verified: boolean } }> };
-      const port8787 = lookup.facts.find((f) => f.key === "services/service-a#port");
-      check(port8787?.verdict.verified === true, "silica_lookup answers with a verified fact");
+      const portFact = lookup.facts.find((f) => f.key === "services/service-a#port");
+      check(portFact?.verdict.verified === true, "silica_lookup answers with a verified fact");
     } finally {
       await client.close();
     }
 
-    const health = (
-      await run(docker, ["inspect", "--format", "{{.State.Health.Status}}", name])
-    ).stdout.trim();
-    console.log(`info container health: ${health}`);
+    console.log(
+      `info container health: ${await out("inspect", "--format", "{{.State.Health.Status}}", name)}`,
+    );
     const logs = (await run(docker, ["logs", name])).stderr;
     check(!logs.includes(TOKEN), "the token is not in the logs");
     check(!logs.includes("service-a port"), "the query is not in the logs");

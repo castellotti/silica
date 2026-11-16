@@ -18,7 +18,9 @@ exec node "$here/../lib/silica.mjs" "$@"
 
 /** Writes the plugin to `outdir` (replacing what is there) and returns its path. */
 export async function buildPlugin(outdir = join(PACKAGE_DIR, "dist", "silica")): Promise<string> {
-  const pkg = JSON.parse(await readFile(join(PACKAGE_DIR, "package.json"), "utf8")) as {
+  const pkg = JSON.parse(
+    await readFile(join(PACKAGE_DIR, "..", "cli", "package.json"), "utf8"),
+  ) as {
     version: string;
   };
   await rm(outdir, { recursive: true, force: true });

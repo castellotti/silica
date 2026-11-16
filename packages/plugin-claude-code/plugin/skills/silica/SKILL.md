@@ -15,6 +15,8 @@ Call `silica_lookup` with a short query **before** you answer a question about s
 may cover: a service, a setting, a port, an owner, a command, a procedure. Do it even if you think
 you know. If you are unsure whether the store covers it, look it up; a miss costs little.
 
+If the store allows writing, a lookup that finds a fact out of date can propose a repair branch; tell the user when that happens.
+
 Call `silica_status` to see which stores exist and whether Silica may write to them.
 
 ## Reading the labels

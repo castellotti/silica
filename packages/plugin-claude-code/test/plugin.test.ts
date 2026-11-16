@@ -50,7 +50,7 @@ interface McpServers {
 
 describe("the plugin directory", () => {
   it("has the manifest, the server, the launcher and the skill", async () => {
-    const pkg = await json(join(PACKAGE_DIR, "package.json"));
+    const pkg = await json(join(PACKAGE_DIR, "..", "cli", "package.json"));
     const manifest = await json(join(plugin, ".claude-plugin", "plugin.json"));
     expect(manifest.name).toBe("silica");
     expect(manifest.version).toBe(pkg.version);

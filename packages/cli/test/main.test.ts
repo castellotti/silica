@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { validateStoreConfig } from "@silica/core";
+import { type Finding, type Researcher, validateStoreConfig } from "@silica/core";
 import { parseYaml } from "@silica/store-okf";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EXIT, main } from "../src/index.ts";
@@ -26,7 +26,7 @@ interface Run {
 /** Runs the command in-process with a clean environment and the state under the test root. */
 async function run(
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; researcher?: Researcher } = {},
 ): Promise<Run> {
   let out = "";
   let err = "";
@@ -42,6 +42,7 @@ async function run(
       SILICA_HOME: join(root, "no-registry"),
     },
     cwd: options.cwd ?? store,
+    ...(options.researcher ? { researcher: options.researcher } : {}),
   });
   return { code, out, err };
 }
@@ -273,5 +274,60 @@ describe("configuration", () => {
     const bad = await run(["status", "--config", join(root, "bad.yaml")]);
     expect(bad.code).toBe(EXIT.error);
     expect(bad.err).toContain("is not a valid Silica configuration");
+  });
+});
+
+describe("research run", () => {
+  const finding: Finding = {
+    value: "team-x",
+    source: { kind: "file", path: "snapshots/service-b/owner.markdown" },
+  };
+  const adapter: Researcher = { research: async () => [finding] };
+
+  it("says there is nothing to run without an adapter", async () => {
+    await run(["lookup", "service-b", "owner", "--limit", "1"]);
+    const r = await run(["research", "run"]);
+    expect(r.code).toBe(EXIT.error);
+    expect(r.err).toContain("No research adapter is configured");
+    expect((await run(["research"])).code).toBe(EXIT.error);
+    expect((await run(["research", "run", "--limit", "0"])).code).toBe(EXIT.error);
+  });
+
+  it("sends the findings through the gate and reports each gap", async () => {
+    await replace(join(store, ".silica/config.yaml"), "mode: disabled", "mode: recipe");
+    await writeFile(
+      join(store, "snapshots/service-b/owner.markdown"),
+      "# Owner\n\nOwner: team-x\n",
+    );
+    await run(["lookup", "service-b", "owner", "--limit", "1"]);
+    const r = await run(["research", "run"], { researcher: adapter });
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.out).toMatch(/in-progress/);
+    expect(r.out).toContain("1 found, 1 accepted by the gate.");
+    const json = JSON.parse(
+      (await run(["research", "run", "--json"], { researcher: adapter })).out,
+    );
+    expect(json).toMatchObject({ store: "main", gaps: [], remaining: 0 });
+  });
+
+  it("says why a store that cannot be written to was not researched", async () => {
+    await run(["lookup", "service-b", "owner", "--limit", "1"]);
+    const r = await run(["research", "run"], { researcher: adapter });
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.out).toContain("Nothing was researched");
+  });
+
+  it("lists a gap that needs the allowlist extended, with the host", async () => {
+    await replace(join(store, ".silica/config.yaml"), "mode: disabled", "mode: recipe");
+    await run(["lookup", "service-b", "owner", "--limit", "1"]);
+    const elsewhere: Researcher = {
+      research: async () => [
+        { value: "team-x", source: { kind: "http", url: "https://wiki.example.org/owners" } },
+      ],
+    };
+    const r = await run(["research", "run"], { researcher: elsewhere });
+    expect(r.out).toContain("allow wiki.example.org");
+    const gaps = await run(["gaps", "list", "--status", "needs-allowlist"]);
+    expect(gaps.out).toContain("needs the host wiki.example.org");
   });
 });

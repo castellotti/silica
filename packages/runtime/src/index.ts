@@ -66,4 +66,22 @@ export {
   withStore,
   writeRegistry,
 } from "./registry.ts";
+export {
+  DEFAULT_RESEARCH_LIMIT,
+  type GapResult,
+  MAX_GAP_ATTEMPTS,
+  MAX_RESEARCH_LIMIT,
+  RESEARCH_GAP_DEADLINE_MS,
+  type ResearchReport,
+} from "./research.ts";
+export { ChatError, type ChatOptions, chatResearcher } from "./research-chat.ts";
+export {
+  buildPrompt,
+  childEnvironment,
+  claudeArguments,
+  credentialNames,
+  HarnessError,
+  type HarnessOptions,
+  harnessResearcher,
+} from "./research-harness.ts";
 export type { SubmitOutcome, SubmitReason, SubmitRequest, SubmitResult } from "./submit.ts";

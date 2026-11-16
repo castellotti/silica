@@ -6,11 +6,13 @@ import {
   type AllowRule,
   ATTRIBUTIONS,
   AUTOMERGES,
+  type ChatConfig,
   CONFIRMS,
   type DeploymentConfig,
   type DirectoryEntry,
   GATES,
   type GithubCredentials,
+  type HarnessConfig,
   type StoreConfig,
   type StoreEntry,
   WRITE_MODES,
@@ -21,6 +23,7 @@ import {
   type Ctx,
   duration,
   enumOf,
+  hasControlChar,
   intIn,
   join,
   knownKeys,
@@ -41,6 +44,8 @@ import { checkLocation, checkRelativePath } from "./model.ts";
 
 const REPO_GLOB = /^[A-Za-z0-9_.*-]+(?:\/[A-Za-z0-9_.*-]+){1,20}$/;
 const TOKEN_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** An https URL: a host (no credentials) and an optional path; no query, no fragment. */
+const ENDPOINT = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[^\s?#]*)?$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
 /** Keys that would hold a token's value; tokens are named by environment variable instead. */
@@ -296,6 +301,116 @@ function checkGithubCredentials(ctx: Ctx, v: unknown, path: string): GithubCrede
   return { app: { idEnv, keyEnv, installationEnv } };
 }
 
+function checkHarness(ctx: Ctx, v: unknown, path: string): HarnessConfig | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  strictKeys(ctx, o, path, ["kind", "command", "timeoutMs", "maxBudgetUsd", "maxTurns"]);
+  const kind = req(ctx, o, "kind", path, enumOf(["claude-code", "command"]));
+  const command = opt(
+    ctx,
+    o,
+    "command",
+    path,
+    listOf(program),
+    kind === "claude-code" ? ["claude"] : [],
+  );
+  const timeoutMs = opt(ctx, o, "timeoutMs", path, intIn({ min: 1_000, max: 3_600_000 }), 280_000);
+  const maxBudgetUsd = opt(ctx, o, "maxBudgetUsd", path, positiveNumber);
+  const maxTurns = opt(ctx, o, "maxTurns", path, intIn({ min: 1, max: 1_000 }));
+  if (kind === undefined) return undefined;
+  if (command.value.length === 0) return ctx.error(join(path, "command"), "must name a program");
+  if (kind === "command" && (maxBudgetUsd.value !== undefined || maxTurns.value !== undefined)) {
+    return ctx.error(path, "maxBudgetUsd and maxTurns apply only to kind claude-code");
+  }
+  const out: HarnessConfig = { kind, command: command.value, timeoutMs: timeoutMs.value };
+  if (maxBudgetUsd.value !== undefined) out.maxBudgetUsd = maxBudgetUsd.value;
+  if (maxTurns.value !== undefined) out.maxTurns = maxTurns.value;
+  return out;
+}
+
+/** An `https` URL without credentials, a query or a fragment, for an API or search endpoint. */
+function endpoint(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = str(ctx, v, path);
+  if (s === undefined) return undefined;
+  if (!ENDPOINT.test(s) || hasControlChar(s)) {
+    return ctx.error(path, "must be an https URL without credentials, query or fragment");
+  }
+  return s;
+}
+
+function checkChat(ctx: Ctx, v: unknown, path: string): ChatConfig | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  strictKeys(ctx, o, path, [
+    "api",
+    "model",
+    "baseUrl",
+    "apiKeyEnv",
+    "maxSteps",
+    "maxTokens",
+    "maxTotalTokens",
+    "timeoutMs",
+    "search",
+  ]);
+  const api = req(ctx, o, "api", path, enumOf(["anthropic", "openai"]));
+  const model = req(ctx, o, "model", path, program);
+  const baseUrl = opt(ctx, o, "baseUrl", path, endpoint);
+  const apiKeyEnv = opt(ctx, o, "apiKeyEnv", path, envName);
+  const maxSteps = opt(ctx, o, "maxSteps", path, intIn({ min: 1, max: 50 }), 8);
+  const maxTokens = opt(ctx, o, "maxTokens", path, intIn({ min: 256, max: 128_000 }), 4_096);
+  const maxTotalTokens = opt(
+    ctx,
+    o,
+    "maxTotalTokens",
+    path,
+    intIn({ min: 1_000, max: 10_000_000 }),
+    100_000,
+  );
+  const timeoutMs = opt(ctx, o, "timeoutMs", path, intIn({ min: 1_000, max: 3_600_000 }), 180_000);
+  const search = opt(ctx, o, "search", path, checkSearch);
+  if (api === undefined || model === undefined) return undefined;
+  if (api === "anthropic" && apiKeyEnv.value === undefined) {
+    return ctx.error(join(path, "apiKeyEnv"), "is required when api is anthropic");
+  }
+  const out: ChatConfig = {
+    api,
+    model,
+    maxSteps: maxSteps.value,
+    maxTokens: maxTokens.value,
+    maxTotalTokens: maxTotalTokens.value,
+    timeoutMs: timeoutMs.value,
+  };
+  if (baseUrl.value !== undefined) out.baseUrl = baseUrl.value;
+  if (apiKeyEnv.value !== undefined) out.apiKeyEnv = apiKeyEnv.value;
+  if (search.value !== undefined) out.search = search.value;
+  return out;
+}
+
+function checkSearch(ctx: Ctx, v: unknown, path: string): ChatConfig["search"] | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  strictKeys(ctx, o, path, ["url", "apiKeyEnv"]);
+  const url = req(ctx, o, "url", path, endpoint);
+  const apiKeyEnv = opt(ctx, o, "apiKeyEnv", path, envName);
+  if (url === undefined) return undefined;
+  return apiKeyEnv.value === undefined ? { url } : { url, apiKeyEnv: apiKeyEnv.value };
+}
+
+/** One word of a command line: not empty, no control characters. */
+function program(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = str(ctx, v, path);
+  if (s === undefined) return undefined;
+  if (hasControlChar(s)) return ctx.error(path, "must not contain control characters");
+  return s;
+}
+
+function positiveNumber(ctx: Ctx, v: unknown, path: string): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 1_000) {
+    return ctx.error(path, "must be a number above 0 and at most 1000");
+  }
+  return v;
+}
+
 function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentConfig | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
@@ -351,10 +466,20 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   const ro = section(ctx, o.research, rp);
   let research: DeploymentConfig["research"] | undefined;
   if (ro) {
-    strictKeys(ctx, ro, rp, ["adapter"]);
+    strictKeys(ctx, ro, rp, ["adapter", "harness", "chat"]);
     research = {
       adapter: opt(ctx, ro, "adapter", rp, enumOf(["none", "harness", "chat"]), "none").value,
     };
+    const harness = opt(ctx, ro, "harness", rp, checkHarness);
+    if (harness.value !== undefined) research.harness = harness.value;
+    if (research.adapter === "harness" && ro.harness === undefined) {
+      ctx.error(join(rp, "harness"), "is required when adapter is harness");
+    }
+    const chat = opt(ctx, ro, "chat", rp, checkChat);
+    if (chat.value !== undefined) research.chat = chat.value;
+    if (research.adapter === "chat" && ro.chat === undefined) {
+      ctx.error(join(rp, "chat"), "is required when adapter is chat");
+    }
   }
 
   const deadlineMs = opt(

@@ -4,6 +4,7 @@
 import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type AllowRule,
   type Clock,
   type Confirmer,
   type CrossLookupResult,
@@ -22,6 +23,7 @@ import {
   lookup,
   matchListed,
   mergeLookups,
+  type Researcher,
   resolvePolicy,
   resolveScope,
   type Shell,
@@ -61,6 +63,9 @@ import { type GenerateReport, type GenerateRequest, generate } from "./generate.
 import { githubAuthFromEnv } from "./github-auth.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
+import { inlineResearch, type ResearchReport, researchGaps } from "./research.ts";
+import { chatResearcher } from "./research-chat.ts";
+import { credentialNames, harnessResearcher } from "./research-harness.ts";
 import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
@@ -98,6 +103,12 @@ export interface EngineOptions extends LoadedConfig {
    * writing (`write.confirm: interactive`) is never written to.
    */
   confirm?: Confirmer;
+  /**
+   * Looks into gaps: what a lookup does inline (for a store with `research.inline`) and what
+   * {@link Engine.research} does for the open gaps. Everything it finds goes through the submit
+   * gate; without one a lookup only records the gap.
+   */
+  researcher?: Researcher;
   /** Waits for `ms` milliseconds; replaced in tests of the retry in {@link Engine.verify}. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -467,6 +478,7 @@ export class Engine {
   readonly #stateDir: string;
   readonly #shell: Shell;
   readonly #confirm: Confirmer | undefined;
+  readonly #researcher: Researcher | undefined;
   readonly #allowLocalRemotes: boolean;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #timers: NodeJS.Timeout[] = [];
@@ -495,8 +507,8 @@ export class Engine {
     // Fetchers measure the deadline with the engine's clock, like the verifier.
     const clock = this.#clock;
     const now = () => clock.now().getTime();
-    this.#build = (config, root) => {
-      const allow = { allow: config.sources.allow, now, ...(egress ? { egress } : {}) };
+    const fetchersFor = (sources: readonly AllowRule[], root: string): LookupStore["fetchers"] => {
+      const allow = { allow: sources, now, ...(egress ? { egress } : {}) };
       const address = {
         ...(settings.resolve ? { resolve: settings.resolve } : {}),
         ...(settings.addressAllowed ? { addressAllowed: settings.addressAllowed } : {}),
@@ -517,6 +529,9 @@ export class Engine {
         }),
       };
     };
+    this.#build = (config, root) => fetchersFor(config.sources.allow, root);
+    this.#researcher =
+      options.researcher ?? this.#configuredResearcher(options.config, fetchersFor);
     this.#stores = options.config.stores.map(
       (entry) =>
         new StoreRuntime(entry, entry.path ?? clonePath(options.stateDir, entry.id), this.#build),
@@ -524,6 +539,29 @@ export class Engine {
     this.#directories = options.config.directories.map(
       (entry) => new DirectoryRuntime(entry, options.stateDir),
     );
+  }
+
+  /** The research adapter the deployment file asks for, if any. */
+  #configuredResearcher(
+    config: DeploymentConfig,
+    fetchersFor: (allow: readonly AllowRule[], root: string) => LookupStore["fetchers"],
+  ): Researcher | undefined {
+    const { adapter, harness, chat } = config.research;
+    if (adapter === "harness" && harness !== undefined) {
+      return harnessResearcher({
+        harness,
+        withhold: credentialNames(config),
+        clock: this.#clock,
+      });
+    }
+    if (adapter === "chat" && chat !== undefined) {
+      return chatResearcher({
+        chat,
+        clock: this.#clock,
+        fetchers: (allow) => fetchersFor(allow, this.#stateDir),
+      });
+    }
+    return undefined;
   }
 
   /**
@@ -820,7 +858,29 @@ export class Engine {
   ): Promise<LookupResult> {
     const store = await runtime.lookupStore();
     const { writer, credit } = this.#writerFor(runtime, store);
-    return lookup(request, this.#deps(store, writer, credit, listed), { expiresAt });
+    const research = this.#inlineResearch(store);
+    const deps = this.#deps(store, writer, credit, listed);
+    return lookup(request, research ? { ...deps, research } : deps, { expiresAt });
+  }
+
+  /**
+   * Inline research for a store, when there is an adapter, the store allows it, and a change could
+   * be written at all (research that cannot be recorded is not worth its cost).
+   */
+  #inlineResearch(store: LookupStore): ReturnType<typeof inlineResearch> | undefined {
+    if (this.#researcher === undefined || !store.config.research.inline) return undefined;
+    if (!resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined).allowed) {
+      return undefined;
+    }
+    return inlineResearch(
+      {
+        store,
+        researcher: this.#researcher,
+        submit: (request) => this.submit(request),
+        clock: this.#clock,
+      },
+      this.state,
+    );
   }
 
   /**
@@ -972,6 +1032,49 @@ export class Engine {
         count: () => this.#track(this.state.count({ deployment: { submits: 1 } }, day)),
       },
       request,
+    );
+  }
+
+  /** Whether a research adapter is configured (see {@link EngineOptions.researcher}). */
+  get canResearch(): boolean {
+    return this.#researcher !== undefined;
+  }
+
+  /**
+   * Works through a store's open gaps with the research adapter (see `researchGaps`). Nothing the
+   * adapter returns is written except through {@link Engine.submit}. A store that cannot be
+   * written to (writes off, or asking with nobody to ask) is not worth researching: the report
+   * says so.
+   */
+  async research(request: {
+    store?: string;
+    limit?: number;
+    deadlineMs?: number;
+  }): Promise<ResearchReport> {
+    if (this.#researcher === undefined) throw new Error("No research adapter is configured.");
+    const runtime = this.#one(request.store);
+    const store = await runtime.lookupStore();
+    const policy = resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined);
+    if (!policy.allowed) {
+      return {
+        store: runtime.status.id,
+        gaps: [],
+        remaining: 0,
+        note: `Nothing was researched: changes cannot be written to this store now (${policy.reason ?? "writes are off"}).`,
+      };
+    }
+    return researchGaps(
+      {
+        store,
+        researcher: this.#researcher,
+        submit: (r) => this.submit(r),
+        clock: this.#clock,
+      },
+      this.state,
+      {
+        ...(request.limit !== undefined ? { limit: request.limit } : {}),
+        ...(request.deadlineMs !== undefined ? { deadlineMs: request.deadlineMs } : {}),
+      },
     );
   }
 

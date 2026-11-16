@@ -19,6 +19,7 @@ export * from "./query.ts";
 export * from "./registry.ts";
 export * from "./render.ts";
 export * from "./repair.ts";
+export * from "./research.ts";
 export * from "./submit.ts";
 export * from "./terms.ts";
 export {

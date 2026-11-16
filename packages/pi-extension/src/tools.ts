@@ -167,7 +167,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
     description: TOOL_TEXT.silica_submit.description,
     promptSnippet: "Offer a value and the source it came from to the Silica store",
     parameters: parameters(SubmitInput),
-    annotations: { ...READ_ONLY, readOnlyHint: false, openWorldHint: true },
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
     async execute(_id, params, _signal, _update, ctx) {
       const args = parse(SubmitInput, params);
       return run(ctx, async (engine, settings, max) => {

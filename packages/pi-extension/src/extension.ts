@@ -118,7 +118,7 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
     }
 
     registerTools(pi, {
-      engine: (ctx) => engineFor(ctx),
+      engine: engineFor,
       settings: (ctx) => settingsFor(ctx).settings,
     });
 

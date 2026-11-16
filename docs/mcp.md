@@ -61,3 +61,52 @@ set `write.confirm: never` for a store you want a local agent to propose changes
 Contributors are credited only where the store says so (`write.attribution: credit`), and the label
 comes from the transport (a token label on the network service), never from a tool's arguments. A
 local stdio server has no label, so it credits no one.
+
+## As a network service
+
+`silica mcp --http` serves the same four tools over Streamable HTTP, for agents that are not on the
+machine that holds the store. It is stateless: each request is answered on its own, with no session.
+It serves current clients and, as a fallback, 2025-era ones that open with `initialize`.
+
+```yaml
+# silica.config.yaml
+stores:
+  - { id: main, remote: https://github.com/example/knowledge }
+server:
+  bind: 0.0.0.0 # default 127.0.0.1
+  port: 8787 # default 8787
+  tokens: # the names of environment variables; the tokens themselves are not in the file
+    - { label: team-a, env: SILICA_TOKEN_TEAM_A }
+    - { label: team-b, env: SILICA_TOKEN_TEAM_B }
+```
+
+```sh
+SILICA_TOKEN_TEAM_A=... SILICA_TOKEN_TEAM_B=... silica mcp --http --config silica.config.yaml
+```
+
+- **Endpoint:** `POST /mcp`. `GET /healthz` answers `{"ok":true}` without a token and says nothing else.
+- **Tokens:** callers send `Authorization: Bearer <token>`. A token must be at least 16 characters.
+  Tokens are compared in constant time. A missing or wrong token gets `401`. A configured token
+  whose environment variable is unset stops the service from starting.
+- **The label** of the token that was presented is the caller's contributor name. It is written to
+  the store only where the store credits contributors (`write.attribution: credit`), and never
+  comes from tool input.
+- **No token, no network:** without any token, only a loopback address (`127.0.0.1`, `::1`,
+  `localhost`) is served. Binding anything else, such as `0.0.0.0`, is refused at start-up.
+- **TLS:** the service speaks plain HTTP. Put a reverse proxy that terminates TLS in front of any
+  address other than loopback.
+- **Origin:** a request that carries a browser `Origin` header is refused unless the origin is
+  localhost or listed in `--allow-origins host,host`. Requests without one (agents, `curl`) are
+  not affected. On a loopback bind the `Host` header is checked too, against DNS rebinding.
+- **Limits:** a request body over `--max-body` bytes (default 1 MiB) gets `413`; more than
+  `--max-concurrent` requests in flight (default 16) get `503` with `Retry-After`.
+- **Deadline:** every call has `--deadline` milliseconds (default: the deployment's `deadlineMs`).
+  The engine answers what it could not finish in time with a `deadline` verdict; a call that is
+  still running five seconds after that is answered with an error result that begins "Deadline:",
+  never a dropped connection.
+- **Writing:** a service writes as a bot and never asks for confirmation, since nobody is there to
+  ask. A store that should not be written to says `write.mode: disabled` (or `recipe`).
+- **Logs:** one JSON line per call and per request on stderr: the day, what happened, the outcome
+  and the duration. They never hold what was asked, the label, tokens or addresses; every line is
+  checked by the same privacy rules as the state files, and one that fails is replaced by a line
+  saying so.

@@ -1,11 +1,12 @@
 // End-to-end: the bundled `silica.mjs`, run with plain `node` in a child process, against copies of
 // the fixture store.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/client";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bundle } from "../scripts/bundle.ts";
@@ -297,5 +298,63 @@ describe("the bundled CLI", () => {
     } finally {
       await client.close();
     }
+  }, 30_000);
+
+  it("serves the tools over HTTP with a bearer token, and stops on SIGTERM", async () => {
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as { port: number };
+        probe.close(() => resolve(port));
+      });
+    });
+    const config = join(root, "silica.config.yaml");
+    await writeFile(
+      config,
+      `stores:\n  - { id: main, path: ${store} }\nstate: ${join(root, "state")}\n` +
+        "server:\n  bind: 127.0.0.1\n  tokens:\n    - { label: alice, env: TEST_TOKEN }\n",
+    );
+    const token = "e2e-token-0123456789";
+    // No token in the environment: the service refuses to start.
+    const missing = await silica(["mcp", "--http", "--config", config, "--port", String(port)]);
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain("TEST_TOKEN");
+    const child = spawn(
+      process.execPath,
+      [bin, "mcp", "--http", "--config", config, "--port", String(port)],
+      { env: { PATH: process.env.PATH ?? "", HOME: root, TEST_TOKEN: token } },
+    );
+    let stderr = "";
+    child.stderr.on("data", (d) => {
+      stderr += String(d);
+    });
+    const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+    try {
+      for (let i = 0; i < 100 && !stderr.includes("serving"); i++) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(stderr).toContain(`http://127.0.0.1:${port}/mcp`);
+      expect((await fetch(`http://127.0.0.1:${port}/healthz`)).status).toBe(200);
+      const url = `http://127.0.0.1:${port}/mcp`;
+      const bad = await fetch(url, { method: "POST", body: "{}" });
+      expect(bad.status).toBe(401);
+      const client = new Client({ name: "e2e-http", version: "0.0.0" });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(url), {
+          requestInit: { headers: { Authorization: `Bearer ${token}` } },
+        }),
+      );
+      const status = await client.callTool({ name: "silica_status", arguments: {} });
+      expect(status.structuredContent).toMatchObject({ stores: [{ id: "main" }] });
+      await client.close();
+    } finally {
+      child.kill("SIGTERM");
+    }
+    expect(await exited).toBe(0);
+    expect(stderr).not.toContain(token);
+    // A wide bind with no token at all is refused before anything listens.
+    const wide = await silica(["mcp", "--http", "--bind", "0.0.0.0", "--port", String(port)]);
+    expect(wide.code).toBe(2);
+    expect(wide.err).toContain("without a token");
   }, 30_000);
 });

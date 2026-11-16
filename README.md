@@ -51,6 +51,7 @@ silica verify-pr --base main --head HEAD   # the independent check of a store ch
 silica review 12 --post               # run that check on pull request 12 and publish the report
 silica submit --target svc/a --value 'port 8787' --file docs/a.md   # offer a value and its source; checked, then proposed
 silica mcp --stdio                     # serve lookup, verify, submit and status to an MCP client (see docs/mcp.md)
+silica mcp --http                      # the same as a network service with bearer tokens and limits
 silica gaps list                       # knowledge gaps recorded by lookups
 silica status                          # stores, state directory and counters
 ```

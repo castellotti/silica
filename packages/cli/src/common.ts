@@ -1,6 +1,7 @@
 // What every command shares: the process surroundings, exit codes, argument parsing and output.
 
 import { parseArgs } from "node:util";
+import type { Shell } from "@silica/core";
 import {
   Engine,
   type FoundDeployment,
@@ -71,6 +72,15 @@ Commands:
                                   silica_status to an MCP client on stdin/stdout. Results longer than
                                   the limit (default 32000; or SILICA_MCP_MAX_OUTPUT) are cut, with
                                   a note. Nothing else is printed to stdout.
+  mcp --http [--bind <addr>] [--port <n>] [--max-output <chars>] [--deadline <ms>]
+             [--max-body <bytes>] [--max-concurrent <n>] [--allow-origins <host,host>]
+                                  The same tools as a network service (Streamable HTTP at /mcp,
+                                  GET /healthz). Address and port come from server.bind and
+                                  server.port of the deployment unless given. Callers send
+                                  'Authorization: Bearer <token>'; the tokens are read from the
+                                  environment variables server.tokens names, and a label is the
+                                  caller's contributor name. Without a token only a loopback address
+                                  is served. Writes as a bot, never asking. Logs go to stderr.
   gaps list [--status <status>]   List recorded knowledge gaps.
   status                          Show the stores, directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]
@@ -143,18 +153,24 @@ export function positiveInt(text: string | boolean, flag: string): number {
   return n;
 }
 
+/** What a command may set on the engine it runs: who is running Silica. */
+export interface EngineSettings {
+  shell?: Shell;
+}
+
 /** Runs `work` with the engine of the deployment found for this command. */
 export async function withEngine<T>(
   values: Values,
   io: Io,
   work: (engine: Engine, found: FoundDeployment) => Promise<T>,
+  engineOptions: EngineSettings = {},
 ): Promise<T> {
   const found = await findDeployment({
     ...(typeof values.config === "string" ? { config: values.config } : {}),
     env: io.env,
     cwd: io.cwd,
   });
-  return runEngine(found, io, (engine) => work(engine, found));
+  return runEngine(found, io, (engine) => work(engine, found), engineOptions);
 }
 
 /**
@@ -172,8 +188,13 @@ export async function runEngine<T>(
   deployment: LoadedConfig & { defaults?: ScopeDefaults },
   io: Io,
   work: (engine: Engine) => Promise<T>,
+  engineOptions: EngineSettings = {},
 ): Promise<T> {
-  const engine = await Engine.start({ ...deployment, allowLocalRemotes: allowLocalRemotes(io) });
+  const engine = await Engine.start({
+    ...deployment,
+    allowLocalRemotes: allowLocalRemotes(io),
+    ...engineOptions,
+  });
   try {
     return await work(engine);
   } finally {

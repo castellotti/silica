@@ -56,6 +56,17 @@ function answer<T extends object>(output: T, max: number, lists: readonly string
   return { content: [{ type: "text" as const, text: fitted.text }], details: fitted.output };
 }
 
+/** Gives up waiting when the person aborts; what the engine was doing finishes on its own. */
+function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return work;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new Error("The call was aborted."));
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
 
 /** Registers `silica_lookup`, `silica_verify`, `silica_submit` and `silica_status`. */
@@ -84,17 +95,21 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
     description: TOOL_TEXT.silica_lookup.description,
     promptSnippet: "Look a fact up in the Silica knowledge store and see how far it was checked",
     parameters: parameters(LookupInput),
-    annotations: { ...READ_ONLY, openWorldHint: true },
-    async execute(_id, params, _signal, _update, ctx) {
+    // A lookup may propose a repair when a store allows writing, so it is not marked read-only.
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    async execute(_id, params, signal, _update, ctx) {
       const args = parse(LookupInput, params);
       return run(ctx, async (engine, settings, max) => {
-        const result = await engine.lookupAny(
-          {
-            query: args.query,
-            ...storeOf(settings, args.store),
-            ...(args.limit !== undefined ? { limit: args.limit } : {}),
-          },
-          settings.deadlineMs,
+        const result = await abortable(
+          engine.lookupAny(
+            {
+              query: args.query,
+              ...storeOf(settings, args.store),
+              ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            },
+            settings.deadlineMs,
+          ),
+          signal,
         );
         return answer(lookupOutput(result), max, [
           "facts",

@@ -24,6 +24,7 @@ type Context = Pick<ExtensionToolContext, "cwd" | "isProjectTrusted">;
 
 interface Running {
   key: string;
+  trusted: boolean;
   settings: Promise<Settings>;
   engine?: Promise<Engine>;
 }
@@ -62,9 +63,20 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
       const trusted = ctx.isProjectTrusted();
       const key = `${ctx.cwd}\n${trusted}`;
       if (running?.key !== key) {
+        // Work for another folder or another trust decision gets its own engine; the old one is
+        // finished first so that two never write the same state directory.
+        void stop();
         running = {
           key,
-          settings: loadSettings({ agentDir, cwd: ctx.cwd, trusted }).then((l) => l.settings),
+          trusted,
+          // A file that does not fit is not skipped: the answers would come from a store other
+          // than the one the person set up. The call fails and says why.
+          settings: loadSettings({ agentDir, cwd: ctx.cwd, trusted }).then((l) => {
+            if (l.problems.length > 0) {
+              throw new Error(`The Silica settings are not usable. ${l.problems.join(" ")}`);
+            }
+            return l.settings;
+          }),
         };
       }
       return running;
@@ -73,10 +85,12 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
     const engineFor = (ctx: Context): Promise<Engine> => {
       const run = settingsFor(ctx);
       run.engine ??= run.settings.then(async (settings) => {
+        // An untrusted project's own files (silica.config.yaml, .silica.yaml) are not looked for:
+        // they could name stores and remotes the person never chose.
         const found = await findDeployment({
           ...(settings.config !== undefined ? { config: settings.config } : {}),
           env,
-          cwd: ctx.cwd,
+          cwd: run.trusted ? ctx.cwd : agentDir,
         });
         return Engine.start({
           ...found,
@@ -91,21 +105,24 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
       return run.engine;
     };
 
-    const stop = async (): Promise<void> => {
+    async function stop(): Promise<void> {
       const done = running;
       running = undefined;
       const engine = await done?.engine?.catch(() => undefined);
       if (engine === undefined) return;
-      await engine.settled();
-      engine.close();
-    };
+      try {
+        await engine.settled();
+      } finally {
+        engine.close();
+      }
+    }
 
     registerTools(pi, {
       engine: (ctx) => engineFor(ctx),
       settings: (ctx) => settingsFor(ctx).settings,
     });
 
-    pi.on("session_shutdown", stop);
+    pi.on("session_shutdown", () => stop());
 
     pi.registerCommand("silica", {
       description: "Show the Silica stores (status) or the questions they could not answer (gaps)",

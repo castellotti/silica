@@ -1,7 +1,8 @@
 // A real Pi session (Pi's SDK) with the extension loaded and a model that is a scripted fake: it
 // makes the calls it is told to, and what it is given back is read from the session's transcript.
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
@@ -19,6 +20,7 @@ import { fixtureCopy } from "../../cli/test/helpers.ts";
 import { createSilicaExtension } from "../src/index.ts";
 
 let root: string;
+const roots: string[] = [];
 export const closers: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -26,7 +28,9 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   // A lookup's gap is written in the background and the engine settles it as the session ends, so
   // the state directory may still be filling for a moment.
-  if (root) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  for (const dir of roots.splice(0)) {
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
 });
 
 export interface Harness {
@@ -60,6 +64,7 @@ export async function start(
 ): Promise<Harness> {
   const fixture = await fixtureCopy("silica-pi-");
   root = fixture.root;
+  roots.push(root);
   const { store } = fixture;
   const config = join(store, ".silica/config.yaml");
   await writeFile(
@@ -73,11 +78,15 @@ export async function start(
     join(root, "silica.config.yaml"),
     "stores:\n  - { id: main, path: store }\nstate: state\n",
   );
-  const agentDir = join(root, "agent");
-  await mkdir(agentDir, { recursive: true });
+  // Outside the project, so that nothing found by walking up from it belongs to the other.
+  const agentDir = await mkdtemp(join(tmpdir(), "silica-pi-agent-"));
+  roots.push(agentDir);
   await writeFile(
     join(agentDir, "silica.json"),
-    JSON.stringify(options.settings ?? { config: "../silica.config.yaml" }),
+    JSON.stringify(options.settings ?? { config: "<deployment>" }).replace(
+      "<deployment>",
+      join(root, "silica.config.yaml"),
+    ),
   );
   if (options.project !== undefined) {
     await mkdir(join(root, ".pi"), { recursive: true });
@@ -114,7 +123,10 @@ export async function start(
       ? { additionalExtensionPaths: [options.extensionPath] }
       : {
           extensionFactories: [
-            createSilicaExtension({ agentDir, env: { SILICA_STATE_DIR: join(root, "state") } }),
+            createSilicaExtension({
+              agentDir,
+              env: { SILICA_STATE_DIR: join(root, "state"), SILICA_HOME: join(root, "home") },
+            }),
           ],
         }),
   });

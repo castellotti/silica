@@ -93,6 +93,8 @@ describe("loadSettings", () => {
       ["https://silica.example/mcp", true],
       ["http://localhost:8787/mcp", true],
       ["http://127.0.0.1:8787/mcp", true],
+      ["http://127.0.0.2:8787/mcp", true],
+      ["https://user:pw@silica.example/mcp", false],
       ["http://silica.example/mcp", false],
       ["ftp://silica.example/mcp", false],
     ] as const) {

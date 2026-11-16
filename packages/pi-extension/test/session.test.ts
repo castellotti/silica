@@ -92,7 +92,7 @@ describe("the extension in a Pi session", () => {
 
   it("cuts a long answer to maxOutput and says so", async () => {
     const h = await start([["silica_lookup", { query: "service", limit: 25 }]], {
-      settings: { config: "../silica.config.yaml", maxOutput: 2000 },
+      settings: { config: "<deployment>", maxOutput: 2000 },
     });
     await h.session.prompt("Everything about services.");
     const [r] = h.results();
@@ -124,5 +124,24 @@ describe("the extension in a Pi session", () => {
     const trusted = await start([ask], { project, trusted: true });
     await trusted.session.prompt("Everything about services.");
     expect(JSON.parse(trusted.results()[0]?.text ?? "{}").truncated?.note).toMatch(/too long/);
+  });
+
+  it("fails a call, saying why, when a settings file is not usable", async () => {
+    const h = await start([["silica_status", {}]], { project: { maxOutput: 10 }, trusted: true });
+    await h.session.prompt("Status?");
+    const [r] = h.results();
+    expect(r?.isError).toBe(true);
+    expect(r?.text).toMatch(/settings are not usable.*maxOutput/);
+  });
+
+  it("looks for the project's own deployment file only when the project is trusted", async () => {
+    const ask = ["silica_status", {}] as [string, Record<string, string>];
+    const untrusted = await start([ask], { settings: {}, trusted: false });
+    await untrusted.session.prompt("Status?");
+    expect(untrusted.results()[0]?.isError).toBe(true);
+    for (const close of closers.splice(0).reverse()) await close();
+    const trusted = await start([ask], { settings: {}, trusted: true });
+    await trusted.session.prompt("Status?");
+    expect(trusted.results()[0]?.isError).toBe(false);
   });
 });

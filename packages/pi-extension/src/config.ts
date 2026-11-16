@@ -70,8 +70,12 @@ async function read(
     if (!allowServer) {
       return { problem: `${file}: "server" can only be set in the agent directory's file.` };
     }
-    const { protocol, hostname } = new URL(settings.server.url);
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+    const { protocol, hostname, username, password } = new URL(settings.server.url);
+    if (username !== "" || password !== "") {
+      return { problem: `${file}: "server.url" must not carry a user name or password.` };
+    }
+    const local =
+      hostname === "localhost" || hostname === "[::1]" || /^127(\.\d{1,3}){3}$/.test(hostname);
     if (protocol !== "https:" && !(protocol === "http:" && local)) {
       return { problem: `${file}: "server.url" must be https (http only for this machine).` };
     }

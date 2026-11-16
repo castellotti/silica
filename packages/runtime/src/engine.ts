@@ -871,10 +871,6 @@ export class Engine {
     return lookup(request, research ? { ...deps, research } : deps, { expiresAt });
   }
 
-  /**
-   * Inline research for a store, when there is an adapter, the store allows it, and a change could
-   * be written at all (research that cannot be recorded is not worth its cost).
-   */
   /** The write policy of a store for this engine (see `resolvePolicy`). */
   #policy(write: StoreConfig["write"]): WritePolicy {
     return resolvePolicy(
@@ -884,6 +880,10 @@ export class Engine {
     );
   }
 
+  /**
+   * Inline research for a store, when there is an adapter, the store allows it, and a change could
+   * be written at all (research that cannot be recorded is not worth its cost).
+   */
   #inlineResearch(store: LookupStore): ReturnType<typeof inlineResearch> | undefined {
     if (this.#researcher === undefined || !store.config.research.inline) return undefined;
     if (!this.#policy(store.config.write).allowed) {

@@ -62,13 +62,16 @@ export async function hookCommand(args: readonly string[], io: Io): Promise<numb
     );
   }
   try {
-    const input = JSON.parse((await io.stdin?.()) ?? "") as unknown;
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<undefined>((resolve) => {
       timer = setTimeout(resolve, HOOK_DEADLINE_MS, undefined);
     });
     try {
-      const work = handle(event as HookEvent, isRecord(input) ? input : {}, hookEnv(io.env), io);
+      // Reading stdin is under the deadline too: a client that never closes it must not hang the hook.
+      const work = (async () => {
+        const input = JSON.parse((await io.stdin?.()) ?? "") as unknown;
+        return handle(event as HookEvent, isRecord(input) ? input : {}, hookEnv(io.env), io);
+      })();
       work.catch(() => {}); // an answer that comes after the deadline is dropped, and so is its error
       const output = await Promise.race([work, late]);
       if (output !== undefined) io.stdout(`${JSON.stringify(output)}\n`);
@@ -136,7 +139,7 @@ async function userPrompt(
   await putTurn(dir, session, { pending: false, blocked: false });
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   // A slash command is addressed to Claude Code, not to the model.
-  if (prompt === "" || prompt.startsWith("/")) return undefined;
+  if (prompt === "" || /^\/[\w:.-]+(\s|$)/.test(prompt)) return undefined;
   const found = await findStore(env, io);
   if (found === undefined) return undefined;
   const result = await runEngine(

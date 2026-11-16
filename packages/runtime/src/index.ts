@@ -74,6 +74,7 @@ export {
   RESEARCH_GAP_DEADLINE_MS,
   type ResearchReport,
 } from "./research.ts";
+export { ChatError, type ChatOptions, chatResearcher } from "./research-chat.ts";
 export {
   buildPrompt,
   childEnvironment,

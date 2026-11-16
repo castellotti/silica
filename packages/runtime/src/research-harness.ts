@@ -210,7 +210,7 @@ function run(
 }
 
 /** Untrusted text for an error message: one short line, no control characters. */
-function tidy(text: string): string {
+export function tidy(text: string): string {
   const clean = Array.from(text.slice(0, 400), (ch) => {
     const code = ch.charCodeAt(0);
     return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : ch;

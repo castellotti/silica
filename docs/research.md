@@ -17,8 +17,8 @@ research:
 ```
 
 With `none` (the default) there is no research: `silica research run` says so and does nothing, and
-lookups only record gaps. The `harness` adapter is described below; the `chat` adapter arrives in a
-later release. The command and the gate described here do not depend on which adapter is used.
+lookups only record gaps. The `harness` and `chat` adapters are described below. The command and the gate described here do
+not depend on which adapter is used.
 
 ## The `harness` adapter
 
@@ -89,6 +89,51 @@ Works through the store's open gaps, most asked first (default 10 gaps, 5 minute
 A gap that names no concept (nothing in the store matched the question) is skipped: there is
 nowhere to put a value. A store that cannot be written to now (`write.mode: disabled`) is not
 researched at all.
+
+## The `chat` adapter
+
+It asks a chat model directly, and runs the tool-use loop itself, so no agent harness is needed:
+
+```yaml
+research:
+  adapter: chat
+  chat:
+    api: anthropic # anthropic | openai (any OpenAI-compatible /chat/completions endpoint)
+    model: claude-sonnet-5-5
+    apiKeyEnv: ANTHROPIC_API_KEY # the variable holding the key; required for anthropic
+    # baseUrl: https://llm.example.com/v1   # default: the provider's own
+    maxSteps: 8 # most model calls per gap
+    maxTokens: 4096 # max_tokens of each call
+    maxTotalTokens: 100000 # most tokens (all calls) per gap
+    timeoutMs: 180000 # per gap; a gap's own deadline can make it shorter
+    search: # optional: offers the model a web_search tool
+      url: https://search.example.com/api
+      apiKeyEnv: SEARCH_API_KEY
+```
+
+The model is offered only Silica's own tools:
+
+- `fetch_source` reads a page (`{kind: http, url}`) or a file in a repository (`{kind: git, repo,
+  ref?, path}`) through the same fetchers, allowlists and address checks as everything else.
+  Anything off the store's `sources.allow` (or the deployment's `egress.allow`) is refused and the
+  model is told so. The text it returns is cut at 20,000 characters and is handed to the model as
+  data.
+- `web_search` exists only when `search` is set. Silica calls `GET <url>?q=<terms>` (with the key as a
+  bearer token if `apiKeyEnv` is set) and expects `{ "results": [{ "title", "url", "snippet" }] }`.
+  It only finds URLs; reading one still goes through `fetch_source` and the allowlist. Without a
+  search endpoint the adapter still works over the allowlisted sources.
+
+The loop ends when the model answers without calling a tool. Its answer must be the JSON findings
+object (bare or in a code fence); anything else, or any finding that is not valid, refuses the whole
+answer. It also ends, as a failure, when the model runs out of steps, uses more than
+`maxTotalTokens` (checked after each call), is cut off by `maxTokens`, declines, or the time runs
+out. The API key and the search key stay in the Silica process; the model never sees them, and the
+model has no tool that can write to a store. Findings then go through the submit gate like any other.
+
+With `api: anthropic`, Silica calls `POST <baseUrl>/v1/messages` with `x-api-key` and
+`anthropic-version: 2023-06-01`. With `api: openai` it calls `POST <baseUrl>/chat/completions` with
+`Authorization: Bearer <key>` (no header if no key is configured, for a local server) and sends
+`max_tokens`. Neither sends sampling parameters, a thinking setting or a forced tool choice.
 
 ## Inline research
 

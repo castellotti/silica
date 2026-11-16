@@ -286,6 +286,40 @@ describe("deployment config", () => {
     expect(other.ok && other.value.research.harness?.command).toEqual(["pi", "--json"]);
   });
 
+  it("reads a chat model for research, with defaults", () => {
+    const chat = validateDeploymentConfig({
+      research: {
+        adapter: "chat",
+        chat: {
+          api: "anthropic",
+          model: "claude-sonnet-5-5",
+          apiKeyEnv: "ANTHROPIC_API_KEY",
+          search: { url: "https://search.example.com/api", apiKeyEnv: "SEARCH_KEY" },
+        },
+      },
+    });
+    expect(chat.ok && chat.value.research).toEqual({
+      adapter: "chat",
+      chat: {
+        api: "anthropic",
+        model: "claude-sonnet-5-5",
+        apiKeyEnv: "ANTHROPIC_API_KEY",
+        maxSteps: 8,
+        maxTokens: 4_096,
+        maxTotalTokens: 100_000,
+        timeoutMs: 180_000,
+        search: { url: "https://search.example.com/api", apiKeyEnv: "SEARCH_KEY" },
+      },
+    });
+    const local = validateDeploymentConfig({
+      research: {
+        adapter: "chat",
+        chat: { api: "openai", model: "llama", baseUrl: "https://llm.example.com/v1" },
+      },
+    });
+    expect(local.ok && local.value.research.chat?.apiKeyEnv).toBeUndefined();
+  });
+
   it("accepts plain branch names", () => {
     for (const branch of ["main", "release/1.0", "team-x_fix+2"]) {
       const result = validateDeploymentConfig({ stores: [{ id: "a", path: "/x", branch }] });
@@ -375,6 +409,43 @@ describe("deployment config", () => {
       { research: { harness: { kind: "claude-code", command: [""] } } },
       "research.harness.command[0]",
       "must not be empty",
+    ],
+    [{ research: { adapter: "chat" } }, "research.chat", "required when adapter is chat"],
+    [
+      { research: { chat: { api: "anthropic", model: "m" } } },
+      "research.chat.apiKeyEnv",
+      "required",
+    ],
+    [{ research: { chat: { api: "gemini", model: "m" } } }, "research.chat.api", "must be one of"],
+    [{ research: { chat: { api: "openai" } } }, "research.chat.model", "required"],
+    [
+      { research: { chat: { api: "openai", model: "m", baseUrl: "http://llm.local/v1" } } },
+      "research.chat.baseUrl",
+      "https URL",
+    ],
+    [
+      { research: { chat: { api: "openai", model: "m", baseUrl: "https://u:p@llm.example.com" } } },
+      "research.chat.baseUrl",
+      "without credentials",
+    ],
+    [
+      { research: { chat: { api: "openai", model: "m", maxSteps: 0 } } },
+      "research.chat.maxSteps",
+      "at least 1",
+    ],
+    [
+      { research: { chat: { api: "openai", model: "m", apiKey: "sk-x" } } },
+      "research.chat.apiKey",
+      "unknown key",
+    ],
+    [
+      {
+        research: {
+          chat: { api: "openai", model: "m", search: { url: "https://s.example.com/?q=" } },
+        },
+      },
+      "research.chat.search.url",
+      "https URL",
     ],
     [{ deadlineMs: 10 }, "deadlineMs", "at least 1000"],
     [{ egress: { allow: [{ kind: "ftp" }] } }, "egress.allow[0].kind", "must be one of"],

@@ -4,6 +4,7 @@
 import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type AllowRule,
   type Clock,
   type Confirmer,
   type CrossLookupResult,
@@ -63,6 +64,7 @@ import { githubAuthFromEnv } from "./github-auth.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
 import { inlineResearch, type ResearchReport, researchGaps } from "./research.ts";
+import { chatResearcher } from "./research-chat.ts";
 import { credentialNames, harnessResearcher } from "./research-harness.ts";
 import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
 
@@ -493,16 +495,6 @@ export class Engine {
     this.#stateDir = options.stateDir;
     this.#shell = options.shell ?? "cli";
     this.#confirm = options.confirm;
-    const harness = options.config.research.harness;
-    this.#researcher =
-      options.researcher ??
-      (options.config.research.adapter === "harness" && harness !== undefined
-        ? harnessResearcher({
-            harness,
-            withhold: credentialNames(options.config),
-            clock: this.#clock,
-          })
-        : undefined);
     this.#allowLocalRemotes = options.allowLocalRemotes ?? false;
     this.#sleep = options.sleep ?? SYSTEM_SLEEP;
     this.state = new FileStateStore({ dir: options.stateDir });
@@ -515,8 +507,8 @@ export class Engine {
     // Fetchers measure the deadline with the engine's clock, like the verifier.
     const clock = this.#clock;
     const now = () => clock.now().getTime();
-    this.#build = (config, root) => {
-      const allow = { allow: config.sources.allow, now, ...(egress ? { egress } : {}) };
+    const fetchersFor = (sources: readonly AllowRule[], root: string): LookupStore["fetchers"] => {
+      const allow = { allow: sources, now, ...(egress ? { egress } : {}) };
       const address = {
         ...(settings.resolve ? { resolve: settings.resolve } : {}),
         ...(settings.addressAllowed ? { addressAllowed: settings.addressAllowed } : {}),
@@ -537,6 +529,9 @@ export class Engine {
         }),
       };
     };
+    this.#build = (config, root) => fetchersFor(config.sources.allow, root);
+    this.#researcher =
+      options.researcher ?? this.#configuredResearcher(options.config, fetchersFor);
     this.#stores = options.config.stores.map(
       (entry) =>
         new StoreRuntime(entry, entry.path ?? clonePath(options.stateDir, entry.id), this.#build),
@@ -544,6 +539,29 @@ export class Engine {
     this.#directories = options.config.directories.map(
       (entry) => new DirectoryRuntime(entry, options.stateDir),
     );
+  }
+
+  /** The research adapter the deployment file asks for, if any. */
+  #configuredResearcher(
+    config: DeploymentConfig,
+    fetchersFor: (allow: readonly AllowRule[], root: string) => LookupStore["fetchers"],
+  ): Researcher | undefined {
+    const { adapter, harness, chat } = config.research;
+    if (adapter === "harness" && harness !== undefined) {
+      return harnessResearcher({
+        harness,
+        withhold: credentialNames(config),
+        clock: this.#clock,
+      });
+    }
+    if (adapter === "chat" && chat !== undefined) {
+      return chatResearcher({
+        chat,
+        clock: this.#clock,
+        fetchers: (allow) => fetchersFor(allow, this.#stateDir),
+      });
+    }
+    return undefined;
   }
 
   /**

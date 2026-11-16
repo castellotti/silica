@@ -47,6 +47,9 @@ silica lookup "service-a port"         # search, check each fact, label the resu
 silica verify --all                    # drift check; exit code 1 if a fact is not verified or attested
 silica pin --all                       # compute pins from the sources; add --write to record them
 silica generate generate.yaml         # propose concepts from declared sources; add --write to write them
+silica verify-pr --base main --head HEAD   # the independent check of a store change (see docs/review.md)
+silica review 12 --post               # run that check on pull request 12 and publish the report
+silica submit --target svc/a --value 'port 8787' --file docs/a.md   # offer a value and its source; checked, then proposed
 silica gaps list                       # knowledge gaps recorded by lookups
 silica status                          # stores, state directory and counters
 ```
@@ -146,6 +149,25 @@ back when the section does. Text, frontmatter and facts that people added are ke
 `sources.allow`, as for any fetch. A fact of the store that has the same id but names another
 place, source or extractor, and every hand-written (`pinned` or `attested`) fact, is left alone.
 Exit code 1 if a source could not be read or a fact could not be generated.
+
+### Repairing drifted facts
+
+When a lookup finds that a `derived` fact no longer matches its source, it answers with the source's
+current text (labelled `re-derived`) and proposes the correction to the store. What happens is set by
+`write.mode` in the store's `.silica/config.yaml`; without it, or with `disabled`, nothing is written:
+
+```yaml
+write: { mode: local } # or: recipe, disabled
+```
+
+- `local`: a branch of the store's repository is made in a separate git worktree (under the state
+  directory, so your checkout is never touched), committed and pushed with your own git credentials,
+  and a pull request is opened with `gh` when it is installed and signed in. Without `gh` the pushed
+  branch is returned. Only branches named `silica/...` are ever reset or force-pushed.
+- `recipe`: the steps (create branch, write each file with its full new content, open the pull
+  request) are returned as data for a client with its own forge tools to run. Nothing is written.
+
+Facts one source change drifted are repaired together, in one branch and one pull request.
 
 ### Store settings
 

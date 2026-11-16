@@ -44,6 +44,28 @@ Commands:
            [--write]              per document, a derived fact per section, with pins. Without
                                   --write nothing is changed; with it the files are written (no
                                   commit). Exit code 1 if a source or fact could not be generated.
+  verify-pr --base <rev> --head <rev> [--repo <dir>] [--prefix <dir>] [--markdown <file>]
+                                  The independent check of a store change: derive each changed
+                                  fact again from its source (no cache), flag changes outside
+                                  facts, check commit messages for privacy. Exit code 1 if any
+                                  fact fails. Never merges anything.
+  review <pr> [--post] [--approve] [--merge] [--override "<reason>"]
+                                  Run verify-pr on a pull request of the store's repository. --post
+                                  publishes the report (comment, commit status, label); --merge
+                                  merges only a change fit to merge, unless --override gives a
+                                  reason, which is written to the pull request. Uses the GitHub API
+                                  with SILICA_GITHUB_TOKEN or GITHUB_TOKEN, else the gh command.
+  review --watch [--merge] [--once] [--interval <seconds>]
+                                  The reviewer process: check each open silica/* pull request once
+                                  per head commit, publish the report, merge what is fit if asked.
+  submit --target <fact-key|concept> (--value <text> | --value-file <file>)
+         (--url <url> | --file <path> | --git <repo> --path <p> [--ref <r>]
+          | --attested --expires <YYYY-MM-DD>)
+         [--extract <json>] [--title <t>] [--gap <id>] [--deadline <ms>]
+                                  Offer a value and the source it was found in. Silica fetches the
+                                  source itself; a value the source supports (exactly, or by its
+                                  terms) becomes a fact and is proposed to the store, otherwise it
+                                  is rejected with what is missing. Exit code 1 if not accepted.
   gaps list [--status <status>]   List recorded knowledge gaps.
   status                          Show the stores, directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]

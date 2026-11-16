@@ -25,6 +25,7 @@
     "@silica/fetchers": "0.0.0",
     "@silica/scanners": "0.0.0",
     "@silica/state-file": "0.0.0",
-    "@silica/store-okf": "0.0.0"
+    "@silica/store-okf": "0.0.0",
+    "@silica/writers": "0.0.0"
   }
 }

@@ -189,4 +189,75 @@ describe("the bundled CLI", () => {
     expect(result.code).toBe(2);
     expect(result.err).toContain("No Silica configuration was found");
   });
+
+  it("runs verify-pr on two revisions of a store repository, and exits 1 on a failed fact", async () => {
+    const git = (...args: string[]) =>
+      new Promise<void>((done, fail) => {
+        execFile(
+          "git",
+          [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            ...args,
+          ],
+          { cwd: store, env: { PATH: process.env.PATH ?? "", HOME: root } },
+          (error) => (error ? fail(error) : done()),
+        );
+      });
+    await git("init", "-q", "-b", "main");
+    await git("add", "-A");
+    await git("commit", "-q", "-m", "initial");
+    await git("checkout", "-q", "-b", "change");
+    await replace(join(store, "services/service-a.md"), "port: 8787", "port: 1");
+    await git("commit", "-q", "-am", "hand edit");
+    const bad = await silica(["verify-pr", "--base", "main", "--head", "change"]);
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain("## Silica check: FAILED");
+    const json = await silica(["verify-pr", "--base", "main", "--head", "main", "--json"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toMatchObject({ ok: true, facts: [] });
+    expect((await silica(["verify-pr", "--base", "main"])).code).toBe(2);
+    expect((await silica(["review", "abc"])).code).toBe(2);
+  });
+
+  it("submits a value with its source: accepted when the source supports it, rejected when not", async () => {
+    const ok = await silica([
+      "submit",
+      "--target",
+      "services/service-a",
+      "--title",
+      "Build command copy",
+      "--value",
+      "npm run build",
+      "--file",
+      "snapshots/service-a/README.markdown",
+      "--json",
+    ]);
+    expect(ok.code).toBe(0);
+    expect(JSON.parse(ok.out)).toMatchObject({
+      outcome: "accepted",
+      mode: "derived",
+      key: "services/service-a#build-command-copy",
+      storeUpdate: { status: "disabled" },
+    });
+    const bad = await silica([
+      "submit",
+      "--target",
+      "services/service-a",
+      "--title",
+      "Wrong",
+      "--value",
+      "The server listens on port 9999.",
+      "--file",
+      "snapshots/service-a/README.markdown",
+    ]);
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain("rejected (not-in-source)");
+    expect(bad.out).toContain("9999");
+    expect((await silica(["submit", "--target", "x"])).code).toBe(2);
+  });
 });

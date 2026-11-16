@@ -1,0 +1,439 @@
+// The submit gate (C.8): the only way new or corrected content enters a store from outside. Silica
+// fetches the cited source itself and never trusts the submitter's copy; the value becomes a fact
+// only if the source supports it, and the change goes out through the store's writer like a repair.
+
+import {
+  assertRecordPrivate,
+  type ChangeSet,
+  canonicalValue,
+  claimedText,
+  conceptIdProblem,
+  type Extract,
+  FACT_ID_PATTERN,
+  type Fact,
+  type FactKey,
+  isSourcePermitted,
+  MAX_SUBMIT_VALUE,
+  PrivacyError,
+  planFact,
+  proposeSubmission,
+  type RepairDeps,
+  type SourceRecipe,
+  type StoreUpdate,
+  sha256Hex,
+  slugOf,
+  sourceResource,
+  type Verdict,
+  validateExtract,
+  validateSourceRecipe,
+  wholeSeconds,
+} from "@silica/core";
+import { fetchSource, type PinContext } from "./pin.ts";
+
+export interface SubmitRequest {
+  /** Store id; default: the first store. */
+  store?: string;
+  /** A fact key (`concept#fact`) to correct, or a concept id to add a fact to. */
+  target?: string;
+  /** The gap this answers; supplies the concept when `target` is absent. */
+  gapId?: string;
+  /** Name of the section a new fact gets; default: the heading the source's section has. */
+  title?: string;
+  value: string;
+  source: unknown;
+  extract?: unknown;
+  /** For an attested value: when the attestation ends (a date). Needs `attribution: credit`. */
+  attestExpires?: string;
+  /** The caller's label, from the transport. */
+  contributor?: string;
+  deadlineMs?: number;
+}
+
+export type SubmitOutcome = "accepted" | "rejected" | "refused" | "no-change";
+
+export type SubmitReason =
+  | "invalid"
+  | "no-target"
+  | "unknown-target"
+  | "source-not-allowed"
+  | "attested-not-permitted"
+  | "source-unreachable"
+  | "extract-failed"
+  | "no-terms"
+  | "not-in-source"
+  | "cannot-write";
+
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** The longest an attestation may last. */
+const MAX_ATTEST_DAYS = 366;
+
+const sameRecipe = (a: unknown, b: unknown): boolean => canonicalValue(a) === canonicalValue(b);
+
+export interface SubmitResult {
+  store: string;
+  outcome: SubmitOutcome;
+  reason?: SubmitReason;
+  /** One plain sentence. */
+  detail: string;
+  key?: string;
+  /** How the fact is checked from now on. */
+  mode?: "derived" | "pinned" | "attested";
+  /** The level the new fact would get when checked at once. */
+  level?: Verdict["level"];
+  missingTerms?: string[];
+  storeUpdate?: StoreUpdate;
+}
+
+export interface SubmitContext extends PinContext {
+  write: RepairDeps["write"];
+  repair: Omit<RepairDeps, "store" | "clock" | "adapter" | "write" | "contributor">;
+  /** The caller may be credited (a bot writes and the store credits). */
+  credit: boolean;
+  gaps: {
+    list(): Promise<Array<{ id: string; concept?: string }>>;
+    set(id: string, status: "resolved" | "in-progress"): Promise<void>;
+  };
+  count(): Promise<void>;
+}
+
+const refuse = (
+  store: string,
+  outcome: SubmitOutcome,
+  reason: SubmitReason,
+  detail: string,
+  extra: Partial<SubmitResult> = {},
+): SubmitResult => ({ store, outcome, reason, detail, ...extra });
+
+function sentence(text: string, max = 300): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max)}…` : one;
+}
+
+export async function submit(ctx: SubmitContext, request: SubmitRequest): Promise<SubmitResult> {
+  const storeId = ctx.storeId;
+  const invalid = (detail: string) => refuse(storeId, "rejected", "invalid", detail);
+
+  // 1. The request itself: shape, size, privacy.
+  if (typeof request.value !== "string" || request.value.trim() === "") {
+    return invalid("The submission has no value.");
+  }
+  if (request.value.length > MAX_SUBMIT_VALUE) {
+    return invalid(`The value is longer than ${MAX_SUBMIT_VALUE} characters.`);
+  }
+  const recipeCheck = validateSourceRecipe(request.source);
+  if (!recipeCheck.ok) {
+    return invalid(`The source is not valid: ${recipeCheck.errors[0]?.message ?? "unknown"}.`);
+  }
+  const recipe: SourceRecipe = recipeCheck.value;
+  let given: Extract | undefined;
+  if (request.extract !== undefined) {
+    const e = validateExtract(request.extract);
+    if (!e.ok) return invalid(`The extractor is not valid: ${e.errors[0]?.message ?? "unknown"}.`);
+    given = e.value;
+  }
+  const config = ctx.store.config;
+  try {
+    assertRecordPrivate(
+      { value: request.value, source: recipe, target: request.target },
+      "change",
+      { attribution: config.write.attribution },
+    );
+  } catch (e) {
+    if (e instanceof PrivacyError)
+      return invalid("The submission holds text the store must not record.");
+    throw e;
+  }
+
+  // 2. The target: an existing fact to correct, or a concept to add one to.
+  const snapshot = await ctx.okf.snapshot();
+  let target = request.target;
+  if (request.gapId !== undefined) {
+    const gap = (await ctx.gaps.list()).find((g) => g.id === request.gapId);
+    if (gap === undefined) return invalid(`The store has no gap ${sentence(request.gapId, 80)}.`);
+    const gapConcept = target?.split("#")[0];
+    if (target !== undefined && gap.concept !== undefined && gapConcept !== gap.concept) {
+      return invalid("The gap is about a different concept than the target.");
+    }
+    target ??= gap.concept;
+  }
+  if (target === undefined) {
+    return refuse(
+      storeId,
+      "rejected",
+      "no-target",
+      "Say where the value goes: a fact key to correct (concept#fact), or a concept id to add a fact to.",
+    );
+  }
+  const hash = target.indexOf("#");
+  const isFact = hash >= 0;
+  const existing = isFact ? snapshot.getFact(target as FactKey) : undefined;
+  const concept = isFact ? target.slice(0, hash) : target;
+  if (conceptIdProblem(concept) !== undefined) return invalid(`'${concept}' is not a concept id.`);
+  const inConcept = snapshot.listFacts().filter((f) => f.concept === concept);
+  if (isFact && existing === undefined) {
+    return refuse(storeId, "rejected", "unknown-target", `The store has no fact ${target}.`);
+  }
+  if (!isFact && inConcept.length === 0) {
+    return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
+  }
+
+  if (existing === undefined) {
+    const title = sectionTitle(request, target);
+    if (title === "" || title.length > 80 || /^[#>\-*|]/.test(title) || title.includes("\u0000")) {
+      return invalid("The title must be a short plain line that does not start with markup.");
+    }
+    if (
+      inConcept.some(
+        (f) => ("section" in f.at ? f.at.section : "").toLowerCase() === title.toLowerCase(),
+      )
+    ) {
+      return invalid(`The concept already has a section called "${title}"; give another --title.`);
+    }
+  }
+
+  const sourceId = sourceIdFor(recipe, existing, inConcept);
+  const built = factSkeleton(target, concept, request, recipe, existing, inConcept, sourceId);
+
+  // 3. The source: permitted, and (unless attested) fetched by Silica.
+  const now = ctx.clock.now();
+  let mode: "derived" | "pinned" | "attested";
+  let extractSpec: Extract | undefined;
+  let pin: Fact["pin"];
+  let rev: string | undefined;
+  let attest: Fact["attest"];
+  if (recipe.kind === "attested") {
+    if (!config.sources.allowAttestedSubmissions) {
+      return refuse(
+        storeId,
+        "refused",
+        "attested-not-permitted",
+        "This store does not take attested submissions.",
+      );
+    }
+    if (config.write.attribution !== "credit" || request.contributor === undefined) {
+      return refuse(
+        storeId,
+        "refused",
+        "attested-not-permitted",
+        "An attestation names who made it, so it needs a store that credits contributors and a labelled caller.",
+      );
+    }
+    if (!LABEL.test(request.contributor)) {
+      return invalid("The contributor label is not one an attestation can carry.");
+    }
+    const ends = request.attestExpires;
+    const endsAt =
+      ends !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(ends)
+        ? Date.parse(`${ends}T00:00:00Z`)
+        : Number.NaN;
+    if (
+      Number.isNaN(endsAt) ||
+      new Date(endsAt).toISOString().slice(0, 10) !== ends ||
+      endsAt <= now.getTime() ||
+      endsAt > now.getTime() + MAX_ATTEST_DAYS * 86_400_000
+    ) {
+      return invalid(
+        `An attested value needs attestExpires, a real date (YYYY-MM-DD) after today and within ${MAX_ATTEST_DAYS} days.`,
+      );
+    }
+    mode = "attested";
+    attest = {
+      by: `human:${request.contributor}`,
+      at: wholeSeconds(now),
+      expires: `${ends}T00:00:00Z`,
+    };
+  } else {
+    if (!isSourcePermitted(recipe, config.sources.allow, ctx.egress)) {
+      return refuse(
+        storeId,
+        "refused",
+        "source-not-allowed",
+        "The source is not on the store's allowlist, so it was not fetched.",
+      );
+    }
+    const fetched = await fetchSource(ctx, recipe, request.deadlineMs ?? ctx.deadlineMs);
+    if (!fetched.ok) {
+      return refuse(storeId, "rejected", "source-unreachable", sentence(fetched.detail));
+    }
+    const plan = planFact({
+      fact: built.fact,
+      ...(given ? { extract: given } : {}),
+      text: fetched.fetched.text,
+      rev: fetched.fetched.rev,
+      now,
+      extractOptions: { allowRegex: config.sources.allowRegexExtractor, parseYaml: ctx.parseYaml },
+    });
+    if (!plan.ok) {
+      return refuse(
+        storeId,
+        "rejected",
+        plan.reason,
+        plan.detail,
+        plan.missingTerms ? { missingTerms: plan.missingTerms } : {},
+      );
+    }
+    mode = plan.mode;
+    extractSpec = plan.extract;
+    pin = plan.pin;
+    rev = fetched.fetched.rev;
+  }
+
+  // 4. The change.
+  const key = built.fact.key;
+  const spec = {
+    id: built.fact.id,
+    at: built.fact.at,
+    source: sourceId,
+    mode,
+    ...(extractSpec ? { extract: extractSpec } : {}),
+    ...(pin ? { pin } : {}),
+    ...(attest ? { attest } : {}),
+  };
+  if (
+    existing !== undefined &&
+    existing.state === "present" &&
+    claimedText(existing.value ?? "") === claimedText(request.value) &&
+    existing.mode === mode &&
+    sameRecipe(existing.source, recipe)
+  ) {
+    return {
+      store: storeId,
+      outcome: "no-change",
+      detail: "The store already holds this value from this source.",
+      key,
+      mode,
+    };
+  }
+  const change: ChangeSet = {
+    store: storeId,
+    concept,
+    op: existing ? "update-fact" : "create-fact",
+    fact: spec,
+    value: request.value,
+    source: {
+      id: sourceId,
+      resource: sourceResource(recipe),
+      recipe,
+    },
+    stamp: {
+      by: "process:silica",
+      at: wholeSeconds(now),
+      generated: existing === undefined,
+      verified: true,
+    },
+    ...(request.gapId !== undefined ? { gapId: request.gapId } : {}),
+    ...(config.write.log
+      ? {
+          log: {
+            kind: existing ? ("Update" as const) : ("Creation" as const),
+            text: `${existing ? "Corrected" : "Added"} ${key} from a submission.`,
+          },
+        }
+      : {}),
+  };
+
+  // 5. Hand it to the writer; the gap is resolved once the change is proposed or merged.
+  const repair: RepairDeps = {
+    ...ctx.repair,
+    store: storeId,
+    clock: ctx.clock,
+    adapter: ctx.okf,
+    write: ctx.write,
+    ...(ctx.credit && request.contributor !== undefined
+      ? { contributor: request.contributor }
+      : {}),
+  };
+  const deadline = { expiresAt: now.getTime() + (request.deadlineMs ?? ctx.deadlineMs) };
+  const storeUpdate = await proposeSubmission(
+    {
+      key: key as FactKey,
+      value: request.value,
+      change,
+      source: { resource: sourceResource(recipe), ...(rev ? { rev } : {}) },
+      mode,
+    },
+    repair,
+    deadline,
+  );
+  await ctx.count().catch(() => undefined);
+  if (storeUpdate.failed) {
+    return refuse(
+      storeId,
+      "rejected",
+      "cannot-write",
+      `The value is supported by the source, but the store could not take the change: ${sentence(storeUpdate.detail ?? "unknown")}`,
+      { key, mode },
+    );
+  }
+  if (request.gapId !== undefined) {
+    const done = storeUpdate.status === "pr-opened" || storeUpdate.status === "merged";
+    const waiting = storeUpdate.status === "recipe" || storeUpdate.status === "queued";
+    if (done || waiting)
+      await ctx.gaps.set(request.gapId, done ? "resolved" : "in-progress").catch(() => undefined);
+  }
+  return {
+    store: storeId,
+    outcome: "accepted",
+    detail: `The value is supported by the source (${mode}).`,
+    key,
+    mode,
+    level: mode === "derived" ? "re-derived" : mode === "pinned" ? "unchanged" : "attested",
+    storeUpdate,
+  };
+}
+
+/** The id the source goes under: the one an existing fact already uses for this recipe. */
+function sourceIdFor(recipe: SourceRecipe, existing: Fact | undefined, inConcept: Fact[]): string {
+  const same = [existing, ...inConcept].find(
+    (f) => f?.sourceId !== undefined && sameRecipe(f.source, recipe),
+  );
+  if (same?.sourceId) return same.sourceId;
+  const taken = new Set(inConcept.map((f) => f.sourceId));
+  const wanted = slugOf(sourceResource(recipe)).slice(0, 30) || "source";
+  return taken.has(wanted)
+    ? `${wanted}-${sha256Hex(canonicalValue(recipe) ?? "").slice(0, 6)}`
+    : wanted;
+}
+
+/** The fact a submission makes: an existing one corrected, or a new section of the concept. */
+function factSkeleton(
+  target: string,
+  concept: string,
+  request: SubmitRequest,
+  recipe: SourceRecipe,
+  existing: Fact | undefined,
+  inConcept: Fact[],
+  sourceId = "source",
+): { fact: Omit<Fact, "mode" | "extract" | "pin" | "unpinned"> } {
+  if (existing) {
+    const { mode: _m, extract: _e, pin: _p, unpinned: _u, ...rest } = existing;
+    return {
+      fact: { ...rest, state: "present", value: request.value, source: recipe, sourceId },
+    };
+  }
+  const title = sectionTitle(request, target);
+  const taken = new Set(inConcept.map((f) => f.id));
+  const base = slugOf(title) || "fact";
+  let id = base;
+  for (let n = 2; taken.has(id) || !FACT_ID_PATTERN.test(id); n++) id = `${base}-${n}`;
+  return {
+    fact: {
+      key: `${concept}#${id}` as FactKey,
+      concept,
+      id,
+      title: inConcept[0]?.title ?? concept,
+      at: { section: title },
+      state: "present",
+      value: request.value,
+      source: recipe,
+      sourceId,
+    },
+  };
+}
+
+/** The name of the new section: one plain line, as the submitter titled it or the value begins. */
+function sectionTitle(request: SubmitRequest, target: string): string {
+  const first = request.value.split("\n").find((l) => l.trim() !== "") ?? target;
+  const raw = request.title ?? first.replace(/^#+\s*/, "").slice(0, 60);
+  return raw.replace(/\s+/g, " ").trim();
+}

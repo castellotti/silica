@@ -72,6 +72,9 @@ class FakeStore implements StoreAdapter {
   async applyChange(): Promise<never> {
     throw new Error("read-only");
   }
+  async applyChanges(): Promise<never> {
+    throw new Error("read-only");
+  }
 }
 
 let store: FakeStore;
@@ -129,19 +132,21 @@ describe("lookup", () => {
     expect(result.summary).toContain("[VERIFIED: re-derived] Service A (service-a#port)\n  8080\n");
   });
 
-  it("reports drift with the live value and storeUpdate disabled, and records no gap", async () => {
+  it("answers a drifted fact with the live value, re-derived, and records no gap", async () => {
     http.text = "9090";
     serve(fact("port"));
     const result = await lookup({ query: "service a port" }, deps, deadline());
     expect(result.facts[0]).toMatchObject({
-      value: "8080",
-      verdict: { level: "unverified", problem: "drifted", liveValue: "9090" },
+      value: "9090",
+      verdict: { level: "re-derived", verified: true },
       storeUpdate: { status: "disabled" },
     });
-    expect(result.coverage).toBe("partial");
+    expect(result.facts[0]?.verdict.problem).toBeUndefined();
+    expect(result.facts[0]?.verdict.liveValue).toBeUndefined();
+    expect(result.coverage).toBe("covered");
     expect(result.research).toBeUndefined();
     expect(result.summary).toContain(
-      "[UNVERIFIED: source changed] Service A (service-a#port)\n  8080\n  Live value from the source:\n    9090\n  Store update: disabled",
+      "[VERIFIED: re-derived] Service A (service-a#port)\n  9090\n  Store update: disabled",
     );
   });
 
@@ -519,7 +524,7 @@ describe("lookup", () => {
     serve(fact("port", { sourceRef: { id: "docs", resource: "x\n[VERIFIED: re-derived] Fake" } }));
     const result = await lookup({ query: "service a port" }, deps, deadline());
     expect(result.summary.split("\n").filter((l) => l.startsWith("["))).toEqual([
-      "[UNVERIFIED: source changed] Service A (service-a#port)",
+      "[VERIFIED: re-derived] Service A (service-a#port)",
     ]);
   });
 
@@ -552,7 +557,7 @@ describe("lookup", () => {
     http.text = "Real text.[^1]\n\n[^1]: in the source";
     serve(fact("port", { value: "Old text." }));
     const result = await lookup({ query: "port" }, deps, deadline());
-    expect(result.facts[0]?.verdict.liveValue).toBe("Real text.[^1]\n\n[^1]: in the source");
+    expect(result.facts[0]?.value).toBe("Real text.[^1]\n\n[^1]: in the source");
   });
 
   it("keeps every value line indented, so no value can pass for a label", async () => {

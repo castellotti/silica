@@ -27,8 +27,10 @@
   },
   "dependencies": {
     "@silica/core": "0.0.0",
+    "@silica/review": "0.0.0",
     "@silica/runtime": "0.0.0",
-    "@silica/store-okf": "0.0.0"
+    "@silica/store-okf": "0.0.0",
+    "@silica/writers": "0.0.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

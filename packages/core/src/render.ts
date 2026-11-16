@@ -71,6 +71,11 @@ export function renderLookup(input: RenderInput): string {
       lines.push(
         `  Store update: ${fact.storeUpdate.status}${fact.storeUpdate.url ? ` ${oneLine(fact.storeUpdate.url)}` : ""}`,
       );
+      for (const op of fact.storeUpdate.recipe ?? []) {
+        lines.push(
+          `    ${op.op} ${oneLine("branch" in op ? op.branch : op.head)}${"path" in op ? ` ${oneLine(op.path)}` : ""}`,
+        );
+      }
     }
     const source = verdict.source;
     if (source) {

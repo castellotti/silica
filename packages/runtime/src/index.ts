@@ -65,3 +65,4 @@ export {
   withStore,
   writeRegistry,
 } from "./registry.ts";
+export type { SubmitOutcome, SubmitReason, SubmitRequest, SubmitResult } from "./submit.ts";

@@ -6,6 +6,7 @@ import type { AllowRule, StoreConfig } from "./config.ts";
 import { stripFootnotes } from "./markdown.ts";
 import type {
   Fact,
+  FactKey,
   LookupFact,
   LookupGap,
   LookupResult,
@@ -17,6 +18,7 @@ import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter }
 import { gapId, gapTerms } from "./query.ts";
 import { type ListedCandidate, matchListed } from "./registry.ts";
 import { renderLookup } from "./render.ts";
+import { type Drift, type RepairDeps, repairDrifted } from "./repair.ts";
 import { type FetchedKind, isSound, type VerifyDeps, verifyFact } from "./verify.ts";
 
 /** Hits returned when the caller does not say. */
@@ -45,6 +47,11 @@ export interface LookupRequest {
   /** Store id, for the caller to resolve with {@link pickStore}. Default: the first store. */
   store?: string;
   limit?: number;
+  /**
+   * The caller's label from the transport (a token label), never from the query. It is written
+   * only where the store credits contributors and a bot writes.
+   */
+  contributor?: string;
 }
 
 /** One store as the pipeline needs it. */
@@ -73,6 +80,14 @@ export interface LookupDeps {
    * the result names those that match it (and what reading them takes).
    */
   listed?: readonly ListedCandidate[];
+  /**
+   * Where a repair of a drifted fact goes (see {@link repairDrifted}). Without it the live value
+   * is still returned, and the store update is `disabled`.
+   */
+  repair?: Omit<RepairDeps, "store" | "clock" | "adapter" | "write" | "contributor"> & {
+    /** Credit the caller with a trailer: the store credits and the writer is a bot. */
+    credit?: boolean;
+  };
 }
 
 /** A request the pipeline cannot serve (unknown store, empty query). */
@@ -150,15 +165,36 @@ export async function lookup(
   const attestExpires = new Map<string, string>();
   const results: LookupFact[] = [];
   const gaps: LookupGap[] = [];
+  // A drifted derived fact is answered with its live value (step 3 of the pipeline) and repaired.
+  const drifts: Drift[] = [];
   facts.forEach((fact, i) => {
     const verdict = verdicts[i] as Verdict;
+    if (fact.state === "present" && isDrift(verdict)) {
+      drifts.push({
+        fact,
+        liveValue: verdict.liveValue,
+        source: verdict.source ?? unknownSource(fact),
+        checked: { at: verdict.checkedAt, cached: verdict.cached },
+      });
+    }
+  });
+  const updates = await repairAll(drifts, deps, deadline, request.contributor);
+  facts.forEach((fact, i) => {
+    let verdict = verdicts[i] as Verdict;
     if (fact.state !== "present") {
       gaps.push({ key: fact.key, title: fact.title, state: fact.state, verdict });
       return;
     }
-    const value = stripFootnotes(fact.value ?? "");
+    let value = stripFootnotes(fact.value ?? "");
+    let storeUpdate: StoreUpdate | undefined;
+    if (isDrift(verdict)) {
+      value = verdict.liveValue;
+      storeUpdate = updates.get(fact.key) ?? WRITES_DISABLED;
+      verdict = rederived(verdict);
+      verdicts[i] = verdict;
+    }
     const out: LookupFact = { key: fact.key, title: fact.title, value, verdict };
-    if (verdict.problem === "drifted") out.storeUpdate = WRITES_DISABLED;
+    if (storeUpdate) out.storeUpdate = storeUpdate;
     if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
     results.push(out);
   });
@@ -220,6 +256,59 @@ export function pickStore<T>(
     throw new LookupError(id === undefined ? "No store is configured." : `Unknown store: ${id}.`);
   }
   return store;
+}
+
+type Drifted = Verdict & { liveValue: string };
+
+function isDrift(verdict: Verdict): verdict is Drifted {
+  return verdict.problem === "drifted" && verdict.liveValue !== undefined;
+}
+
+function unknownSource(fact: Fact): NonNullable<Verdict["source"]> {
+  return { id: fact.sourceId ?? "source", resource: fact.sourceRef?.resource ?? fact.key };
+}
+
+/** The verdict of the live value: it was read from the source this call, so it is re-derived. */
+function rederived(verdict: Drifted): Verdict {
+  const { problem: _problem, liveValue: _liveValue, ...rest } = verdict;
+  return {
+    ...rest,
+    level: "re-derived",
+    verified: true,
+    detail:
+      "The store's text no longer matched the source, so this is the source's current text; whether the source itself is correct was not checked.",
+  };
+}
+
+/** Proposes the repairs; a failure to do so is a `queued` update, never a failed lookup. */
+async function repairAll(
+  drifts: readonly Drift[],
+  deps: LookupDeps,
+  deadline: Deadline,
+  contributor: string | undefined,
+): Promise<Map<FactKey, StoreUpdate>> {
+  if (drifts.length === 0 || deps.repair === undefined) return new Map();
+  try {
+    return await repairDrifted(
+      drifts,
+      {
+        ...deps.repair,
+        ...(contributor !== undefined && deps.repair.credit ? { contributor } : {}),
+        store: deps.store.adapter.id,
+        adapter: deps.store.adapter,
+        write: deps.store.config.write,
+        clock: deps.clock,
+      },
+      deadline,
+    );
+  } catch {
+    return new Map(
+      drifts.map((d) => [
+        d.fact.key,
+        { status: "queued", detail: "The store could not be updated now." } as StoreUpdate,
+      ]),
+    );
+  }
 }
 
 /** Whether a verdict points at missing knowledge (see {@link GAP_PROBLEMS}). */

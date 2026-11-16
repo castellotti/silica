@@ -5,10 +5,13 @@ import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Clock,
+  type Confirmer,
   type CrossLookupResult,
   type DeploymentConfig,
   type DirectoryEntry,
+  disabledWriter,
   type Fact,
+  governed,
   isSound,
   type ListedCandidate,
   type ListedHint,
@@ -19,13 +22,17 @@ import {
   lookup,
   matchListed,
   mergeLookups,
+  resolvePolicy,
   resolveScope,
+  type Shell,
   type StoreAdapter,
   type StoreConfig,
   type StoreEntry,
   sha256Hex,
   type Verdict,
   verifyFact,
+  type WritePolicy,
+  type Writer,
 } from "@silica/core";
 import {
   type AddressPolicy,
@@ -36,11 +43,24 @@ import {
 } from "@silica/fetchers";
 import { FileStateStore } from "@silica/state-file";
 import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
+import {
+  bundlePrefix,
+  defaultBranch,
+  githubWriter,
+  localGitWriter,
+  parseGithubRemote,
+  recipeWriter,
+  remoteUrl,
+  tokenSource,
+  unavailable,
+} from "@silica/writers";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
 import { type GenerateReport, type GenerateRequest, generate } from "./generate.ts";
+import { githubAuthFromEnv } from "./github-auth.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
+import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
 export interface FetcherSettings {
@@ -51,6 +71,13 @@ export interface FetcherSettings {
   /** The same, as a PEM file, for the git fetcher. */
   caFile?: string;
 }
+
+const WRITER_KINDS = {
+  local: "local-git",
+  recipe: "recipe",
+  bot: "github",
+  disabled: "disabled",
+} as const;
 
 export interface EngineOptions extends LoadedConfig {
   clock?: Clock;
@@ -63,6 +90,13 @@ export interface EngineOptions extends LoadedConfig {
    * repositories. For tests.
    */
   allowLocalRemotes?: boolean;
+  /** What runs Silica; sets the write defaults (see `resolvePolicy`). Default `cli`. */
+  shell?: Shell;
+  /**
+   * Shows a proposed change and returns whether to make it. Without it a store that asks before
+   * writing (`write.confirm: interactive`) is never written to.
+   */
+  confirm?: Confirmer;
   /** Waits for `ms` milliseconds; replaced in tests of the retry in {@link Engine.verify}. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -131,6 +165,11 @@ export interface VerifyRequest {
   store?: string;
   /** Time limit for each fact; default: the deployment's `deadlineMs`. */
   deadlineMs?: number;
+  /**
+   * Changes a fact before it is checked (for `verify-pr`: a source in the store's own repository
+   * is read from the revision under review).
+   */
+  rewrite?: (fact: Fact) => Fact;
 }
 
 export interface CheckedFact {
@@ -280,6 +319,7 @@ class StoreRuntime {
       },
       revision: async () => snapshot.revision,
       applyChange: (change) => store.applyChange(change),
+      applyChanges: (changes) => store.applyChanges(changes),
     };
     return { adapter: view, config, fetchers: this.#fetchers.fetchers };
   }
@@ -424,6 +464,8 @@ export class Engine {
   readonly #build: (config: StoreConfig, root: string) => LookupStore["fetchers"];
   readonly #defaults: ScopeDefaults;
   readonly #stateDir: string;
+  readonly #shell: Shell;
+  readonly #confirm: Confirmer | undefined;
   readonly #allowLocalRemotes: boolean;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #timers: NodeJS.Timeout[] = [];
@@ -438,6 +480,8 @@ export class Engine {
     this.#clock = options.clock ?? SYSTEM_CLOCK;
     this.#defaults = options.defaults ?? {};
     this.#stateDir = options.stateDir;
+    this.#shell = options.shell ?? "cli";
+    this.#confirm = options.confirm;
     this.#allowLocalRemotes = options.allowLocalRemotes ?? false;
     this.#sleep = options.sleep ?? SYSTEM_SLEEP;
     this.state = new FileStateStore({ dir: options.stateDir });
@@ -682,7 +726,7 @@ export class Engine {
     }));
   }
 
-  #deps(store: LookupStore, listed?: readonly ListedCandidate[]) {
+  #deps(store: LookupStore, writer: Writer, credit: boolean, listed?: readonly ListedCandidate[]) {
     const egress = this.config.egress?.allow;
     return {
       store,
@@ -699,10 +743,68 @@ export class Engine {
       },
       clock: this.#clock,
       parseYaml: yamlForExtract,
-      capabilities: { llm: false, write: "disabled" },
+      capabilities: { llm: false, write: writer.kind },
+      repair: { writer, ledger: this.state, credit },
       defer: (writes: Promise<void>) => void this.#track(writes),
       ...(listed ? { listed } : {}),
     };
+  }
+
+  /**
+   * The writer of a store under its policy (see `resolvePolicy`): what `write.mode` and the shell's
+   * defaults allow, asking first where the store asks. The writer is built only when a change is
+   * actually proposed, so a lookup with nothing to repair runs no git.
+   */
+  #writerFor(runtime: StoreRuntime, store: LookupStore): { writer: Writer; credit: boolean } {
+    const policy = resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined);
+    let made: Promise<Writer> | undefined;
+    const lazy: Writer = {
+      kind: WRITER_KINDS[policy.mode],
+      propose: async (req, deadline) => {
+        made ??= this.#buildWriter(runtime, policy.mode);
+        return (await made).propose(req, deadline);
+      },
+    };
+    return {
+      writer: governed(lazy, policy, this.#confirm),
+      credit: policy.mode === "bot" && policy.attribution === "credit",
+    };
+  }
+
+  async #buildWriter(runtime: StoreRuntime, mode: WritePolicy["mode"]): Promise<Writer> {
+    const root = runtime.status.root;
+    if (mode === "local") {
+      return localGitWriter({
+        repo: root,
+        worktrees: join(this.#stateDir, "worktrees", runtime.status.id),
+        now: () => this.#clock.now().getTime(),
+      });
+    }
+    const [prefix, base, remote] = await Promise.all([
+      bundlePrefix(root),
+      defaultBranch(root),
+      remoteUrl(root),
+    ]);
+    if (mode === "recipe") return recipeWriter({ base, pathPrefix: prefix ?? "" });
+    if (mode === "bot") {
+      const repo = remote === undefined ? undefined : parseGithubRemote(remote);
+      const auth = githubAuthFromEnv(this.config.credentials.github, process.env);
+      if (repo === undefined || auth === undefined) {
+        return unavailable(
+          repo === undefined
+            ? "The store's remote is not a GitHub repository, so the bot writer cannot propose changes."
+            : "No GitHub credential is available (credentials.github in the deployment config, and its environment variable).",
+        );
+      }
+      return githubWriter({
+        repo,
+        token: tokenSource(auth, { now: () => this.#clock.now().getTime() }),
+        base,
+        pathPrefix: prefix ?? "",
+        now: () => this.#clock.now().getTime(),
+      });
+    }
+    return disabledWriter;
   }
 
   #expiresAt(deadlineMs: number | undefined): number {
@@ -715,7 +817,9 @@ export class Engine {
     expiresAt: number,
     listed?: readonly ListedCandidate[],
   ): Promise<LookupResult> {
-    return lookup(request, this.#deps(await runtime.lookupStore(), listed), { expiresAt });
+    const store = await runtime.lookupStore();
+    const { writer, credit } = this.#writerFor(runtime, store);
+    return lookup(request, this.#deps(store, writer, credit, listed), { expiresAt });
   }
 
   /**
@@ -794,6 +898,7 @@ export class Engine {
         else unknown.push(key);
       }
     }
+    if (request.rewrite) facts = facts.map(request.rewrite);
     const egress = this.config.egress?.allow;
     const storeRevision = await store.adapter.revision();
     const deps = {
@@ -837,6 +942,36 @@ export class Engine {
       unknown,
       unchecked,
     };
+  }
+
+  /**
+   * The submit gate: a value with the source it was found in. Silica fetches the source itself and
+   * checks the value against it; a value the source supports becomes a fact and is proposed to the
+   * store through its writer, like a repair. Nothing the submitter says about the source is trusted.
+   */
+  async submit(request: SubmitRequest): Promise<SubmitResult> {
+    const context = await this.#pinContext(request.store);
+    const runtime = this.#one(request.store);
+    const { writer, credit } = this.#writerFor(runtime, context.store);
+    const day = this.#clock.now().toISOString().slice(0, 10);
+    return submit(
+      {
+        ...context,
+        write: context.store.config.write,
+        repair: { writer, ledger: this.state },
+        credit,
+        gaps: {
+          list: async () =>
+            (await this.state.listGaps({ store: context.storeId })).map((g) => ({
+              id: g.id,
+              ...(g.concept !== undefined ? { concept: g.concept } : {}),
+            })),
+          set: (id, status) => this.state.setGapStatus(id, status),
+        },
+        count: () => this.#track(this.state.count({ deployment: { submits: 1 } }, day)),
+      },
+      request,
+    );
   }
 
   /**

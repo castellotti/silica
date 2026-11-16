@@ -98,8 +98,15 @@ export class MemoryState extends MemoryVerdicts implements StateStore {
     return [...this.gaps.values()];
   }
   async setGapStatus(): Promise<void> {}
-  async getLedger(): Promise<LedgerEntry | undefined> {
-    return undefined;
+  readonly ledger = new Map<string, LedgerEntry>();
+  async getLedger(
+    store: string,
+    key: FactKey,
+    valueHash: string,
+  ): Promise<LedgerEntry | undefined> {
+    return this.ledger.get(`${store}|${key}|${valueHash}`);
   }
-  async putLedger(): Promise<void> {}
+  async putLedger(entry: LedgerEntry): Promise<void> {
+    this.ledger.set(`${entry.store}|${entry.key}|${entry.valueHash}`, entry);
+  }
 }

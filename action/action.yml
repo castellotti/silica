@@ -1,0 +1,68 @@
+name: Silica check
+description: >
+  Runs `silica verify-pr` on a store pull request: derives each changed fact again from its source,
+  flags changes outside facts, checks commit messages for privacy, and publishes the report as a
+  job summary. It never merges anything. Optional: the same check runs with `silica review` on a
+  person's machine or in a reviewer process, with no CI at all.
+
+inputs:
+  base:
+    description: Base revision. Default is the pull request's base commit.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  head:
+    description: Head revision. Default is the pull request's head commit.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  prefix:
+    description: Directory of the store inside the repository ('' when it is the root).
+    required: false
+    default: ""
+  silica-ref:
+    description: Silica source to build the check from (a path to a checkout of Silica).
+    required: true
+
+outputs:
+  ok:
+    description: "true when no fact failed and nothing violated privacy."
+    value: ${{ steps.check.outputs.ok }}
+  automerge-eligible:
+    description: "true when every changed fact was re-derived and nothing changed outside a fact."
+    value: ${{ steps.check.outputs.eligible }}
+  label:
+    description: "silica:auto or silica:needs-human."
+    value: ${{ steps.check.outputs.label }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "26"
+    - name: Build the check
+      shell: bash
+      working-directory: ${{ inputs.silica-ref }}
+      run: |
+        npm ci
+        npm run bundle -w @silica/cli
+    - name: Run the check
+      id: check
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        PREFIX: ${{ inputs.prefix }}
+        SILICA: ${{ inputs.silica-ref }}/packages/cli/dist/silica.mjs
+      run: |
+        set +e
+        args=(verify-pr --base "$BASE" --head "$HEAD" --markdown "$RUNNER_TEMP/silica-report.md" --json)
+        if [ -n "$PREFIX" ]; then args+=(--prefix "$PREFIX"); fi
+        node "$SILICA" "${args[@]}" > "$RUNNER_TEMP/silica-report.json"
+        code=$?
+        cat "$RUNNER_TEMP/silica-report.md" >> "$GITHUB_STEP_SUMMARY"
+        node -e '
+          const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+          const out = [`ok=${r.ok}`, `eligible=${r.automergeEligible}`, `label=${r.label}`].join("\n");
+          require("fs").appendFileSync(process.env.GITHUB_OUTPUT, out + "\n");
+        ' "$RUNNER_TEMP/silica-report.json"
+        exit $code

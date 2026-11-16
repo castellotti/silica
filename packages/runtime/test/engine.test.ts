@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LookupResult } from "@silica/core";
+import type { Confirmer, LookupResult, Shell } from "@silica/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ConfigError,
@@ -12,6 +12,7 @@ import {
   refreshDelay,
   VERIFY_RETRY_DELAY_MS,
 } from "../src/index.ts";
+import { git } from "./repos.ts";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-okf");
 const NOW = Date.parse("2026-11-12T12:00:00Z");
@@ -38,6 +39,8 @@ async function deploy(
     clockMs?: number;
     edit?: (store: string) => Promise<void>;
     sleep?: (ms: number) => Promise<void>;
+    shell?: Shell;
+    confirm?: Confirmer;
   } = {},
 ): Promise<{ engine: Engine; store: string; state: string }> {
   root = await mkdtemp(join(tmpdir(), "silica-engine-"));
@@ -53,6 +56,8 @@ async function deploy(
     ...loaded,
     clock: clock(options.clockMs),
     ...(options.sleep ? { sleep: options.sleep } : {}),
+    ...(options.shell ? { shell: options.shell } : {}),
+    ...(options.confirm ? { confirm: options.confirm } : {}),
     fetchers: {
       resolve: async () => {
         throw new Error("no network in tests");
@@ -118,15 +123,117 @@ describe("engine lookups over the fixture store", () => {
     const before = await readFile(join(store, "services/service-a.md"), "utf8");
     const result = await engine.lookup({ query: "service-a port", limit: 1 });
     expect(fact(result, "services/service-a#port")).toMatchObject({
-      value: "8787",
-      verdict: { level: "unverified", problem: "drifted", liveValue: "9090" },
+      value: "9090",
+      verdict: { level: "re-derived", verified: true },
       storeUpdate: { status: "disabled" },
     });
     expect(result.research).toBeUndefined();
-    expect(result.summary).toContain("[UNVERIFIED: source changed]");
+    expect(result.summary).toContain("[VERIFIED: re-derived]");
     expect(await readFile(join(store, "services/service-a.md"), "utf8")).toBe(before);
     await engine.settled();
     expect(await engine.state.listGaps()).toEqual([]);
+  });
+
+  describe("repair writers", () => {
+    const drift = (store: string) =>
+      replace(join(store, "snapshots/service-a/config.json"), '"port": 8787', '"port": 9090');
+    const withMode = (mode: string) => async (store: string) => {
+      await drift(store);
+      const file = join(store, ".silica/config.yaml");
+      await replace(file, "mode: disabled", `mode: ${mode}`);
+    };
+
+    it("hands the change over as a recipe in recipe mode, every time", async () => {
+      const { engine, store } = await deploy({ edit: withMode("recipe") });
+      for (let i = 0; i < 2; i++) {
+        const result = await engine.lookup({ query: "service-a port", limit: 1 });
+        const update = fact(result, "services/service-a#port").storeUpdate;
+        expect(update?.status).toBe("recipe");
+        expect(update?.recipe?.map((o) => o.op)).toEqual([
+          "create_branch",
+          "create_or_update_file",
+          "create_pull_request",
+        ]);
+        expect(result.summary).toContain("create_or_update_file silica/");
+      }
+      expect(await readFile(join(store, "services/service-a.md"), "utf8")).toContain("8787");
+    });
+
+    it("pushes a branch in local mode and leaves the store's checkout alone", async () => {
+      const { engine, store } = await deploy({
+        edit: async (s) => {
+          await withMode("local")(s);
+          git(s, "init", "-q", "-b", "main");
+          git(s, "add", "-A");
+          git(s, "commit", "-q", "-m", "initial");
+          git(s, "clone", "-q", "--bare", s, join(s, "..", "remote.git"));
+          git(s, "remote", "add", "origin", join(s, "..", "remote.git"));
+          git(s, "fetch", "-q", "origin");
+        },
+      });
+      const result = await engine.lookup({ query: "service-a port", limit: 1 });
+      const update = fact(result, "services/service-a#port").storeUpdate;
+      expect(update?.status).toBe("queued");
+      expect(update?.detail).toContain("was pushed to origin");
+      expect(git(store, "status", "--porcelain")).toBe("");
+      expect(git(join(store, "..", "remote.git"), "branch", "--list", "silica/*")).toContain(
+        "silica/",
+      );
+    });
+
+    const asking = (mode: string) => async (store: string) => {
+      await withMode(mode)(store);
+      await replace(join(store, ".silica/config.yaml"), "confirm: never", "confirm: interactive");
+    };
+
+    it("does not write a store that asks first when nobody can be asked", async () => {
+      const { engine } = await deploy({ edit: asking("local") });
+      const update = fact(
+        await engine.lookup({ query: "service-a port", limit: 1 }),
+        "services/service-a#port",
+      ).storeUpdate;
+      expect(update?.status).toBe("disabled");
+      expect(update?.detail).toContain("confirmation");
+    });
+
+    it("asks, and writes only if the person agrees", async () => {
+      const shown: string[] = [];
+      let answer = false;
+      const confirm: Confirmer = async (req) => {
+        shown.push(req.title);
+        return answer;
+      };
+      const { engine } = await deploy({ edit: asking("local"), confirm });
+      const declined = fact(
+        await engine.lookup({ query: "service-a port", limit: 1 }),
+        "services/service-a#port",
+      ).storeUpdate;
+      expect(declined?.status).toBe("disabled");
+      expect(declined?.detail).toContain("not confirmed");
+      answer = true;
+      const agreed = fact(
+        await engine.lookup({ query: "service-a port", limit: 1 }),
+        "services/service-a#port",
+      ).storeUpdate;
+      expect(agreed?.status).not.toBe("disabled");
+      expect(shown).toHaveLength(2);
+    });
+
+    it("explains why a bot cannot write when the store is not on GitHub", async () => {
+      const { engine } = await deploy({ edit: withMode("bot"), shell: "server" });
+      const update = fact(
+        await engine.lookup({ query: "service-a port", limit: 1 }),
+        "services/service-a#port",
+      ).storeUpdate;
+      expect(update?.status).toBe("disabled");
+      expect(update?.detail).toContain("not a GitHub repository");
+    });
+
+    it("reports a store that is not a git repository as not updated", async () => {
+      const { engine } = await deploy({ edit: withMode("local") });
+      const result = await engine.lookup({ query: "service-a port", limit: 1 });
+      expect(fact(result, "services/service-a#port").storeUpdate?.status).toBe("queued");
+    });
   });
 
   it("labels reworded prose as terms present, and changed numbers as stale", async () => {
@@ -348,7 +455,7 @@ describe("managed clones", () => {
     await engine.refresh();
     const second = await engine.lookup({ query: "service-a port", limit: 1 });
     expect(second.storeRevision).toBe(git(work, "rev-parse", "HEAD"));
-    expect(fact(second, "services/service-a#port").verdict.liveValue).toBe("9090");
+    expect(fact(second, "services/service-a#port").value).toBe("9090");
   });
 
   it("reports a remote that cannot be cloned instead of failing to start", async () => {

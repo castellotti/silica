@@ -12,11 +12,14 @@ export * from "./markdown.ts";
 export * from "./model.ts";
 export { contentHash, normalise } from "./normalise.ts";
 export * from "./pin.ts";
+export * from "./policy.ts";
 export type * from "./ports.ts";
 export * from "./privacy.ts";
 export * from "./query.ts";
 export * from "./registry.ts";
 export * from "./render.ts";
+export * from "./repair.ts";
+export * from "./submit.ts";
 export * from "./terms.ts";
 export {
   DEFAULT_DEADLINE_MS,

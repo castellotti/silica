@@ -161,10 +161,21 @@ export interface Verdict {
 
 export type StoreUpdateStatus = "pr-opened" | "merged" | "recipe" | "queued" | "disabled";
 
+/**
+ * One step a client with its own forge tools performs to make a store change. Paths are
+ * repository-relative; `content` is the whole new file.
+ */
+export type RecipeOp =
+  | { op: "create_branch"; branch: string; from: string }
+  | { op: "create_or_update_file"; branch: string; path: string; content: string; message: string }
+  | { op: "create_pull_request"; head: string; base: string; title: string; body: string };
+
 export interface StoreUpdate {
   status: StoreUpdateStatus;
   url?: string;
   detail?: string;
+  /** For status `recipe`: the steps to take, in order. */
+  recipe?: RecipeOp[];
 }
 
 export interface LookupFact {

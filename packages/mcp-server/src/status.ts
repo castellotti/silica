@@ -5,7 +5,12 @@ import type { Engine } from "@silica/runtime";
 const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
 
 function oneLine(text: string, max = 200): string {
-  const one = text.replace(/\s+/g, " ").trim();
+  // System messages can name local paths and carry credentials in a remote; neither leaves.
+  const one = text
+    .replace(/(?<=\/\/)[^/@\s]+@/g, "")
+    .replace(/(?<![\w:/.@-])(?:[A-Za-z]:)?[\\/][^\s"'`;,)]*[\\/][^\s"'`;,)]*/g, "<path>")
+    .replace(/\s+/g, " ")
+    .trim();
   return one.length > max ? `${one.slice(0, max)}…` : one;
 }
 

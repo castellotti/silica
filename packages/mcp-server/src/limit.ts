@@ -46,6 +46,27 @@ export function fit<T extends object>(output: T, limit: Limit): { output: T; tex
       if (render()) return { output: copy as T, text };
     }
   }
+  // Fields outside the lists: a change's steps carry whole files, and the notes can be long.
+  const su = copy.storeUpdate as Record<string, unknown> | undefined;
+  if (su && typeof su === "object" && su.recipe !== undefined) {
+    const { recipe: _steps, ...rest } = su;
+    copy.storeUpdate = { ...rest, detail: "The steps were left out because they were too long." };
+    omitted.recipe = 1;
+    if (render()) return { output: copy as T, text };
+  }
+  const claim = copy.claim as Record<string, unknown> | undefined;
+  if (claim && typeof claim === "object" && Array.isArray(claim.missingTerms)) {
+    omitted.missingTerms = claim.missingTerms.length;
+    copy.claim = { ...claim, missingTerms: [] };
+    if (render()) return { output: copy as T, text };
+  }
+  for (const [name, v] of Object.entries(copy)) {
+    if (name !== "summary" && typeof v === "string" && v.length > 300) {
+      copy[name] = `${v.slice(0, 300)}…`;
+      omitted[name] = v.length - 300;
+    }
+  }
+  if (render()) return { output: copy as T, text };
   const summary = copy.summary;
   if (typeof summary === "string") {
     // Cut the summary by what is over, plus room for the ellipsis.

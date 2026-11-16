@@ -357,6 +357,17 @@ describe("result size", () => {
     const cut = fit(output, { max: 2_000, lists: ["facts"] });
     expect(cut.text.length).toBeLessThanOrEqual(2_000);
     expect(JSON.parse(cut.text)).toEqual(cut.output);
+    const submitted = fit(
+      {
+        store: "s",
+        outcome: "accepted",
+        detail: "d".repeat(5_000),
+        storeUpdate: { status: "recipe", recipe: [{ op: "x", content: "c".repeat(5_000) }] },
+      },
+      { max: 2_000, lists: ["missingTerms"] },
+    );
+    expect(submitted.text.length).toBeLessThanOrEqual(2_000);
+    expect(JSON.parse(submitted.text)).toEqual(submitted.output);
     expect(fit({ summary: "short" }, { max: 2_000, lists: [] }).output).toEqual({
       summary: "short",
     });

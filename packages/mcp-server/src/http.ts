@@ -127,6 +127,9 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
     );
   }
   for (const t of tokens) {
+    if (/\s/.test(t.token)) {
+      throw new HttpConfigError(`The token for "${t.label}" contains whitespace.`);
+    }
     if (t.token.length < MIN_TOKEN_LENGTH) {
       throw new HttpConfigError(
         `The token for "${t.label}" is shorter than ${MIN_TOKEN_LENGTH} characters.`,
@@ -150,7 +153,10 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
         value: engine
           .writePolicies()
           .then((p) => p.some((x) => x.policy.mode !== "disabled"))
-          .catch(() => true),
+          .catch(() => {
+            writes = undefined;
+            return true;
+          }),
       };
     }
     return writes.value;
@@ -170,6 +176,8 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
     },
   );
 
+  // Host names the bind address may be reached by (DNS rebinding), besides localhost.
+  const allowedHosts = [...localhostAllowedHostnames(), options.bind.replace(/^\[|\]$/g, "")];
   let active = 0;
 
   async function mcp(req: IncomingMessage, res: ServerResponse, label: string | undefined) {
@@ -185,13 +193,27 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
     }
     active++;
     try {
+      // The Host and Origin are checked before any body is read. The URL does not take the Host
+      // header, which a client controls.
+      const url = `http://localhost${req.url ?? "/"}`;
+      const headers = headersOf(req);
+      const rejected =
+        (loopback
+          ? hostHeaderValidationResponse(new Request(url, { headers }), allowedHosts)
+          : undefined) ?? originValidationResponse(new Request(url, { headers }), origins);
+      if (rejected !== undefined) return await send(res, rejected);
       let body: Buffer | undefined;
       if (req.method === "POST") {
         try {
           body = await readBody(req, maxBody);
         } catch (e) {
           if (e instanceof TooLarge) {
-            return reply(res, 413, { error: `The request is larger than ${maxBody} bytes.` });
+            return reply(
+              res,
+              413,
+              { error: `The request is larger than ${maxBody} bytes.` },
+              { connection: "close" },
+            );
           }
           throw e;
         }
@@ -200,33 +222,31 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
       res.on("close", () => {
         if (!res.writableFinished) abort.abort();
       });
-      const url = `http://${req.headers.host ?? options.bind}${req.url ?? "/"}`;
       const request = new Request(url, {
         method: req.method ?? "GET",
-        headers: headersOf(req),
+        headers,
         signal: abort.signal,
         ...(body !== undefined ? { body: new Uint8Array(body) } : {}),
       });
-      // The SDK's own checks: the Host (DNS rebinding) on a loopback bind, the Origin always.
-      const rejected =
-        (loopback
-          ? hostHeaderValidationResponse(request, localhostAllowedHostnames())
-          : undefined) ?? originValidationResponse(request, origins);
-      const response =
-        rejected ??
-        (await handler.fetch(request, {
-          ...(label !== undefined ? { authInfo: { token: "", clientId: label, scopes: [] } } : {}),
-        }));
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      if (response.body === null) return void res.end();
-      const stream = Readable.fromWeb(response.body as never);
-      stream.on("error", () => res.destroy());
-      res.on("close", () => stream.destroy());
-      stream.pipe(res);
-      await new Promise<void>((done) => res.on("close", () => done()));
+      const response = await handler.fetch(request, {
+        ...(label !== undefined ? { authInfo: { token: "", clientId: label, scopes: [] } } : {}),
+      });
+      await send(res, response);
     } finally {
       active--;
     }
+  }
+
+  async function send(res: ServerResponse, response: Response): Promise<void> {
+    // The client may have gone while the handler worked: no close event will come again.
+    if (res.closed) return void response.body?.cancel().catch(() => undefined);
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    if (response.body === null) return void res.end();
+    const stream = Readable.fromWeb(response.body as never);
+    stream.on("error", () => res.destroy());
+    res.on("close", () => stream.destroy());
+    stream.pipe(res);
+    await new Promise<void>((done) => res.once("close", () => done()));
   }
 
   const server: Server = createServer((req, res) => {
@@ -237,7 +257,7 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
       log?.({
         event: "http",
         name: route,
-        outcome: String(res.statusCode),
+        outcome: res.headersSent ? String(res.statusCode) : "aborted",
         ms: Date.now() - started,
       }),
     );

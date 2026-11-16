@@ -27,12 +27,14 @@
   },
   "dependencies": {
     "@silica/core": "0.0.0",
+    "@silica/mcp-server": "0.0.0",
     "@silica/review": "0.0.0",
     "@silica/runtime": "0.0.0",
     "@silica/store-okf": "0.0.0",
     "@silica/writers": "0.0.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "esbuild": "0.28.2"
   }
 }

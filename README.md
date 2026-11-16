@@ -50,6 +50,8 @@ silica generate generate.yaml         # propose concepts from declared sources; 
 silica verify-pr --base main --head HEAD   # the independent check of a store change (see docs/review.md)
 silica review 12 --post               # run that check on pull request 12 and publish the report
 silica submit --target svc/a --value 'port 8787' --file docs/a.md   # offer a value and its source; checked, then proposed
+silica mcp --stdio                     # serve lookup, verify, submit and status to an MCP client (see docs/mcp.md)
+silica mcp --http                      # the same as a network service with bearer tokens and limits
 silica gaps list                       # knowledge gaps recorded by lookups
 silica status                          # stores, state directory and counters
 ```
@@ -216,6 +218,12 @@ When no available store has a fact for a query, the answer names a listed store 
 what reading it takes. A store in your registry wins over a directory entry with the same id; the
 ignored entry is reported. Directory entries are cloned only over `https` unless you set
 `SILICA_ALLOW_LOCAL_REMOTES=1`.
+
+## Running as a service
+
+The repository builds a container image that runs the MCP service over HTTP with bearer tokens:
+`docker compose up -d --build` with a `silica.config.yaml` (see `deploy/`, `compose.yaml` and
+[docs/deployment.md](docs/deployment.md)). The image contains no LLM.
 
 ## Development
 

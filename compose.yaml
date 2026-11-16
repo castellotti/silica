@@ -1,0 +1,34 @@
+# An example deployment: one Silica service, one store, tokens from the environment.
+# Copy deploy/silica.config.example.yaml to ./silica.config.yaml and edit it, then:
+#
+#   SILICA_TOKEN_TEAM_A=$(openssl rand -hex 24) docker compose up -d --build
+#
+# See docs/deployment.md.
+services:
+  silica:
+    build: .
+    image: silica:local
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # Published on the host's loopback only; a reverse proxy in front adds TLS.
+      - "127.0.0.1:8787:8787"
+    environment:
+      # One variable per token named in server.tokens; the values never go in the config file.
+      SILICA_TOKEN_TEAM_A: ${SILICA_TOKEN_TEAM_A:?set SILICA_TOKEN_TEAM_A}
+      # For a store whose changes are proposed as pull requests (write.mode: bot): see
+      # credentials.github in the config.
+      SILICA_GITHUB_TOKEN: ${SILICA_GITHUB_TOKEN:-}
+    volumes:
+      - ./silica.config.yaml:/config/silica.config.yaml:ro
+      - silica-state:/state
+      # A store that is a directory on this machine; a store with a `remote:` needs no mount.
+      # - ./knowledge:/stores/main:ro
+
+volumes:
+  silica-state:

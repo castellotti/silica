@@ -54,6 +54,7 @@ import {
   tokenSource,
   unavailable,
 } from "@silica/writers";
+import { type ClaimRequest, type ClaimResult, checkClaim } from "./claim.ts";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
 import { type GenerateReport, type GenerateRequest, generate } from "./generate.ts";
@@ -972,6 +973,35 @@ export class Engine {
       },
       request,
     );
+  }
+
+  /**
+   * Whether a value is supported by the source it names, without writing anything: the read-only
+   * half of {@link Engine.submit}. The source is fetched by Silica under the store's allowlist.
+   */
+  async checkClaim(request: ClaimRequest): Promise<ClaimResult> {
+    return checkClaim(await this.#pinContext(request.store), request);
+  }
+
+  /**
+   * What each store's write settings mean here: the mode and whether a change would be made now
+   * (see `resolvePolicy`). A store that cannot be read is left out.
+   */
+  async writePolicies(): Promise<Array<{ store: string; policy: WritePolicy }>> {
+    const out: Array<{ store: string; policy: WritePolicy }> = [];
+    for (const runtime of this.#stores) {
+      if (runtime.status.state !== "available") continue;
+      try {
+        const { config } = await runtime.lookupStore();
+        out.push({
+          store: runtime.status.id,
+          policy: resolvePolicy(config.write, this.#shell, this.#confirm !== undefined),
+        });
+      } catch {
+        // Unreadable now; it has no policy to report.
+      }
+    }
+    return out;
   }
 
   /**

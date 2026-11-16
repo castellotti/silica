@@ -10,6 +10,7 @@
     { "path": "packages/writers/tsconfig.build.json" },
     { "path": "packages/runtime/tsconfig.build.json" },
     { "path": "packages/review/tsconfig.build.json" },
+    { "path": "packages/mcp-server/tsconfig.build.json" },
     { "path": "packages/cli/tsconfig.build.json" }
   ]
 }

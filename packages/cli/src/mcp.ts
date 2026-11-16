@@ -1,0 +1,135 @@
+// The `mcp` command: the tools over the Model Context Protocol. On stdio the protocol owns stdout,
+// so this command never prints there; anything it has to say goes to stderr.
+
+import {
+  EXIT,
+  helped,
+  type Io,
+  parse,
+  positiveInt,
+  UsageError,
+  type Values,
+  withEngine,
+} from "./common.ts";
+
+/** Runs `work` until SIGINT or SIGTERM aborts the signal it is given. */
+async function untilSignal<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const onSignal = () => stop.abort();
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  try {
+    return await work(stop.signal);
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
+}
+
+function outputLimit(values: Values, io: Io): number | undefined {
+  const fromEnv = io.env.SILICA_MCP_MAX_OUTPUT;
+  if (typeof values["max-output"] === "string") {
+    return positiveInt(values["max-output"], "--max-output");
+  }
+  return fromEnv !== undefined && fromEnv !== ""
+    ? positiveInt(fromEnv, "SILICA_MCP_MAX_OUTPUT")
+    : undefined;
+}
+
+export async function mcpCommand(args: readonly string[], io: Io): Promise<number> {
+  const { values, positionals } = parse(args, {
+    stdio: { type: "boolean" },
+    http: { type: "boolean" },
+    "max-output": { type: "string" },
+    bind: { type: "string" },
+    port: { type: "string" },
+    deadline: { type: "string" },
+    "max-body": { type: "string" },
+    "max-concurrent": { type: "string" },
+    "allow-origins": { type: "string" },
+  });
+  if (helped(values, io)) return EXIT.ok;
+  if (positionals.length > 0) throw new UsageError("mcp takes no arguments.");
+  if ((values.stdio === true) === (values.http === true)) {
+    throw new UsageError("silica mcp needs exactly one of --stdio and --http.");
+  }
+  const limit = outputLimit(values, io);
+  // The MCP SDK is only loaded when this command runs.
+  const mcp = await import("@silica/mcp-server");
+  if (limit !== undefined && limit < mcp.MIN_MAX_OUTPUT) {
+    throw new UsageError(`The output limit must be at least ${mcp.MIN_MAX_OUTPUT} characters.`);
+  }
+  const maxOutput = limit !== undefined ? { maxOutput: limit } : {};
+  const onError = (e: Error) => io.stderr(`silica mcp: ${e.message}\n`);
+
+  const number = (flag: string) =>
+    typeof values[flag] === "string" ? positiveInt(values[flag], `--${flag}`) : undefined;
+  const deadline = number("deadline");
+
+  if (values.stdio === true) {
+    for (const flag of ["bind", "port", "max-body", "max-concurrent", "allow-origins"] as const) {
+      if (values[flag] !== undefined) throw new UsageError(`--${flag} is for --http.`);
+    }
+    await untilSignal((signal) =>
+      withEngine(values, io, (engine) =>
+        mcp.serveSilicaStdio(engine, {
+          signal,
+          ...maxOutput,
+          ...(deadline !== undefined ? { deadlineMs: deadline } : {}),
+          onError,
+        }),
+      ),
+    );
+    return EXIT.ok;
+  }
+
+  const [port, maxBody, maxConcurrent] = [
+    number("port"),
+    number("max-body"),
+    number("max-concurrent"),
+  ];
+  if (port !== undefined && port > 65535) throw new UsageError("--port must be at most 65535.");
+  await untilSignal((signal) =>
+    // A service writes as a bot and never asks: nobody is there to confirm a change.
+    withEngine(
+      values,
+      io,
+      async (engine) => {
+        const { server } = engine.config;
+        const tokens = server.tokens.map((t) => {
+          const token = io.env[t.env];
+          if (token === undefined || token === "") {
+            throw new UsageError(
+              `The token for "${t.label}" is read from ${t.env}, which is not set.`,
+            );
+          }
+          return { label: t.label, token };
+        });
+        const service = await mcp.startSilicaHttp(engine, {
+          bind: typeof values.bind === "string" ? values.bind : server.bind,
+          port: port ?? server.port,
+          tokens,
+          ...maxOutput,
+          deadlineMs: deadline ?? engine.config.deadlineMs,
+          ...(maxBody !== undefined ? { maxBodyBytes: maxBody } : {}),
+          ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+          ...(typeof values["allow-origins"] === "string"
+            ? { allowedOrigins: values["allow-origins"].split(",").filter((h) => h !== "") }
+            : {}),
+          log: mcp.jsonLogger((line) => io.stderr(`${line}\n`)),
+        });
+        io.stderr(
+          `silica mcp: serving ${service.url}` +
+            `${tokens.length === 0 ? " (no token: loopback only)" : ""}\n`,
+        );
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        await service.close();
+      },
+      { shell: "server" },
+    ),
+  );
+  return EXIT.ok;
+}

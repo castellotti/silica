@@ -387,7 +387,7 @@ export function chatResearcher(options: ChatOptions): Researcher {
         return { call, text: limited(await search(call.input.query, signal)), error: false };
       } catch (error) {
         if (signal.aborted) throw failed(error, "The search");
-        return fail(`The search failed: ${tidy(String((error as Error).message))}`);
+        return fail(`The search failed: ${messageOf(error)}`);
       }
     }
     if (call.name !== "fetch_source") return fail(`There is no tool named ${tidy(call.name)}.`);
@@ -402,7 +402,7 @@ export function chatResearcher(options: ChatOptions): Researcher {
       fetched = await fetcher.fetch(recipe.value, { deadline });
     } catch (error) {
       if (signal.aborted) throw failed(error, "The fetch");
-      return fail(`Could not read it: ${tidy(String((error as Error)?.message ?? error))}`);
+      return fail(`Could not read it: ${messageOf(error)}`);
     }
     if (!fetched.ok) return fail(`Could not read it: ${fetched.reason}: ${tidy(fetched.detail)}`);
     return { call, text: limited(fetched.text), error: false };
@@ -453,6 +453,11 @@ export function chatResearcher(options: ChatOptions): Researcher {
   };
 }
 
+/** The tidied message of a thrown value. */
+function messageOf(error: unknown): string {
+  return tidy(String((error as Error | undefined)?.message ?? error));
+}
+
 /** A transport failure as a {@link ChatError}: out of time, or with its (tidied) cause. */
 function failed(error: unknown, what: string): ChatError {
   if (error instanceof ChatError) return error;
@@ -460,5 +465,5 @@ function failed(error: unknown, what: string): ChatError {
   if (name === "TimeoutError" || name === "AbortError") {
     return new ChatError("The model ran out of time and was stopped.");
   }
-  return new ChatError(`${what}: ${tidy(String((error as Error | undefined)?.message ?? error))}`);
+  return new ChatError(`${what}: ${messageOf(error)}`);
 }

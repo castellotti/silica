@@ -308,6 +308,31 @@ describe("lookup", () => {
       expect(store.searches.map((s) => s.limit)).toEqual([MAX_LOOKUP_LIMIT * 2]);
     });
 
+    it("keeps the research directive when research settled only one of several gaps", async () => {
+      serve(hole("h1"), hole("h2"), fact("a"), fact("b"));
+      const research = async (): Promise<LookupFact[]> => [
+        {
+          key: "service-a#h1" as FactKey,
+          title: "Service A",
+          value: "x",
+          verdict: {
+            level: "unchanged",
+            verified: true,
+            detail: "d",
+            checkedAt: "2026-11-12T12:00:00Z",
+            cached: false,
+          },
+        } as unknown as LookupFact,
+      ];
+      const result = await lookup(
+        { query: "owner details", limit: 2 },
+        { ...deps, research },
+        deadline(),
+      );
+      expect(result.gaps).toHaveLength(2);
+      expect(result.research?.needed).toBe(true);
+    });
+
     it("refills every slot even when many placeholders rank first", async () => {
       const holes = Array.from({ length: 6 }, (_, i) => hole(`h${i}`));
       serve(...holes, fact("a"), fact("b"), fact("c"));

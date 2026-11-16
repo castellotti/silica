@@ -121,7 +121,7 @@ async function briefFor(deps: ResearchDeps, gap: InlineGap): Promise<ResearchBri
   });
 }
 
-/** Sends each finding through the gate. `ms` is the time left for it, when that is bounded. */
+/** Sends each finding through the gate; `left` gives the ms remaining when the time is bounded. */
 async function submitAll(
   deps: ResearchDeps,
   gap: InlineGap,

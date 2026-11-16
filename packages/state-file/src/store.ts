@@ -222,18 +222,14 @@ export class FileStateStore implements StateStore {
     await this.#update<GapFile>("gaps", (file) => {
       const known = own(file, id);
       if (!known) throw new Error(`Unknown gap: ${id}`);
-      const { host: _host, attempts, ...rest } = known;
+      const { host: oldHost, attempts: oldAttempts, ...rest } = known;
+      const attempts = extra?.attempts ?? oldAttempts;
+      const host = extra ? extra.host : status === "needs-allowlist" ? oldHost : undefined;
       const next: GapRecord = {
         ...rest,
         status,
-        ...((extra?.attempts ?? attempts) !== undefined
-          ? { attempts: extra?.attempts ?? attempts }
-          : {}),
-        ...(extra?.host !== undefined
-          ? { host: extra.host }
-          : extra === undefined && status === "needs-allowlist" && _host !== undefined
-            ? { host: _host }
-            : {}),
+        ...(attempts !== undefined ? { attempts } : {}),
+        ...(host !== undefined ? { host } : {}),
       };
       check(next, "gap");
       file[id] = next;

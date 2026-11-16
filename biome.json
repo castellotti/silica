@@ -7,7 +7,12 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!fixtures", "!packages/plugin-claude-code/plugin"]
+    "includes": [
+      "**",
+      "!fixtures",
+      "!packages/plugin-claude-code/plugin",
+      "!packages/pi-extension/skills"
+    ]
   },
   "formatter": {
     "enabled": true,

@@ -21,7 +21,8 @@
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm run test",
     "smoke:container": "node scripts/smoke-container.ts",
-    "hooks:install": "node scripts/install-hooks.ts"
+    "hooks:install": "node scripts/install-hooks.ts",
+    "build:pi": "npm run build -w @silica/pi-extension"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",

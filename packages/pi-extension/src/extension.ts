@@ -1,0 +1,169 @@
+// The Silica extension for Pi. Without a server in the settings it runs an engine in Pi's own
+// process and registers the four tools against it; with one, it hands the server to Pi's MCP
+// support and registers no tools of its own. `/silica` shows what Silica holds, either way.
+
+import { homedir } from "node:os";
+import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { Engine, findDeployment } from "@silica/runtime";
+import { loadSettings, type Settings } from "./config.ts";
+import { registerTools } from "./tools.ts";
+
+/** The name Pi gives the remote server; its tools are `mcp__silica__<tool>`. */
+export const SERVER_NAME = "silica";
+
+export interface ExtensionOptions {
+  /** Pi's agent directory; default: Pi's own. */
+  agentDir?: string;
+  /** The environment the engine and the deployment search see; default: the process's. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/** What the extension needs of the context of a call, which a tool context and a command share. */
+type Context = Pick<ExtensionToolContext, "cwd" | "isProjectTrusted">;
+
+interface Running {
+  key: string;
+  settings: Promise<Settings>;
+  engine?: Promise<Engine>;
+}
+
+export function createSilicaExtension(options: ExtensionOptions = {}) {
+  const env = options.env ?? process.env;
+
+  return async function silica(pi: ExtensionAPI): Promise<void> {
+    const agentDir = options.agentDir ?? getAgentDir();
+
+    // Where the questions go is decided by the agent directory's file alone, at load, so the
+    // tools Pi offers do not change when a project is opened.
+    const global = await loadSettings({ agentDir, cwd: homedir(), trusted: false });
+    const remote = global.settings.server;
+    if (remote !== undefined) {
+      pi.registerMcpServer(SERVER_NAME, {
+        url: remote.url,
+        ...(remote.tokenEnv !== undefined
+          ? { headers: { Authorization: `Bearer \${${remote.tokenEnv}}` } }
+          : {}),
+        exposure: "direct",
+        description: "Silica: look facts up in a knowledge store and see how far they were checked",
+      });
+      pi.registerCommand("silica", {
+        description: "Show where Silica runs",
+        handler: async (_args, ctx) => {
+          ctx.ui.notify(`Silica is served by ${remote.url} (see /mcp).`, "info");
+        },
+      });
+      return;
+    }
+
+    let running: Running | undefined;
+
+    const settingsFor = (ctx: Context): Running => {
+      const trusted = ctx.isProjectTrusted();
+      const key = `${ctx.cwd}\n${trusted}`;
+      if (running?.key !== key) {
+        running = {
+          key,
+          settings: loadSettings({ agentDir, cwd: ctx.cwd, trusted }).then((l) => l.settings),
+        };
+      }
+      return running;
+    };
+
+    const engineFor = (ctx: Context): Promise<Engine> => {
+      const run = settingsFor(ctx);
+      run.engine ??= run.settings.then(async (settings) => {
+        const found = await findDeployment({
+          ...(settings.config !== undefined ? { config: settings.config } : {}),
+          env,
+          cwd: ctx.cwd,
+        });
+        return Engine.start({
+          ...found,
+          allowLocalRemotes: env.SILICA_ALLOW_LOCAL_REMOTES === "1",
+          shell: "pi",
+        });
+      });
+      // A failed start is tried again by the next call.
+      run.engine.catch(() => {
+        if (running === run) delete run.engine;
+      });
+      return run.engine;
+    };
+
+    const stop = async (): Promise<void> => {
+      const done = running;
+      running = undefined;
+      const engine = await done?.engine?.catch(() => undefined);
+      if (engine === undefined) return;
+      await engine.settled();
+      engine.close();
+    };
+
+    registerTools(pi, {
+      engine: (ctx) => engineFor(ctx),
+      settings: (ctx) => settingsFor(ctx).settings,
+    });
+
+    pi.on("session_shutdown", stop);
+
+    pi.registerCommand("silica", {
+      description: "Show the Silica stores (status) or the questions they could not answer (gaps)",
+      getArgumentCompletions: (prefix) => {
+        const all = ["status", "gaps"].filter((w) => w.startsWith(prefix.trim()));
+        return all.length > 0 ? all.map((value) => ({ value, label: value })) : null;
+      },
+      handler: async (args, ctx) => {
+        const word = args.trim().split(/\s+/)[0] || "status";
+        if (word !== "status" && word !== "gaps") {
+          ctx.ui.notify("Usage: /silica [status|gaps]", "warning");
+          return;
+        }
+        try {
+          const engine = await engineFor(ctx);
+          // A lookup records its gap without making the answer wait; list them once they are on disk.
+          await engine.settled();
+          ctx.ui.notify(
+            word === "gaps" ? await gapsText(engine) : await statusText(engine),
+            "info",
+          );
+        } catch (e) {
+          ctx.ui.notify(`Silica could not do this: ${(e as Error).message}`, "error");
+        }
+      },
+    });
+  };
+}
+
+async function statusText(engine: Engine): Promise<string> {
+  const [policies, counters, gaps] = await Promise.all([
+    engine.writePolicies(),
+    engine.state.counters(),
+    engine.state.listGaps(),
+  ]);
+  const write = new Map(policies.map((p) => [p.store, p.policy]));
+  const days = Object.values(counters.days);
+  const total = days.reduce((n, d) => n + d.lookups, 0);
+  const missed = days.reduce((n, d) => n + d.notCovered, 0);
+  const stores = engine.stores().map((s) => {
+    const policy = write.get(s.id);
+    const mode = policy ? `, write ${policy.mode}${policy.allowed ? "" : " (off)"}` : "";
+    return `  ${s.id}: ${s.state}${s.lastRefresh ? `, refreshed ${s.lastRefresh}` : ""}${mode}`;
+  });
+  return [
+    `Silica: ${stores.length} store(s)`,
+    ...stores,
+    `Lookups: ${total} (${missed} not covered) over ${days.length} day(s).`,
+    `Gaps: ${gaps.filter((g) => g.status === "open").length} open of ${gaps.length}.`,
+  ].join("\n");
+}
+
+async function gapsText(engine: Engine): Promise<string> {
+  const gaps = (await engine.state.listGaps()).filter((g) => g.status === "open");
+  if (gaps.length === 0) return "Silica: no open gaps.";
+  const lines = gaps
+    .slice(0, 20)
+    .map((g) => `  ${g.id}  ${g.store}: ${g.key ?? g.terms.join(" ")} (asked ${g.count}x)`);
+  const more = gaps.length > lines.length ? [`  ... and ${gaps.length - lines.length} more`] : [];
+  return [`Silica: ${gaps.length} open gap(s)`, ...lines, ...more].join("\n");
+}

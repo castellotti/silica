@@ -18,6 +18,7 @@ import {
   VerifyOutput,
 } from "./schemas.ts";
 import { statusReport } from "./status.ts";
+import { INSTRUCTIONS, TOOL_TEXT } from "./tools.ts";
 
 export interface SilicaServerOptions {
   /** Most characters of one tool result (default 32,000). Longer results are cut, with a note. */
@@ -50,14 +51,6 @@ export interface SilicaServerOptions {
 /** How long after the deadline a call that has not answered is given up on. */
 export const DEADLINE_GRACE_MS = 5_000;
 
-/** What a client is told once, when it connects. Clients may drop it, so each tool says it too. */
-const INSTRUCTIONS =
-  "Silica checks what a knowledge store says against its sources. Call silica_lookup before " +
-  "answering from memory about a fact the store may hold: each fact comes with a verdict saying " +
-  "whether it was just checked against its source. Prefer verified facts, state the level of " +
-  "anything else, and say when the store does not cover a question. Use silica_submit to offer a " +
-  "value together with the source it came from; it is checked, never trusted.";
-
 type Result<T> = { content: Array<{ type: "text"; text: string }>; structuredContent: T };
 type Failure = { isError: true; content: Array<{ type: "text"; text: string }> };
 
@@ -76,7 +69,7 @@ function answer<T extends object>(output: T, max: number, lists: readonly string
 }
 
 /** One result shape for one store or several. */
-function lookupOutput(result: LookupResult | CrossLookupResult) {
+export function lookupOutput(result: LookupResult | CrossLookupResult) {
   if ("stores" in result) {
     return {
       coverage: result.coverage,
@@ -121,7 +114,7 @@ function researchOf(results: readonly LookupResult[]): {
   return research.length > 0 ? { research } : {};
 }
 
-function verifyKeys(report: VerifyReport) {
+export function verifyKeys(report: VerifyReport) {
   const bad = report.facts.filter((f) => !f.ok).length;
   const parts = [
     `${report.facts.length - bad} of ${report.facts.length} fact(s) checked out in store "${report.store}".`,
@@ -217,15 +210,7 @@ export async function createSilicaServer(
   server.registerTool(
     "silica_lookup",
     {
-      title: "Look up a fact in the knowledge store",
-      description:
-        "Call this BEFORE answering from memory when a question may be covered by the knowledge " +
-        "store (facts about the services, systems, limits, commands and settings it documents). " +
-        "Silica searches the store and checks each fact it finds against its source before " +
-        "answering, so every fact carries a verdict: 'verified' means it was just checked, other " +
-        "levels say what could not be. A fact whose source has changed is answered with the " +
-        "current value. 'coverage' says whether the store covers the question; when it does not, " +
-        "say so rather than guessing, and follow 'research' if it is given.",
+      ...TOOL_TEXT.silica_lookup,
       inputSchema: LookupInput,
       outputSchema: LookupOutput,
       annotations: {
@@ -261,13 +246,7 @@ export async function createSilicaServer(
   server.registerTool(
     "silica_verify",
     {
-      title: "Check facts, or a value, against their sources",
-      description:
-        "Call this to re-check facts of the store against their sources right now (give 'keys', " +
-        "the fact keys from a lookup, with 'store' set to the store each fact is labelled with), " +
-        "or to check a value you have found elsewhere against the source it names (give 'fact': " +
-        "value and source) before relying on it or submitting it. Nothing is stored or changed. " +
-        "Give exactly one of 'keys' or 'fact'.",
+      ...TOOL_TEXT.silica_verify,
       inputSchema: VerifyInput,
       outputSchema: VerifyOutput,
       annotations: {
@@ -310,16 +289,7 @@ export async function createSilicaServer(
   server.registerTool(
     "silica_submit",
     {
-      title: "Offer a value and its source to the knowledge store",
-      description:
-        "Call this when you have found a value the store lacks or has wrong, together with the " +
-        "source it came from (a URL, a file in the store, or a git file on the store's " +
-        "allowlist). Silica fetches the source itself and checks that it supports the value; a " +
-        "supported value is proposed to the store as a change for review, anything else is " +
-        "rejected with what is missing. Never include the source's text: only where it is. " +
-        "Set 'store' to the store the fact is labelled with. 'target' is the fact key to " +
-        "correct, or the concept id to add a fact to; a lookup's 'research' directive gives a " +
-        "gapId instead.",
+      ...TOOL_TEXT.silica_submit,
       inputSchema: SubmitInput,
       outputSchema: SubmitOutput,
       annotations: {
@@ -351,11 +321,7 @@ export async function createSilicaServer(
   server.registerTool(
     "silica_status",
     {
-      title: "Show what this Silica service holds",
-      description:
-        "Call this to see which stores are available, whether each is healthy, whether Silica " +
-        "may write changes to it, and how many questions the store could not answer. Takes no " +
-        "arguments.",
+      ...TOOL_TEXT.silica_status,
       inputSchema: StatusInput,
       outputSchema: StatusOutput,
       annotations: {

@@ -11,3 +11,8 @@ coverage
 .github
 *.md
 !packages/**/*.md
+.env
+.env.*
+*.pem
+*.key
+silica.config.yaml

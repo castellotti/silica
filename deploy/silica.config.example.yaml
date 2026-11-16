@@ -4,7 +4,7 @@
 
 stores:
   # A store cloned from its repository into the state volume and refreshed every 5 minutes.
-  - { id: main, remote: https://github.com/example/knowledge.git, branch: main, refresh: 300000 }
+  - { id: main, remote: https://github.com/example/knowledge.git, branch: main, refresh: 5m }
   # Or a directory mounted into the container (compose.yaml has the volume line):
   # - { id: local, path: /stores/main }
 

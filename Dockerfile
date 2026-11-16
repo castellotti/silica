@@ -2,8 +2,8 @@
 #
 #   docker build -t silica .
 #   docker run --read-only --tmpfs /tmp -v silica-state:/state \
-#     -v ./silica.config.yaml:/config/silica.config.yaml:ro -e SILICA_TOKEN_TEAM_A=... \
-#     -p 8787:8787 silica
+#     -v "$PWD/silica.config.yaml:/config/silica.config.yaml:ro" -e SILICA_TOKEN_TEAM_A=... \
+#     -p 127.0.0.1:8787:8787 silica
 #
 # See docs/deployment.md.
 
@@ -28,15 +28,16 @@ COPY --from=build /src/packages/cli/dist/silica.mjs /usr/local/bin/silica
 ENV SILICA_STATE_DIR=/state \
     SILICA_CONFIG=/config/silica.config.yaml \
     HOME=/tmp \
-    GIT_TERMINAL_PROMPT=0 \
-    GIT_CONFIG_COUNT=1 \
-    GIT_CONFIG_KEY_0=safe.directory \
-    GIT_CONFIG_VALUE_0=*
-RUN mkdir -p /state /config && chown node:node /state
+    GIT_TERMINAL_PROMPT=0
+# Silica removes GIT_* variables (GIT_CONFIG_* included) before it runs git, so trust for a mounted
+# store owned by another user is set in the system git configuration instead.
+RUN git config --system safe.directory '*' \
+ && mkdir -p /state /config && chown node:node /state
 VOLUME ["/state"]
 USER node
 EXPOSE 8787
 
+# The port is 8787 here and in the health check; publish a different host port rather than changing it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 

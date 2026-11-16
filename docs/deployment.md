@@ -12,13 +12,15 @@ tokens, and no LLM anywhere in it. It needs Node, `git` and the one bundled file
 
 ## 1. Configure
 
-Copy the example and the compose file next to each other:
+Create `silica.config.yaml` next to `compose.yaml` before starting (if the file is missing, Docker
+creates a directory of that name and the service fails to read it):
 
 ```sh
 cp deploy/silica.config.example.yaml silica.config.yaml
 ```
 
-Edit `silica.config.yaml`:
+Edit `silica.config.yaml` (leave `server.port` at 8787, which the image's health check uses; change the
+host port in `compose.yaml` instead):
 
 - `stores`: a `remote:` (cloned into the state volume and refreshed on an interval) or a `path:` of
   a directory you mount into the container.

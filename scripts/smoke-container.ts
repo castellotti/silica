@@ -82,7 +82,11 @@ async function main(): Promise<void> {
         (r) => r.ok,
         () => false,
       );
-      if (!healthy) await new Promise((r) => setTimeout(r, 300));
+      if (healthy) break;
+      const running = (await run(docker, ["inspect", "--format", "{{.State.Running}}", name]))
+        .stdout;
+      if (running.trim() !== "true") break;
+      await new Promise((r) => setTimeout(r, 300));
     }
     if (!healthy) console.error((await run(docker, ["logs", name])).stderr);
     check(healthy, "/healthz answers");

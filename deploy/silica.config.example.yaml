@@ -1,0 +1,30 @@
+# Deployment configuration for the Silica container (mounted at /config/silica.config.yaml).
+# What a store may fetch and whether it is written to is the store's own .silica/config.yaml;
+# this file says which stores to serve, who may call, and what the whole deployment may reach.
+
+stores:
+  # A store cloned from its repository into the state volume and refreshed every 5 minutes.
+  - { id: main, remote: https://github.com/example/knowledge.git, branch: main, refresh: 300000 }
+  # Or a directory mounted into the container (compose.yaml has the volume line):
+  # - { id: local, path: /stores/main }
+
+server:
+  port: 8787
+  # bind is set by the image (0.0.0.0); publish the port on loopback and put TLS in front.
+  tokens:
+    # One entry per caller. `label` is the caller's name where the store credits contributors;
+    # `env` names the environment variable that holds the token (at least 16 characters).
+    - { label: team-a, env: SILICA_TOKEN_TEAM_A }
+
+# The most any store in this deployment may fetch from, whatever its own allowlist says.
+egress:
+  allow:
+    - { kind: http, host: docs.example.com }
+    - { kind: git, host: github.com, repo: "example/*" }
+
+# Needed only for stores whose changes are proposed as pull requests (write.mode: bot).
+# credentials:
+#   github: { tokenEnv: SILICA_GITHUB_TOKEN }
+
+# Time one call may take, in milliseconds.
+deadlineMs: 20000

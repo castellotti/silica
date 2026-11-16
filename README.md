@@ -219,6 +219,12 @@ what reading it takes. A store in your registry wins over a directory entry with
 ignored entry is reported. Directory entries are cloned only over `https` unless you set
 `SILICA_ALLOW_LOCAL_REMOTES=1`.
 
+## Running as a service
+
+The repository builds a container image that runs the MCP service over HTTP with bearer tokens:
+`docker compose up -d --build` with a `silica.config.yaml` (see `deploy/`, `compose.yaml` and
+[docs/deployment.md](docs/deployment.md)). The image contains no LLM.
+
 ## Development
 
 Requirements: Node.js 26 or later, npm, git, and `openssl` (the fetcher tests make a

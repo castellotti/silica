@@ -66,6 +66,11 @@ Commands:
                                   source itself; a value the source supports (exactly, or by its
                                   terms) becomes a fact and is proposed to the store, otherwise it
                                   is rejected with what is missing. Exit code 1 if not accepted.
+  mcp --stdio [--max-output <chars>]
+                                  Serve the tools silica_lookup, silica_verify, silica_submit and
+                                  silica_status to an MCP client on stdin/stdout. Results longer than
+                                  the limit (default 32000; or SILICA_MCP_MAX_OUTPUT) are cut, with
+                                  a note. Nothing else is printed to stdout.
   gaps list [--status <status>]   List recorded knowledge gaps.
   status                          Show the stores, directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]

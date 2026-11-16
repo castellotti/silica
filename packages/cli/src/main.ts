@@ -29,6 +29,7 @@ import {
   type StoreReport,
 } from "./format.ts";
 import { initStore } from "./init.ts";
+import { mcpCommand } from "./mcp.ts";
 import { reviewCommand, verifyPrCommand } from "./review.ts";
 import { directoryCommand, storeCommand } from "./stores.ts";
 import { submitCommand } from "./submit.ts";
@@ -70,6 +71,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await generate(rest, io);
       case "submit":
         return await submitCommand(rest, io);
+      case "mcp":
+        return await mcpCommand(rest, io);
       case "review":
         return await reviewCommand(rest, io);
       case "verify-pr":

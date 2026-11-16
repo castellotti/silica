@@ -5,6 +5,8 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bundle } from "../scripts/bundle.ts";
 import { fixtureCopy, replace } from "./helpers.ts";
@@ -260,4 +262,40 @@ describe("the bundled CLI", () => {
     expect(bad.out).toContain("9999");
     expect((await silica(["submit", "--target", "x"])).code).toBe(2);
   });
+
+  it("serves the tools over stdio to an MCP client, and exits when the client leaves", async () => {
+    expect((await silica(["mcp"])).code).toBe(2);
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [bin, "mcp", "--stdio"],
+      cwd: store,
+      env: { PATH: process.env.PATH ?? "", HOME: root, SILICA_STATE_DIR: join(root, "state") },
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "e2e", version: "0.0.0" });
+    await client.connect(transport);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name).sort()).toEqual([
+        "silica_lookup",
+        "silica_status",
+        "silica_submit",
+        "silica_verify",
+      ]);
+      const lookup = await client.callTool({
+        name: "silica_lookup",
+        arguments: { query: "service-a port" },
+      });
+      const found = lookup.structuredContent as {
+        facts: Array<{ key: string; verdict: { verified: boolean } }>;
+      };
+      expect(found.facts.find((f) => f.key === "services/service-a#port")?.verdict.verified).toBe(
+        true,
+      );
+      const status = await client.callTool({ name: "silica_status", arguments: {} });
+      expect(JSON.stringify(status.structuredContent)).not.toContain(root);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
 });

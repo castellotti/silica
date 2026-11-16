@@ -56,7 +56,9 @@ Who may change a store is decided by the store's `write` settings and the shell 
 (see the README). A stdio server has no one to ask, so a store that wants confirmation before
 writing (`write.confirm: interactive`, the default outside a server) is never written to from here;
 set `write.confirm: never` for a store you want a local agent to propose changes to, or use
-`write.mode: recipe`, which only describes the change.
+`write.mode: recipe`, which only describes the change. A client that shows the user each call before it
+runs (Claude Code) can start the server with `--shell claude-code`: the user's approval of the call
+then counts as the confirmation (see `docs/claude-code.md`).
 
 Contributors are credited only where the store says so (`write.attribution: credit`), and the label
 comes from the transport (a token label on the network service), never from a tool's arguments. A

@@ -1,7 +1,7 @@
 // What every command shares: the process surroundings, exit codes, argument parsing and output.
 
 import { parseArgs } from "node:util";
-import type { Researcher, Shell } from "@silica/core";
+import type { Confirmer, Researcher, Shell } from "@silica/core";
 import {
   Engine,
   type FoundDeployment,
@@ -69,11 +69,13 @@ Commands:
                                   source itself; a value the source supports (exactly, or by its
                                   terms) becomes a fact and is proposed to the store, otherwise it
                                   is rejected with what is missing. Exit code 1 if not accepted.
-  mcp --stdio [--max-output <chars>]
+  mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
                                   Serve the tools silica_lookup, silica_verify, silica_submit and
                                   silica_status to an MCP client on stdin/stdout. Results longer than
                                   the limit (default 32000; or SILICA_MCP_MAX_OUTPUT) are cut, with
-                                  a note. Nothing else is printed to stdout.
+                                  a note. Nothing else is printed to stdout. With --shell claude-code
+                                  (the plugin does this) the client's own approval of a tool call
+                                  counts as the confirmation a store's write.confirm asks for.
   mcp --http [--bind <addr>] [--port <n>] [--max-output <chars>] [--deadline <ms>]
              [--max-body <bytes>] [--max-concurrent <n>] [--allow-origins <host,host>]
                                   The same tools as a network service (Streamable HTTP at /mcp,
@@ -165,6 +167,7 @@ export function positiveInt(text: string | boolean, flag: string): number {
 /** What a command may set on the engine it runs: who is running Silica. */
 export interface EngineSettings {
   shell?: Shell;
+  confirm?: Confirmer;
   researcher?: Researcher;
 }
 

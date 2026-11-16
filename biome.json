@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!fixtures"]
+    "includes": ["**", "!fixtures", "!packages/plugin-claude-code/plugin"]
   },
   "formatter": {
     "enabled": true,

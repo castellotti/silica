@@ -41,6 +41,7 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
     stdio: { type: "boolean" },
     http: { type: "boolean" },
     "max-output": { type: "string" },
+    shell: { type: "string" },
     bind: { type: "string" },
     port: { type: "string" },
     deadline: { type: "string" },
@@ -66,18 +67,30 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
     typeof values[flag] === "string" ? positiveInt(values[flag], `--${flag}`) : undefined;
   const deadline = number("deadline");
 
+  const shell = values.shell;
+  if (shell !== undefined && shell !== "cli" && shell !== "claude-code") {
+    throw new UsageError("--shell must be cli or claude-code.");
+  }
+  if (shell !== undefined && values.http === true) throw new UsageError("--shell is for --stdio.");
+
   if (values.stdio === true) {
     for (const flag of ["bind", "port", "max-body", "max-concurrent", "allow-origins"] as const) {
       if (values[flag] !== undefined) throw new UsageError(`--${flag} is for --http.`);
     }
     await untilSignal((signal) =>
-      withEngine(values, io, (engine) =>
-        mcp.serveSilicaStdio(engine, {
-          signal,
-          ...maxOutput,
-          ...(deadline !== undefined ? { deadlineMs: deadline } : {}),
-          onError,
-        }),
+      withEngine(
+        values,
+        io,
+        (engine) =>
+          mcp.serveSilicaStdio(engine, {
+            signal,
+            ...maxOutput,
+            ...(deadline !== undefined ? { deadlineMs: deadline } : {}),
+            onError,
+          }),
+        // The client shows the user each call that may write and runs it only once they approve it,
+        // so a call that reaches the engine has been confirmed already.
+        shell === "claude-code" ? { shell, confirm: async () => true } : {},
       ),
     );
     return EXIT.ok;

@@ -1,0 +1,62 @@
+# The Claude Code plugin
+
+The plugin puts Silica in Claude Code in one install: the MCP tools (`silica_lookup`,
+`silica_verify`, `silica_submit`, `silica_status`), the `silica` command on the Bash tool's `PATH`,
+and a skill that tells the agent when to look a fact up, how to read the label on it, and what to do
+when the store has no answer.
+
+## Install
+
+The plugin is built from this repository into one directory (under 2 MB, nothing to install
+afterwards; it needs Node 26 on the machine):
+
+```sh
+npm ci
+npm run build:plugin        # writes packages/plugin-claude-code/dist/silica
+claude plugin validate .    # checks the marketplace and the plugin
+claude plugin marketplace add .
+claude plugin install silica@silica
+```
+
+Claude Code asks for the settings below when the plugin is enabled (`/plugin configure
+silica@silica` changes them later; `claude plugin install … --config KEY=VALUE` sets them without
+asking). All are optional:
+
+| Setting        | What it is                                                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| `store_path`   | A knowledge store on this machine (a directory with `.silica/config.yaml`).                        |
+| `store_remote` | An https git URL of a store; Silica keeps a clone of it in the plugin's data directory.            |
+| `server_url`   | The `/mcp` URL of a Silica network server (see `docs/mcp.md`). Used by the `silica-remote` server. |
+| `server_token` | Its bearer token. Stored in the system's secure storage, never in a settings file.                 |
+
+With neither `store_path` nor `store_remote`, the local server uses the store around the project
+(the nearest directory with `.silica/config.yaml`) or your Silica registry, like the command line
+does. If there is none, the `silica` server reports why when it starts.
+
+## What it starts
+
+- **`silica`**: `silica mcp --stdio --shell claude-code` from the plugin's own bundle. It reads and
+  checks the store you configured. State (counters, gap records, clones) is kept under
+  `${CLAUDE_PLUGIN_DATA}/state`, which survives plugin updates.
+- **`silica-remote`**: a connection to a Silica network server, from `server_url` and
+  `server_token`. Without them it shows as failed in `/mcp`; turn it off there if you only use a
+  local store.
+
+## Writing
+
+The plugin writes through the same submit gate as everything else, and only as a proposal: a
+`local-git` change is a branch in the store's own repository, made in a separate worktree, never a
+change to the files you are working in. Which stores may be written is the store's own `write`
+setting; the plugin's default is `local-git` with `confirm: interactive`.
+
+Under `--shell claude-code`, your approval of the tool call in Claude Code is the confirmation:
+`silica_lookup` and `silica_submit` are not marked read-only when a store may be written to, so
+Claude Code asks before each call unless you allow the tool. A store with `confirm: never`, or
+`mode: disabled`, behaves as it says. A call that is not approved changes nothing.
+
+## Using it
+
+The skill (`/silica:silica`, and loaded by the agent when a question matches) tells the agent to
+look facts up before answering from memory, to say when a fact is not verified, and, when a lookup
+returns a research directive, to investigate with primary sources and call `silica_submit` with
+where it found the value. The enforcement that does not depend on the model comes with the hooks.

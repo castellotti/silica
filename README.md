@@ -31,7 +31,8 @@ without notice.
 - **Zero cost by default.** Everything works with free forge features and locally run commands.
   Hosted CI and paid plan features are optional.
 
-Planned integrations include an MCP server (local or networked) and plugins for agent harnesses.
+Integrations: an MCP server (local or networked, `docs/mcp.md`) and a Claude Code plugin
+(`docs/claude-code.md`); more plugins for agent harnesses are planned.
 
 ## Command line
 

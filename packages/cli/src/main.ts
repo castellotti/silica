@@ -28,6 +28,7 @@ import {
   type StatusReport,
   type StoreReport,
 } from "./format.ts";
+import { hookCommand } from "./hook.ts";
 import { initStore } from "./init.ts";
 import { mcpCommand } from "./mcp.ts";
 import { researchCommand } from "./research.ts";
@@ -78,6 +79,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await generate(rest, io);
       case "submit":
         return await submitCommand(rest, io);
+      case "hook":
+        return await hookCommand(rest, io);
       case "mcp":
         return await mcpCommand(rest, io);
       case "research":

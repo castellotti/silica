@@ -93,6 +93,40 @@ describe("the plugin directory", () => {
     expect(text).toContain("unverified");
   });
 
+  it("has hooks that run the bundled CLI, with the matcher on the tools the server serves", async () => {
+    const { hooks } = (await json(join(plugin, "hooks", "hooks.json"))) as {
+      hooks: Record<
+        string,
+        Array<{ matcher?: string; hooks: Array<{ type: string; command: string; args: string[] }> }>
+      >;
+    };
+    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "Stop", "UserPromptSubmit"]);
+    for (const [event, groups] of Object.entries(hooks)) {
+      for (const hook of groups.flatMap((g) => g.hooks)) {
+        // Exec form: no shell, so no quoting, and the plugin's variable is substituted in args.
+        expect(hook).toMatchObject({ type: "command", command: "node" });
+        expect(hook.args[0]).toBe(`${ROOT}/lib/silica.mjs`);
+        expect(hook.args.slice(1)).toEqual([
+          "hook",
+          event.replace(/\B[A-Z]/g, (c) => `-${c}`).toLowerCase(),
+        ]);
+      }
+    }
+    // The tool names of a plugin's MCP server are mcp__plugin_<plugin>_<server>__<tool>.
+    const matcher = new RegExp(`^(${hooks.PostToolUse?.[0]?.matcher})$`);
+    for (const name of ["lookup", "submit"]) {
+      expect(matcher.test(`mcp__plugin_silica_silica__silica_${name}`)).toBe(true);
+      expect(matcher.test(`mcp__silica__silica_${name}`)).toBe(true);
+    }
+    for (const name of [
+      "mcp__plugin_silica_silica__silica_status",
+      "Bash",
+      "mcp__x__silica_lookup2",
+    ]) {
+      expect(matcher.test(name)).toBe(false);
+    }
+  });
+
   it("is the plugin the marketplace at the repository root lists", async () => {
     const market = (await json(join(REPO_ROOT, ".claude-plugin", "marketplace.json"))) as {
       plugins: Array<{ name: string; source: string }>;
@@ -125,6 +159,47 @@ describe("the bundled server and CLI", () => {
         );
       });
       expect(JSON.parse(out).facts[0].key).toBe("services/service-a#port");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("answers a hook event the way hooks.json runs it", async () => {
+    const { root, store } = await fixtureCopy("silica-plugin-hook-");
+    try {
+      const run = (event: string, input: object) =>
+        new Promise<{ code: number | null; out: string }>((resolve, reject) => {
+          const child = execFile(
+            process.execPath,
+            [join(plugin, "lib", "silica.mjs"), "hook", event],
+            {
+              cwd: root,
+              // What Claude Code gives a hook: the plugin's options and its data directory.
+              env: {
+                PATH: process.env.PATH ?? "",
+                HOME: root,
+                CLAUDE_PLUGIN_OPTION_STORE_PATH: store,
+                CLAUDE_PLUGIN_DATA: join(root, "data"),
+              },
+            },
+            (error, stdout) =>
+              error && typeof error.code !== "number"
+                ? reject(error)
+                : resolve({ code: child.exitCode, out: stdout }),
+          );
+          child.stdin?.end(JSON.stringify({ session_id: "s1", ...input }));
+        });
+      const answer = await run("user-prompt-submit", {
+        hook_event_name: "UserPromptSubmit",
+        prompt: "What port does service-a use?",
+      });
+      expect(answer.code).toBe(0);
+      expect(JSON.parse(answer.out).hookSpecificOutput.additionalContext).toContain(
+        "[VERIFIED: re-derived] service-a (services/service-a#port)",
+      );
+      const quiet = await run("stop", { hook_event_name: "Stop", stop_hook_active: false });
+      expect(quiet).toEqual({ code: 0, out: "" });
+      await access(join(root, "data", "state", "hooks", "counters.json"));
     } finally {
       await rm(root, { recursive: true, force: true });
     }

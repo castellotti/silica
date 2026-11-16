@@ -2,8 +2,8 @@
 
 The plugin puts Silica in Claude Code in one install: the MCP tools (`silica_lookup`,
 `silica_verify`, `silica_submit`, `silica_status`), the `silica` command on the Bash tool's `PATH`,
-and a skill that tells the agent when to look a fact up, how to read the label on it, and what to do
-when the store has no answer.
+a skill that tells the agent when to look a fact up, how to read the label on it, and what to do when
+the store has no answer, and three hooks that do not depend on the model remembering to.
 
 ## Install
 
@@ -14,7 +14,7 @@ afterwards; it needs Node 26 on the machine):
 npm ci
 npm run build:plugin        # writes packages/plugin-claude-code/dist/silica
 claude plugin validate .    # checks the marketplace and the plugin
-claude plugin marketplace add .
+claude plugin marketplace add ./
 claude plugin install silica@silica
 ```
 
@@ -59,4 +59,24 @@ Claude Code asks before each call unless you allow the tool. A store with `confi
 The skill (`/silica:silica`, and loaded by the agent when a question matches) tells the agent to
 look facts up before answering from memory, to say when a fact is not verified, and, when a lookup
 returns a research directive, to investigate with primary sources and call `silica_submit` with
-where it found the value. The enforcement that does not depend on the model comes with the hooks.
+where it found the value.
+
+## Hooks
+
+The plugin's hooks run `silica hook <event>`, which reads the event JSON Claude Code sends and
+answers on stdout.
+
+| Event              | What Silica does                                                                                                                                                                                                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UserPromptSubmit` | Looks the prompt up in the store (3 seconds at most) and gives the model the facts it found as context, each with its label, and the research directive when the store cannot answer. Says nothing when nothing matches.                                                         |
+| `PostToolUse`      | After `silica_lookup`: notes that the turn needs research if the result carries a research directive. After `silica_submit`: notes that it was answered.                                                                                                                         |
+| `Stop`             | If research was needed and no `silica_submit` followed, sends the model back once to look into it or to say plainly that the answer is unverified. It never blocks twice in a turn, and never when Claude Code reports that a stop hook is already running (`stop_hook_active`). |
+
+The hooks never write to a store (they run the engine read-only, whatever the store's `write`
+setting is), reach the network only through the engine, and never get in the way: with no store
+configured, no state directory, a slow source or input they cannot read, they print nothing and exit
+0. Set `SILICA_HOOK_DEBUG=1` to have the reason printed on stderr.
+
+What they keep is under `${CLAUDE_PLUGIN_DATA}/state/hooks`: one small file per session with the
+state of the turn, and `counters.json`, the content-free counts of what the hooks did
+(`promptLookups`, `promptInjected`, `researchNeeded`, `submitsAfterDirective`, `stopBlocks`).

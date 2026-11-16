@@ -15,6 +15,8 @@ export interface Io {
   stderr(text: string): void;
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** Reads all of standard input; only commands that take input on stdin (`hook`) call it. */
+  stdin?: () => Promise<string>;
   /** A research adapter to use as the configured one; for tests and for embedding. */
   researcher?: Researcher;
 }
@@ -85,6 +87,10 @@ Commands:
                                   environment variables server.tokens names, and a label is the
                                   caller's contributor name. Without a token only a loopback address
                                   is served. Writes as a bot, never asking. Logs go to stderr.
+  hook user-prompt-submit|post-tool-use|stop
+                                  What Claude Code runs on its events (the plugin's hooks.json does
+                                  this); the event JSON is read from stdin. Prints at most one JSON
+                                  answer and always exits 0. Never writes to a store.
   gaps list [--status <status>]   List recorded knowledge gaps.
   research run [--limit <n>] [--deadline <ms>]
                                   Work through the open gaps with the configured research adapter
@@ -168,6 +174,8 @@ export function positiveInt(text: string | boolean, flag: string): number {
 export interface EngineSettings {
   shell?: Shell;
   confirm?: Confirmer;
+  /** Never write to a store. */
+  readOnly?: boolean;
   researcher?: Researcher;
 }
 

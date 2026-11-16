@@ -1069,6 +1069,9 @@ export class Engine {
     deadlineMs?: number;
   }): Promise<ResearchReport> {
     if (this.#researcher === undefined) throw new Error("No research adapter is configured.");
+    // A lookup records its gap without making the answer wait; the gaps it opened must be on disk
+    // before they are listed.
+    await this.settled();
     const runtime = this.#one(request.store);
     const store = await runtime.lookupStore();
     const policy = this.#policy(store.config.write);

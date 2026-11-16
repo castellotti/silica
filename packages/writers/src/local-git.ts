@@ -114,7 +114,14 @@ async function propose(
     await step(git(["add", "--all"], at(dir)), "git add");
     const staged = await git(["diff", "--cached", "--quiet"], at(dir));
     if (staged.ok) return FAILED(`${remote}/${base} already has this change`);
-    await step(git(["commit", "--quiet", "-m", req.commitMessage], at(dir)), "git commit");
+    // A machine with no git identity (a CI runner, a fresh install) would fail the commit; the
+    // user's own identity is used whenever there is one.
+    const identity = await git(["config", "user.email"], at(dir));
+    const as =
+      identity.ok && identity.stdout.trim()
+        ? []
+        : ["-c", "user.name=Silica", "-c", "user.email=silica@localhost"];
+    await step(git([...as, "commit", "--quiet", "-m", req.commitMessage], at(dir)), "git commit");
 
     // Only a branch of Silica's own is overwritten: a stale remote branch of the same name must not
     // make the push fail, and nothing else on the remote is replaced.

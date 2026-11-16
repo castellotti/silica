@@ -127,16 +127,12 @@ export function claudeArguments(harness: HarnessConfig, schema: object): string[
   return args;
 }
 
-interface Ran {
-  stdout: string;
-  stderr: string;
-}
-
+/** Runs the command with `stdin` and resolves with what it printed. */
 function run(
   command: readonly string[],
   stdin: string,
   options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number },
-): Promise<Ran> {
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const [program, ...args] = command;
     if (program === undefined) {
@@ -207,7 +203,7 @@ function run(
             `The harness exited with ${code === null ? `signal ${signal}` : `code ${code}`}${line ? `: ${line}` : "."}`,
           ),
         );
-      } else resolve({ stdout, stderr });
+      } else resolve(stdout);
     });
     child.stdin.end(stdin);
   });
@@ -261,15 +257,15 @@ export function harnessResearcher(options: HarnessOptions): Researcher {
           : harness.command;
       const dir = await mkdtemp(join(tmpdir(), "silica-research-"));
       try {
-        const ran = await run(command, buildPrompt(brief), {
+        const stdout = await run(command, buildPrompt(brief), {
           cwd: dir,
           env,
           timeoutMs: Math.min(harness.timeoutMs, left),
         });
         const answer =
           harness.kind === "claude-code"
-            ? claudeAnswer(ran.stdout)
-            : parseJson(ran.stdout.trim(), "The harness output");
+            ? claudeAnswer(stdout)
+            : parseJson(stdout.trim(), "The harness output");
         const parsed = parseFindings(answer);
         if (!parsed.ok) throw new HarnessError(`The harness answer is not valid: ${parsed.error}`);
         return parsed.findings;

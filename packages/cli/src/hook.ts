@@ -8,7 +8,7 @@
 // turn needs, and counters.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { RESEARCH_DIRECTIVE } from "@silica/core";
 import { findDeployment } from "@silica/runtime";
 import { EXIT, type Io, parse, runEngine, UsageError } from "./common.ts";
@@ -263,7 +263,7 @@ async function bump(dir: string, delta: Partial<HookCounters>): Promise<void> {
 }
 
 async function writeJson(path: string, value: unknown): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
+  await mkdir(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
   await writeFile(temp, `${JSON.stringify(value)}\n`);
   await rename(temp, path);

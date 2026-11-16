@@ -1,18 +1,10 @@
 // What `silica_status` says: the stores and how they are doing, in counts, never in local paths.
 
+import { oneLine as collapse, shortRev } from "@silica/core";
 import type { Engine } from "@silica/runtime";
+import { oneLine } from "./redact.ts";
 
 const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
-
-function oneLine(text: string, max = 200): string {
-  // System messages can name local paths and carry credentials in a remote; neither leaves.
-  const one = text
-    .replace(/(?<=\/\/)[^/@\s]+@/g, "")
-    .replace(/(?<![\w:/.@-])(?:[A-Za-z]:)?[\\/][^\s"'`;,)]*[\\/][^\s"'`;,)]*/g, "<path>")
-    .replace(/\s+/g, " ")
-    .trim();
-  return one.length > max ? `${one.slice(0, max)}…` : one;
-}
 
 interface Entry {
   id: string;
@@ -70,7 +62,7 @@ export async function statusReport(engine: Engine) {
   const modes = [...new Set(policies.map((p) => p.policy.mode))].sort();
   const lines = stores.map(
     (s) =>
-      `${s.id}: ${s.state}${s.revision ? `, revision ${s.revision.slice(0, 12)}` : ""}` +
+      `${s.id}: ${s.state}${s.revision ? `, revision ${shortRev(s.revision)}` : ""}` +
       `${s.errors !== undefined ? `, ${s.errors} error(s), ${s.warnings} warning(s)` : ""}` +
       `${s.write ? `, write ${s.write.mode}${s.write.allowed ? "" : " (off)"}` : ""}` +
       `${s.problem ? `. ${s.problem}` : ""}`,

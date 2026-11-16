@@ -8,6 +8,7 @@ import {
   type FactKey,
   isSourcePermitted,
   MAX_SUBMIT_VALUE,
+  oneLine,
   planFact,
   type SourceRecipe,
   validateExtract,
@@ -94,7 +95,7 @@ export async function checkClaim(ctx: PinContext, request: ClaimRequest): Promis
   }
   const fetched = await fetchSource(ctx, recipe, request.deadlineMs ?? ctx.deadlineMs);
   if (!fetched.ok) {
-    return refuse(storeId, "unsupported", "source-unreachable", oneLine(fetched.detail));
+    return refuse(storeId, "unsupported", "source-unreachable", clip(oneLine(fetched.detail)));
   }
   const plan = planFact({
     fact: { ...CLAIM_FACT, value: request.value, source: recipe } as Omit<
@@ -127,7 +128,4 @@ export async function checkClaim(ctx: PinContext, request: ClaimRequest): Promis
   };
 }
 
-function oneLine(text: string, max = 300): string {
-  const one = text.replace(/\s+/g, " ").trim();
-  return one.length > max ? `${one.slice(0, max)}…` : one;
-}
+const clip = (one: string, max = 300): string => (one.length > max ? `${one.slice(0, max)}…` : one);

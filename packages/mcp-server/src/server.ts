@@ -5,6 +5,7 @@ import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import type { CrossLookupResult, LookupResult } from "@silica/core";
 import type { Engine, VerifyReport } from "@silica/runtime";
 import { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT } from "./limit.ts";
+import { oneLine } from "./redact.ts";
 import {
   LookupInput,
   LookupOutput,
@@ -41,7 +42,7 @@ type Result<T> = { content: Array<{ type: "text"; text: string }>; structuredCon
 type Failure = { isError: true; content: Array<{ type: "text"; text: string }> };
 
 function failure(error: unknown): Failure {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = oneLine(error instanceof Error ? error.message : String(error), 500);
   return {
     isError: true,
     content: [{ type: "text", text: `Silica could not do this: ${message}` }],
@@ -192,7 +193,7 @@ export async function createSilicaServer(
       title: "Check facts, or a value, against their sources",
       description:
         "Call this to re-check facts of the store against their sources right now (give 'keys', " +
-        "the fact keys from a lookup), or to check a value you have found elsewhere against the " +
+        "the fact keys from a lookup, with 'store' set to the store each fact is labelled with), or to check a value you have found elsewhere against the " +
         "source it names (give 'fact': value and source) before relying on it or submitting it. " +
         "Nothing is stored or changed. Give exactly one of 'keys' or 'fact'.",
       inputSchema: VerifyInput,
@@ -248,7 +249,7 @@ export async function createSilicaServer(
         "allowlist). Silica fetches the source itself and checks that it supports the value; a " +
         "supported value is proposed to the store as a change for review, anything else is " +
         "rejected with what is missing. Never include the source's text: only where it is. " +
-        "'target' is the fact key to correct, or the concept id to add a fact to; a lookup's " +
+        "Set 'store' to the store the fact is labelled with. 'target' is the fact key to correct, or the concept id to add a fact to; a lookup's " +
         "'research' directive gives a gapId instead.",
       inputSchema: SubmitInput,
       outputSchema: SubmitOutput,

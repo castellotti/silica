@@ -62,6 +62,10 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
   const maxOutput = limit !== undefined ? { maxOutput: limit } : {};
   const onError = (e: Error) => io.stderr(`silica mcp: ${e.message}\n`);
 
+  const number = (flag: string) =>
+    typeof values[flag] === "string" ? positiveInt(values[flag], `--${flag}`) : undefined;
+  const deadline = number("deadline");
+
   if (values.stdio === true) {
     for (const flag of ["bind", "port", "max-body", "max-concurrent", "allow-origins"] as const) {
       if (values[flag] !== undefined) throw new UsageError(`--${flag} is for --http.`);
@@ -71,9 +75,7 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
         mcp.serveSilicaStdio(engine, {
           signal,
           ...maxOutput,
-          ...(typeof values.deadline === "string"
-            ? { deadlineMs: positiveInt(values.deadline, "--deadline") }
-            : {}),
+          ...(deadline !== undefined ? { deadlineMs: deadline } : {}),
           onError,
         }),
       ),
@@ -81,11 +83,8 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
     return EXIT.ok;
   }
 
-  const number = (flag: string) =>
-    typeof values[flag] === "string" ? positiveInt(values[flag], `--${flag}`) : undefined;
-  const [port, deadline, maxBody, maxConcurrent] = [
+  const [port, maxBody, maxConcurrent] = [
     number("port"),
-    number("deadline"),
     number("max-body"),
     number("max-concurrent"),
   ];

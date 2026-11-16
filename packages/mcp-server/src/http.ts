@@ -197,10 +197,10 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
       // header, which a client controls.
       const url = `http://localhost${req.url ?? "/"}`;
       const headers = headersOf(req);
+      const probe = new Request(url, { headers });
       const rejected =
-        (loopback
-          ? hostHeaderValidationResponse(new Request(url, { headers }), allowedHosts)
-          : undefined) ?? originValidationResponse(new Request(url, { headers }), origins);
+        (loopback ? hostHeaderValidationResponse(probe, allowedHosts) : undefined) ??
+        originValidationResponse(probe, origins);
       if (rejected !== undefined) return await send(res, rejected);
       let body: Buffer | undefined;
       if (req.method === "POST") {

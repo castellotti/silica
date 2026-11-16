@@ -8,6 +8,7 @@ const FIXTURE = join(import.meta.dirname, "..", "..", "..", "fixtures", "store-o
 const NOW = Date.parse("2026-11-12T12:00:00Z");
 
 let root: string;
+const roots: string[] = [];
 const engines: Engine[] = [];
 
 afterEach(async () => {
@@ -15,11 +16,12 @@ afterEach(async () => {
     await e.settled();
     e.close();
   }
-  if (root) await rm(root, { recursive: true, force: true });
+  for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-async function deploy(mode?: string): Promise<{ engine: Engine; store: string }> {
+async function deploy(mode?: string, readOnly = false): Promise<{ engine: Engine; store: string }> {
   root = await mkdtemp(join(tmpdir(), "silica-claim-"));
+  roots.push(root);
   const store = join(root, "store");
   await cp(FIXTURE, store, { recursive: true });
   if (mode !== undefined) {
@@ -34,6 +36,7 @@ async function deploy(mode?: string): Promise<{ engine: Engine; store: string }>
   const loaded = await loadDeploymentConfig(join(root, "silica.config.yaml"));
   const engine = await Engine.start({
     ...loaded,
+    ...(readOnly ? { readOnly } : {}),
     clock: { now: () => new Date(NOW) },
     fetchers: {
       resolve: async () => {
@@ -103,6 +106,18 @@ describe("writePolicies", () => {
     const recipe = await deploy("recipe");
     expect((await recipe.engine.writePolicies())[0]).toMatchObject({
       policy: { mode: "recipe", allowed: true },
+    });
+  });
+
+  it("allows nothing in a read-only engine, whatever the store says", async () => {
+    // The fixture's `confirm: never` writes without asking, unless the engine is read-only.
+    const open = await deploy("local");
+    expect((await open.engine.writePolicies())[0]).toMatchObject({
+      policy: { mode: "local", allowed: true },
+    });
+    const sure = await deploy("local", true);
+    expect((await sure.engine.writePolicies())[0]).toMatchObject({
+      policy: { mode: "disabled", allowed: false },
     });
   });
 });

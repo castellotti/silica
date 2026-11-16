@@ -1,7 +1,7 @@
 // What every command shares: the process surroundings, exit codes, argument parsing and output.
 
 import { parseArgs } from "node:util";
-import type { Researcher, Shell } from "@silica/core";
+import type { Confirmer, Researcher, Shell } from "@silica/core";
 import {
   Engine,
   type FoundDeployment,
@@ -15,6 +15,8 @@ export interface Io {
   stderr(text: string): void;
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** Reads all of standard input; only commands that take input on stdin (`hook`) call it. */
+  stdin?: () => Promise<string>;
   /** A research adapter to use as the configured one; for tests and for embedding. */
   researcher?: Researcher;
 }
@@ -69,11 +71,13 @@ Commands:
                                   source itself; a value the source supports (exactly, or by its
                                   terms) becomes a fact and is proposed to the store, otherwise it
                                   is rejected with what is missing. Exit code 1 if not accepted.
-  mcp --stdio [--max-output <chars>]
+  mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
                                   Serve the tools silica_lookup, silica_verify, silica_submit and
                                   silica_status to an MCP client on stdin/stdout. Results longer than
                                   the limit (default 32000; or SILICA_MCP_MAX_OUTPUT) are cut, with
-                                  a note. Nothing else is printed to stdout.
+                                  a note. Nothing else is printed to stdout. With --shell claude-code
+                                  (the plugin does this) the client's own approval of a tool call
+                                  counts as the confirmation a store's write.confirm asks for.
   mcp --http [--bind <addr>] [--port <n>] [--max-output <chars>] [--deadline <ms>]
              [--max-body <bytes>] [--max-concurrent <n>] [--allow-origins <host,host>]
                                   The same tools as a network service (Streamable HTTP at /mcp,
@@ -83,6 +87,10 @@ Commands:
                                   environment variables server.tokens names, and a label is the
                                   caller's contributor name. Without a token only a loopback address
                                   is served. Writes as a bot, never asking. Logs go to stderr.
+  hook user-prompt-submit|post-tool-use|stop
+                                  What Claude Code runs on its events (the plugin's hooks.json does
+                                  this); the event JSON is read from stdin. Prints at most one JSON
+                                  answer and always exits 0. Never writes to a store.
   gaps list [--status <status>]   List recorded knowledge gaps.
   research run [--limit <n>] [--deadline <ms>]
                                   Work through the open gaps with the configured research adapter
@@ -165,6 +173,9 @@ export function positiveInt(text: string | boolean, flag: string): number {
 /** What a command may set on the engine it runs: who is running Silica. */
 export interface EngineSettings {
   shell?: Shell;
+  confirm?: Confirmer;
+  /** Never write to a store. */
+  readOnly?: boolean;
   researcher?: Researcher;
 }
 

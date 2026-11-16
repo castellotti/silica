@@ -300,6 +300,41 @@ describe("the bundled CLI", () => {
     }
   }, 30_000);
 
+  it("lets the client's approval confirm a write when started with --shell claude-code", async () => {
+    expect((await silica(["mcp", "--stdio", "--shell", "bogus"])).code).toBe(2);
+    expect((await silica(["mcp", "--http", "--shell", "claude-code"])).code).toBe(2);
+    const configFile = join(store, ".silica", "config.yaml");
+    await writeFile(
+      configFile,
+      (await readFile(configFile, "utf8")).replace(
+        /^write:.*$/m,
+        "write: { mode: local, attribution: none, confirm: interactive }",
+      ),
+    );
+    const writeOf = async (extra: string[]) => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [bin, "mcp", "--stdio", ...extra],
+        cwd: store,
+        env: { PATH: process.env.PATH ?? "", HOME: root, SILICA_STATE_DIR: join(root, "state") },
+        stderr: "pipe",
+      });
+      const client = new Client({ name: "e2e", version: "0.0.0" });
+      await client.connect(transport);
+      try {
+        const status = await client.callTool({ name: "silica_status", arguments: {} });
+        const { stores } = status.structuredContent as {
+          stores: Array<{ write?: { allowed: boolean } }>;
+        };
+        return stores[0]?.write?.allowed;
+      } finally {
+        await client.close();
+      }
+    };
+    expect(await writeOf([])).toBe(false);
+    expect(await writeOf(["--shell", "claude-code"])).toBe(true);
+  }, 30_000);
+
   it("serves the tools over HTTP with a bearer token, and stops on SIGTERM", async () => {
     const port = await new Promise<number>((resolve) => {
       const probe = createServer();

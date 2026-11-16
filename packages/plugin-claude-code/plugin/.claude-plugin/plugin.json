@@ -1,0 +1,34 @@
+{
+  "name": "silica",
+  "displayName": "Silica",
+  "version": "0.0.0",
+  "description": "Checks what a knowledge store says against its sources before the agent answers, and labels what it could not check.",
+  "author": { "name": "Steve Castellotti" },
+  "homepage": "https://github.com/castellotti/silica",
+  "repository": "https://github.com/castellotti/silica",
+  "license": "Apache-2.0",
+  "keywords": ["knowledge", "verification", "research", "mcp"],
+  "userConfig": {
+    "store_path": {
+      "type": "directory",
+      "title": "Store directory",
+      "description": "A knowledge store on this machine (a directory with .silica/config.yaml). Leave empty to use the store around the project, or a remote below."
+    },
+    "store_remote": {
+      "type": "string",
+      "title": "Store remote",
+      "description": "An https git URL of a knowledge store to keep a clone of. Leave empty if you use a directory above."
+    },
+    "server_url": {
+      "type": "string",
+      "title": "Silica server URL",
+      "description": "The /mcp URL of a Silica network server (for example https://silica.example.com/mcp). Leave empty to use the local store only."
+    },
+    "server_token": {
+      "type": "string",
+      "title": "Silica server token",
+      "description": "The bearer token for that server.",
+      "sensitive": true
+    }
+  }
+}

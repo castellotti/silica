@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
+    "build:plugin": "npm run build -w @silica/plugin-claude-code",
     "clean": "node scripts/clean.ts",
     "lint": "biome check .",
     "format": "biome check --write .",

@@ -1,0 +1,42 @@
+{
+  "description": "Silica: looks each prompt up in the knowledge store, notes when a lookup asks for research, and sends the model back once if it stops without submitting what it found.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/lib/silica.mjs", "hook", "user-prompt-submit"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*__silica_(lookup|submit)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/lib/silica.mjs", "hook", "post-tool-use"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/lib/silica.mjs", "hook", "stop"],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

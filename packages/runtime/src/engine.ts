@@ -104,6 +104,12 @@ export interface EngineOptions extends LoadedConfig {
    */
   confirm?: Confirmer;
   /**
+   * Never write to a store, whatever its `write` settings say (the hooks of a harness plugin look
+   * things up and must not change anything). Lookups still return the live value of a drifted
+   * fact, with the store update `disabled`.
+   */
+  readOnly?: boolean;
+  /**
    * Looks into gaps: what a lookup does inline (for a store with `research.inline`) and what
    * {@link Engine.research} does for the open gaps. Everything it finds goes through the submit
    * gate; without one a lookup only records the gap.
@@ -478,6 +484,7 @@ export class Engine {
   readonly #stateDir: string;
   readonly #shell: Shell;
   readonly #confirm: Confirmer | undefined;
+  readonly #readOnly: boolean;
   readonly #researcher: Researcher | undefined;
   readonly #allowLocalRemotes: boolean;
   readonly #sleep: (ms: number) => Promise<void>;
@@ -495,6 +502,7 @@ export class Engine {
     this.#stateDir = options.stateDir;
     this.#shell = options.shell ?? "cli";
     this.#confirm = options.confirm;
+    this.#readOnly = options.readOnly ?? false;
     this.#allowLocalRemotes = options.allowLocalRemotes ?? false;
     this.#sleep = options.sleep ?? SYSTEM_SLEEP;
     this.state = new FileStateStore({ dir: options.stateDir });
@@ -795,7 +803,7 @@ export class Engine {
    * actually proposed, so a lookup with nothing to repair runs no git.
    */
   #writerFor(runtime: StoreRuntime, store: LookupStore): { writer: Writer; credit: boolean } {
-    const policy = resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined);
+    const policy = this.#policy(store.config.write);
     let made: Promise<Writer> | undefined;
     const lazy: Writer = {
       kind: WRITER_KINDS[policy.mode],
@@ -863,13 +871,22 @@ export class Engine {
     return lookup(request, research ? { ...deps, research } : deps, { expiresAt });
   }
 
+  /** The write policy of a store for this engine (see `resolvePolicy`). */
+  #policy(write: StoreConfig["write"]): WritePolicy {
+    return resolvePolicy(
+      this.#readOnly ? { ...write, mode: "disabled" } : write,
+      this.#shell,
+      this.#confirm !== undefined,
+    );
+  }
+
   /**
    * Inline research for a store, when there is an adapter, the store allows it, and a change could
    * be written at all (research that cannot be recorded is not worth its cost).
    */
   #inlineResearch(store: LookupStore): ReturnType<typeof inlineResearch> | undefined {
     if (this.#researcher === undefined || !store.config.research.inline) return undefined;
-    if (!resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined).allowed) {
+    if (!this.#policy(store.config.write).allowed) {
       return undefined;
     }
     return inlineResearch(
@@ -1054,7 +1071,7 @@ export class Engine {
     if (this.#researcher === undefined) throw new Error("No research adapter is configured.");
     const runtime = this.#one(request.store);
     const store = await runtime.lookupStore();
-    const policy = resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined);
+    const policy = this.#policy(store.config.write);
     if (!policy.allowed) {
       return {
         store: runtime.status.id,
@@ -1098,7 +1115,7 @@ export class Engine {
         const { config } = await runtime.lookupStore();
         out.push({
           store: runtime.status.id,
-          policy: resolvePolicy(config.write, this.#shell, this.#confirm !== undefined),
+          policy: this.#policy(config.write),
         });
       } catch {
         // Unreadable now; it has no policy to report.

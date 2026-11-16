@@ -29,6 +29,8 @@ const MAX_CALLS_PER_TURN = 6;
 /** Most search results shown to the model, and the most a search answer may weigh. */
 const MAX_SEARCH_RESULTS = 8;
 const MAX_SEARCH_BYTES = 1024 * 1024;
+/** Most bytes read of a chat API answer. */
+const MAX_CHAT_BYTES = 8 * 1024 * 1024;
 const ANTHROPIC_VERSION = "2023-06-01";
 
 /** The model could not give an answer; the message says why. */
@@ -124,6 +126,25 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 function count(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+/** The body of a response as text, read no further than `max` bytes; undefined when it is longer. */
+async function readLimited(response: Response, max: number): Promise<string | undefined> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
 }
 
 function joinUrl(base: string, path: string): string {
@@ -303,17 +324,21 @@ export function chatResearcher(options: ChatOptions): Researcher {
 
   const post: Post = async (url, headers, body, signal) => {
     let response: Response;
+    let text: string | undefined;
     try {
+      // A redirect would carry the key header to wherever it points, so none is followed.
       response = await send(url, {
         method: "POST",
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
+        redirect: "error",
         signal,
       });
+      text = await readLimited(response, MAX_CHAT_BYTES);
     } catch (error) {
       throw failed(error, "The chat API could not be reached");
     }
-    const text = await response.text().catch(() => "");
+    if (text === undefined) throw new ChatError("The chat API's answer is too large.");
     if (!response.ok) {
       throw new ChatError(`The chat API answered ${response.status}: ${tidy(text)}`);
     }
@@ -330,12 +355,14 @@ export function chatResearcher(options: ChatOptions): Researcher {
     const key = config.apiKeyEnv ? env[config.apiKeyEnv] : undefined;
     const response = await send(`${config.url}?q=${encodeURIComponent(query)}`, {
       headers: { accept: "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      redirect: "error",
       signal,
     });
-    const text = await response.text();
     if (!response.ok) throw new ChatError(`the search endpoint answered ${response.status}`);
-    if (text.length > MAX_SEARCH_BYTES) throw new ChatError("the search answer is too large");
-    const found = (JSON.parse(text) as { results?: unknown }).results;
+    const text = await readLimited(response, MAX_SEARCH_BYTES);
+    if (text === undefined) throw new ChatError("the search answer is too large");
+    const parsed: unknown = JSON.parse(text);
+    const found = isObject(parsed) ? parsed.results : undefined;
     if (!Array.isArray(found)) throw new ChatError("the search answer has no results");
     const lines = found.slice(0, MAX_SEARCH_RESULTS).flatMap((r) => {
       if (!isObject(r) || typeof r.url !== "string") return [];
@@ -370,7 +397,13 @@ export function chatResearcher(options: ChatOptions): Researcher {
     if (kind !== "http" && kind !== "git") return fail("Only http and git sources can be read.");
     const fetcher = options.fetchers(brief.allowedSources)[kind];
     if (fetcher === undefined) return fail(`${kind} sources cannot be read here.`);
-    const fetched = await fetcher.fetch(recipe.value, { deadline });
+    let fetched: Awaited<ReturnType<Fetcher["fetch"]>>;
+    try {
+      fetched = await fetcher.fetch(recipe.value, { deadline });
+    } catch (error) {
+      if (signal.aborted) throw failed(error, "The fetch");
+      return fail(`Could not read it: ${tidy(String((error as Error)?.message ?? error))}`);
+    }
     if (!fetched.ok) return fail(`Could not read it: ${fetched.reason}: ${tidy(fetched.detail)}`);
     return { call, text: limited(fetched.text), error: false };
   }

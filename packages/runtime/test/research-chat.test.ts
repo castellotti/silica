@@ -284,6 +284,50 @@ describe("web_search", () => {
   });
 });
 
+describe("hardening", () => {
+  it("never follows a redirect with the key, and bounds the answer it reads", async () => {
+    const inits: RequestInit[] = [];
+    const big = (async (_url: string, init: RequestInit) => {
+      inits.push(init);
+      return new Response("x".repeat(9 * 1024 * 1024), { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = chatResearcher({
+      chat: anthropicConfig,
+      fetchers: pages().fetchers,
+      env: { TEST_KEY: "sk-test" },
+      fetch: big,
+    });
+    await expect(r.research(brief, far)).rejects.toThrow(/too large/);
+    expect(inits[0]?.redirect).toBe("error");
+  });
+
+  it("tells the model when a fetcher throws, and goes on", async () => {
+    const throwing = {
+      http: {
+        kind: "http",
+        probe: async () => ({ ok: true, rev: "r" }),
+        fetch: async () => {
+          throw new Error("boom");
+        },
+      } as Fetcher,
+    };
+    const m = mock([
+      anthropicTool("tu_1", { source: { kind: "http", url: "https://docs.example.com/a" } }),
+      anthropicText('{"findings":[]}'),
+    ]);
+    const r = chatResearcher({
+      chat: anthropicConfig,
+      fetchers: () => throwing,
+      env: { TEST_KEY: "sk-test" },
+      fetch: m.fetchImpl,
+    });
+    expect(await r.research(brief, far)).toEqual([]);
+    const result = m.seen[1]?.body.messages.at(-1).content[0];
+    expect(result.is_error).toBe(true);
+    expect(result.content).toContain("boom");
+  });
+});
+
 describe("limits and invalid answers", () => {
   it("stops a model that keeps asking for tools", async () => {
     const { r, seen } = researcher(

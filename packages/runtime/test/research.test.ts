@@ -256,4 +256,25 @@ describe("inline research", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(result.research).toMatchObject({ needed: true });
   });
+
+  it("runs no gap for a limit of zero", async () => {
+    const adapter = fake(() => [ownerFinding]);
+    const { engine } = await deploy(adapter);
+    await engine.lookup({ query: QUERY, limit: 1 });
+    const report = await engine.research({ limit: 0 });
+    expect(report.gaps).toHaveLength(0);
+    expect(adapter.briefs).toHaveLength(0);
+    expect((await gapOf(engine))?.status).toBe("open");
+  });
+
+  it("does not ask for an allowlist change when another finding was refused on its merits", async () => {
+    const adapter = fake(() => [
+      { value: "x", source: { kind: "url", url: "https://nowhere.invalid/page" } },
+      { value: "Owner: team-zzz", source: OWNER_SOURCE },
+    ]);
+    const { engine } = await deploy(adapter);
+    await engine.lookup({ query: QUERY, limit: 1 });
+    const report = await engine.research({});
+    expect(report.gaps[0]?.status).not.toBe("needs-allowlist");
+  });
 });

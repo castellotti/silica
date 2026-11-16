@@ -78,10 +78,11 @@ async function ask(
   deps: ResearchDeps,
   brief: ResearchBrief,
   deadline: Deadline,
+  grace = ADAPTER_GRACE_MS,
 ): Promise<{ ok: true; findings: Finding[] } | { ok: false; error: string }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const wait = Math.max(0, deadline.expiresAt - deps.clock.now().getTime()) + ADAPTER_GRACE_MS;
+    const wait = Math.max(0, deadline.expiresAt - deps.clock.now().getTime()) + grace;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("The research adapter ran out of time.")), wait);
     });
@@ -172,12 +173,13 @@ const waiting = (u: StoreUpdate | undefined): boolean =>
  */
 export function inlineResearch(
   deps: ResearchDeps,
+  state?: Pick<StateStore, "setGapStatus">,
 ): (gap: InlineGap, deadline: Deadline) => Promise<LookupFact[]> {
   return async (gap, deadline) => {
     try {
       const left = () => deadline.expiresAt - deps.clock.now().getTime();
       if (left() <= 0) return [];
-      const asked = await ask(deps, await briefFor(deps, gap), deadline);
+      const asked = await ask(deps, await briefFor(deps, gap), deadline, 0);
       if (!asked.ok) return [];
       const results = await submitAll(deps, gap, asked.findings, left);
       const facts: LookupFact[] = [];
@@ -199,6 +201,10 @@ export function inlineResearch(
           },
           ...(r.storeUpdate ? { storeUpdate: r.storeUpdate } : {}),
         });
+      }
+      // A change that landed settles the gap the lookup recorded, so a batch run skips it.
+      if (state && results.some((r) => r.outcome === "accepted" && landed(r.storeUpdate))) {
+        await state.setGapStatus(gap.id, "resolved").catch(() => undefined);
       }
       return facts;
     } catch {
@@ -222,9 +228,10 @@ export async function researchGaps(
   options: { limit?: number; deadlineMs?: number } = {},
 ): Promise<ResearchReport> {
   const storeId = deps.store.adapter.id;
+  const asked = Math.trunc(options.limit ?? DEFAULT_RESEARCH_LIMIT);
   const limit = Math.min(
     MAX_RESEARCH_LIMIT,
-    Math.max(1, Math.trunc(options.limit ?? DEFAULT_RESEARCH_LIMIT) || DEFAULT_RESEARCH_LIMIT),
+    Number.isNaN(asked) ? DEFAULT_RESEARCH_LIMIT : Math.max(0, asked),
   );
   const open = (await state.listGaps({ store: storeId, status: "open" }))
     .filter((g) => g.concept !== undefined || g.key !== undefined)
@@ -263,7 +270,20 @@ async function researchOne(
       ? settle("abandoned", `${detail} Given up after ${attempts} attempts.`, findings, results)
       : settle("open", detail, findings, results);
 
-  await state.setGapStatus(gap.id, "in-progress", { attempts });
+  // If the claim cannot be written, skip the gap rather than lose the run's other reports.
+  const claimed = await state
+    .setGapStatus(gap.id, "in-progress", { attempts })
+    .then(() => true)
+    .catch(() => false);
+  if (!claimed) {
+    return {
+      ...base,
+      status: gap.status,
+      detail: "The gap could not be marked in progress; it was skipped.",
+      findings: 0,
+      results: [],
+    };
+  }
   const deadline = { expiresAt: deps.clock.now().getTime() + deadlineMs };
   const inline: InlineGap = {
     id: gap.id,
@@ -297,8 +317,12 @@ async function researchOne(
     );
   }
   // A refusal for the allowlist is for a person to resolve: say which host.
+  // Only when every finding was refused for that reason alone; otherwise the sources may be wrong.
   const refused = results.findIndex((r) => r.reason === "source-not-allowed");
-  const finding = refused >= 0 ? asked.findings[refused] : undefined;
+  const onlyAllowlist =
+    results.length === asked.findings.length &&
+    results.every((r) => r.reason === "source-not-allowed");
+  const finding = refused >= 0 && onlyAllowlist ? asked.findings[refused] : undefined;
   const host = finding ? sourceHost(finding.source) : undefined;
   if (host !== undefined) {
     return settle(

@@ -844,12 +844,15 @@ export class Engine {
     if (!resolvePolicy(store.config.write, this.#shell, this.#confirm !== undefined).allowed) {
       return undefined;
     }
-    return inlineResearch({
-      store,
-      researcher: this.#researcher,
-      submit: (request) => this.submit(request),
-      clock: this.#clock,
-    });
+    return inlineResearch(
+      {
+        store,
+        researcher: this.#researcher,
+        submit: (request) => this.submit(request),
+        clock: this.#clock,
+      },
+      this.state,
+    );
   }
 
   /**

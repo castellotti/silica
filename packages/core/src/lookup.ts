@@ -241,7 +241,7 @@ export async function lookup(
     } else if (terms.length > 0) {
       writes.push(deps.state.recordGap(gap, day));
     }
-    if (researched.length === 0) {
+    if (researched.length === 0 || gaps.length > 1) {
       research = {
         needed: true,
         gapId: id,

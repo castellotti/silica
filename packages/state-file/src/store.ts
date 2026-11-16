@@ -229,7 +229,11 @@ export class FileStateStore implements StateStore {
         ...((extra?.attempts ?? attempts) !== undefined
           ? { attempts: extra?.attempts ?? attempts }
           : {}),
-        ...(extra?.host !== undefined ? { host: extra.host } : {}),
+        ...(extra?.host !== undefined
+          ? { host: extra.host }
+          : extra === undefined && status === "needs-allowlist" && _host !== undefined
+            ? { host: _host }
+            : {}),
       };
       check(next, "gap");
       file[id] = next;

@@ -125,6 +125,8 @@ describe("FileStateStore", () => {
       attempts: 2,
       host: "wiki.example.org",
     });
+    await state.setGapStatus(id, "needs-allowlist");
+    expect((await state.listGaps())[0]?.host).toBe("wiki.example.org");
     await state.setGapStatus(id, "open");
     expect((await state.listGaps())[0]?.host).toBeUndefined();
     await state.setGapStatus(id, "abandoned", { attempts: 3 });

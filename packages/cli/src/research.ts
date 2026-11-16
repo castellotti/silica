@@ -64,7 +64,7 @@ export async function researchCommand(args: readonly string[], io: Io): Promise<
     async (engine) => {
       if (!engine.canResearch) {
         const adapter = engine.config.research.adapter;
-        throw new Error(
+        throw new UsageError(
           adapter === "none"
             ? "No research adapter is configured (research.adapter is none in the deployment configuration), so there is nothing to run. Gaps stay recorded; see 'silica gaps list'."
             : `The research adapter '${adapter}' is configured, but this version of Silica has no adapter by that name yet.`,

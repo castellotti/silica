@@ -53,6 +53,7 @@ silica submit --target svc/a --value 'port 8787' --file docs/a.md   # offer a va
 silica mcp --stdio                     # serve lookup, verify, submit and status to an MCP client (see docs/mcp.md)
 silica mcp --http                      # the same as a network service with bearer tokens and limits
 silica gaps list                       # knowledge gaps recorded by lookups
+silica research run                    # close open gaps with a research adapter, through the submit gate (see docs/research.md)
 silica status                          # stores, state directory and counters
 ```
 

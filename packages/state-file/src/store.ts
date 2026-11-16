@@ -65,7 +65,31 @@ interface CounterFile {
 type GapFile = { [id: string]: GapRecord };
 type LedgerFile = { [id: string]: LedgerEntry };
 
-const GAP_STATUSES: readonly GapStatus[] = ["open", "in-progress", "resolved", "abandoned"];
+const GAP_STATUSES: readonly GapStatus[] = [
+  "open",
+  "in-progress",
+  "resolved",
+  "abandoned",
+  "needs-allowlist",
+];
+
+/** A gap asked about again: the count goes up, and one that was closed is open again. */
+function reopened(
+  known: GapRecord,
+  gap: { concept?: string; key?: string },
+  day: string,
+): GapRecord {
+  const closed = known.status === "resolved" || known.status === "abandoned";
+  const { attempts: _attempts, ...rest } = known;
+  return {
+    ...(closed ? rest : known),
+    count: known.count + 1,
+    lastSeen: day > known.lastSeen ? day : known.lastSeen,
+    status: closed ? "open" : known.status,
+    ...(known.concept === undefined && gap.concept !== undefined ? { concept: gap.concept } : {}),
+    ...(known.key === undefined && gap.key !== undefined ? { key: gap.key } : {}),
+  };
+}
 
 export class FileStateStore implements StateStore {
   readonly #dir: string;
@@ -153,29 +177,20 @@ export class FileStateStore implements StateStore {
   // --- gaps ---------------------------------------------------------------------------------
 
   async recordGap(
-    gap: { store: string; terms: string[]; concept?: string },
+    gap: { store: string; terms: string[]; concept?: string; key?: string },
     day: string,
   ): Promise<GapRecord> {
     const id = gapId(gap.store, gap.terms);
     return this.#update<GapFile, GapRecord>("gaps", (file) => {
       const known = own(file, id);
       const next: GapRecord = known
-        ? {
-            ...known,
-            count: known.count + 1,
-            lastSeen: day > known.lastSeen ? day : known.lastSeen,
-            // Asked again: a closed gap is open again.
-            status:
-              known.status === "resolved" || known.status === "abandoned" ? "open" : known.status,
-            ...(known.concept === undefined && gap.concept !== undefined
-              ? { concept: gap.concept }
-              : {}),
-          }
+        ? reopened(known, gap, day)
         : {
             id,
             store: gap.store,
             terms: [...gap.terms],
             ...(gap.concept !== undefined ? { concept: gap.concept } : {}),
+            ...(gap.key !== undefined ? { key: gap.key } : {}),
             firstSeen: day,
             lastSeen: day,
             count: 1,
@@ -198,12 +213,26 @@ export class FileStateStore implements StateStore {
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
-  async setGapStatus(id: string, status: GapStatus): Promise<void> {
+  async setGapStatus(
+    id: string,
+    status: GapStatus,
+    extra?: { attempts?: number; host?: string },
+  ): Promise<void> {
     if (!GAP_STATUSES.includes(status)) throw new Error(`Unknown gap status: ${status}`);
     await this.#update<GapFile>("gaps", (file) => {
       const known = own(file, id);
       if (!known) throw new Error(`Unknown gap: ${id}`);
-      file[id] = { ...known, status };
+      const { host: _host, attempts, ...rest } = known;
+      const next: GapRecord = {
+        ...rest,
+        status,
+        ...((extra?.attempts ?? attempts) !== undefined
+          ? { attempts: extra?.attempts ?? attempts }
+          : {}),
+        ...(extra?.host !== undefined ? { host: extra.host } : {}),
+      };
+      check(next, "gap");
+      file[id] = next;
     });
   }
 

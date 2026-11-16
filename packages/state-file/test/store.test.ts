@@ -106,6 +106,34 @@ describe("FileStateStore", () => {
     await expect(state.setGapStatus("gap-unknown", "open")).rejects.toThrow("Unknown gap");
   });
 
+  it("keeps the fact and the research attempts of a gap, and clears them when it is reopened", async () => {
+    const state = new FileStateStore({ dir });
+    const gap = {
+      store: "main",
+      terms: ["bill", "owner"],
+      concept: "billing",
+      key: "billing#owner",
+    };
+    const { id } = await state.recordGap(gap, DAY);
+    await state.setGapStatus(id, "in-progress", { attempts: 2 });
+    expect(await state.listGaps()).toMatchObject([
+      { key: "billing#owner", status: "in-progress", attempts: 2 },
+    ]);
+    // A status without attempts keeps them; a host is only kept with the status that sets it.
+    await state.setGapStatus(id, "needs-allowlist", { host: "wiki.example.org" });
+    expect((await state.listGaps({ status: "needs-allowlist" }))[0]).toMatchObject({
+      attempts: 2,
+      host: "wiki.example.org",
+    });
+    await state.setGapStatus(id, "open");
+    expect((await state.listGaps())[0]?.host).toBeUndefined();
+    await state.setGapStatus(id, "abandoned", { attempts: 3 });
+    const again = await state.recordGap(gap, DAY);
+    expect(again.status).toBe("open");
+    expect(again.attempts).toBeUndefined();
+    expect(again.key).toBe("billing#owner");
+  });
+
   it("stores and finds write-ledger entries", async () => {
     const state = new FileStateStore({ dir });
     const e = {

@@ -1,7 +1,7 @@
 // What every command shares: the process surroundings, exit codes, argument parsing and output.
 
 import { parseArgs } from "node:util";
-import type { Shell } from "@silica/core";
+import type { Researcher, Shell } from "@silica/core";
 import {
   Engine,
   type FoundDeployment,
@@ -15,6 +15,8 @@ export interface Io {
   stderr(text: string): void;
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** A research adapter to use as the configured one; for tests and for embedding. */
+  researcher?: Researcher;
 }
 
 /** Exit codes. */
@@ -82,6 +84,13 @@ Commands:
                                   caller's contributor name. Without a token only a loopback address
                                   is served. Writes as a bot, never asking. Logs go to stderr.
   gaps list [--status <status>]   List recorded knowledge gaps.
+  research run [--limit <n>] [--deadline <ms>]
+                                  Work through the open gaps with the configured research adapter
+                                  (research.adapter in the deployment file; with 'none' there is
+                                  nothing to run). Each finding goes through the same gate as
+                                  'submit': Silica fetches the cited source itself and writes only
+                                  what it supports. A source on a host the store does not allow
+                                  leaves the gap as needs-allowlist, naming the host.
   status                          Show the stores, directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]
                                   Add a store to your registry. With neither flag the store is
@@ -156,6 +165,7 @@ export function positiveInt(text: string | boolean, flag: string): number {
 /** What a command may set on the engine it runs: who is running Silica. */
 export interface EngineSettings {
   shell?: Shell;
+  researcher?: Researcher;
 }
 
 /** Runs `work` with the engine of the deployment found for this command. */

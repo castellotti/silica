@@ -189,8 +189,12 @@ export function renderGaps(gaps: readonly GapRecord[]): string {
     lines.push(
       "",
       `${gap.id}  ${gap.status}  ${gap.store}: ${gap.terms.join(" ") || "(no terms)"}${concept}`,
-      `  asked ${count(gap.count, "time")}, ${gap.firstSeen} to ${gap.lastSeen}`,
+      `  asked ${count(gap.count, "time")}, ${gap.firstSeen} to ${gap.lastSeen}` +
+        (gap.attempts ? `, researched ${count(gap.attempts, "time")}` : ""),
     );
+    if (gap.status === "needs-allowlist" && gap.host) {
+      lines.push(`  needs the host ${gap.host} on the store's allowlist`);
+    }
   }
   return `${lines.join("\n")}\n`;
 }

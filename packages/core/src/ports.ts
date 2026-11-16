@@ -145,7 +145,11 @@ export interface CachedVerdict {
   fact: string;
 }
 
-export type GapStatus = "open" | "in-progress" | "resolved" | "abandoned";
+/**
+ * `needs-allowlist`: research found a source on a host the store does not allow (the gap records
+ * the host); a person decides whether to extend the allowlist.
+ */
+export type GapStatus = "open" | "in-progress" | "resolved" | "abandoned" | "needs-allowlist";
 
 /** A recorded gap. Content-free: normalised terms, dates without time, a count. */
 export interface GapRecord {
@@ -153,10 +157,16 @@ export interface GapRecord {
   store: string;
   terms: string[];
   concept?: string;
+  /** The fact the gap is about, when it is one (a placeholder or a fact that is stale). */
+  key?: string;
   firstSeen: string;
   lastSeen: string;
   count: number;
   status: GapStatus;
+  /** Research runs made on it since it was last opened. */
+  attempts?: number;
+  /** For `needs-allowlist`: the host name of the source that was refused. */
+  host?: string;
 }
 
 /** Counts for one fact. `failed`: the fact was returned with a problem. */
@@ -203,11 +213,16 @@ export interface StateStore {
   ): Promise<void>;
   count(delta: CounterDelta, day: string): Promise<void>;
   recordGap(
-    gap: { store: string; terms: string[]; concept?: string },
+    gap: { store: string; terms: string[]; concept?: string; key?: string },
     day: string,
   ): Promise<GapRecord>;
   listGaps(filter?: { store?: string; status?: GapStatus }): Promise<GapRecord[]>;
-  setGapStatus(id: string, status: GapStatus): Promise<void>;
+  /** `attempts` and `host` replace what the record held; leaving `host` out clears it. */
+  setGapStatus(
+    id: string,
+    status: GapStatus,
+    extra?: { attempts?: number; host?: string },
+  ): Promise<void>;
   getLedger(store: string, key: FactKey, valueHash: string): Promise<LedgerEntry | undefined>;
   putLedger(entry: LedgerEntry): Promise<void>;
 }
@@ -216,10 +231,15 @@ export interface ResearchBrief {
   store: string;
   gapId: string;
   terms: string[];
+  /** The concept (and fact) the answer belongs to, when the gap names one. */
+  concept?: string;
+  key?: string;
   /** Titles of nearby concepts, for orientation. */
   nearby: string[];
   allowedSources: AllowRule[];
   directive: string;
+  /** JSON schema of what the adapter returns: a list of findings. */
+  findingsSchema: object;
 }
 
 export interface Finding {

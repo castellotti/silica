@@ -66,4 +66,12 @@ export {
   withStore,
   writeRegistry,
 } from "./registry.ts";
+export {
+  DEFAULT_RESEARCH_LIMIT,
+  type GapResult,
+  MAX_GAP_ATTEMPTS,
+  MAX_RESEARCH_LIMIT,
+  RESEARCH_GAP_DEADLINE_MS,
+  type ResearchReport,
+} from "./research.ts";
 export type { SubmitOutcome, SubmitReason, SubmitRequest, SubmitResult } from "./submit.ts";

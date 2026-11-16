@@ -81,6 +81,12 @@ export interface LookupDeps {
    */
   listed?: readonly ListedCandidate[];
   /**
+   * Inline research (C.6 step 4): looks into a gap within the time that is left and returns what
+   * the submit gate accepted, as facts. Without it (no researcher, or inline research off) a gap
+   * gets the research directive for the caller. It must not throw; a failure is no facts.
+   */
+  research?: (gap: InlineGap, deadline: Deadline) => Promise<LookupFact[]>;
+  /**
    * Where a repair of a drifted fact goes (see {@link repairDrifted}). Without it the live value
    * is still returned, and the store update is `disabled`.
    */
@@ -88,6 +94,16 @@ export interface LookupDeps {
     /** Credit the caller with a trailer: the store credits and the writer is a bot. */
     credit?: boolean;
   };
+}
+
+/** The gap an inline research is about, as recorded. */
+export interface InlineGap {
+  id: string;
+  terms: string[];
+  concept?: string;
+  key?: string;
+  /** Title of the concept, for the fact research adds. */
+  title?: string;
 }
 
 /** A request the pipeline cannot serve (unknown store, empty query). */
@@ -198,30 +214,48 @@ export async function lookup(
     if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
     results.push(out);
   });
-  const coverage = coverageOf(facts, verdicts);
+  const found = coverageOf(facts, verdicts);
   const day = today(deps.clock);
 
   let research: LookupResult["research"];
+  let researched: LookupFact[] = [];
   const writes: Array<Promise<unknown>> = [];
   const gapFact = facts.find((_, i) => isGap(verdicts[i] as Verdict));
   if (facts.length === 0 || gapFact) {
     // The gap id is a hash of store and terms, so it is known before the gap is recorded. A query
     // of stop words only has no terms to record, but still gets the directive.
     const terms = gapTerms(request.query);
-    if (terms.length > 0) {
-      const gap = { store: storeId, terms, ...(gapFact ? { concept: gapFact.concept } : {}) };
+    const id = gapId(storeId, terms);
+    const gap = {
+      store: storeId,
+      terms,
+      ...(gapFact ? { concept: gapFact.concept, key: gapFact.key } : {}),
+    };
+    if (terms.length > 0 && deps.research && gapFact) {
+      // The gate looks the gap up, so it is recorded before research starts.
+      await deps.state.recordGap(gap, day).catch(() => undefined);
+      researched = await deps.research(
+        { id, terms, concept: gapFact.concept, key: gapFact.key, title: gapFact.title },
+        deadline,
+      );
+    } else if (terms.length > 0) {
       writes.push(deps.state.recordGap(gap, day));
     }
-    research = {
-      needed: true,
-      gapId: gapId(storeId, terms),
-      directive: RESEARCH_DIRECTIVE,
-      submitTool: "silica_submit",
-    };
+    if (researched.length === 0) {
+      research = {
+        needed: true,
+        gapId: id,
+        directive: RESEARCH_DIRECTIVE,
+        submitTool: "silica_submit",
+      };
+    }
   }
+  // The counters describe what the lookup found in the store; a fact research added is not one.
   writes.push(
-    deps.state.count(counts(storeId, [...results, ...gaps], coverage, research !== undefined), day),
+    deps.state.count(counts(storeId, [...results, ...gaps], found, research !== undefined), day),
   );
+  results.push(...researched);
+  const coverage = researched.length > 0 && found === "not-covered" ? "partial" : found;
 
   // State is best effort: a failed write never fails the lookup.
   const settled = Promise.allSettled(writes).then(() => undefined);

@@ -190,6 +190,21 @@ export function parseGitRepo(remote: string): GitRepo | undefined {
 }
 
 /**
+ * The host name a recipe points at (lowercase, no port), for telling a person which host an
+ * allowlist would need. `undefined` for a file, an attested source, or an address that does not
+ * parse.
+ */
+export function sourceHost(recipe: SourceRecipe): string | undefined {
+  let host: string | undefined;
+  if (recipe.kind === "http") host = parseHttpsUrl(recipe.url)?.host;
+  else if (recipe.kind === "git") host = parseGitRepo(recipe.repo)?.host;
+  host = host?.toLowerCase();
+  return host !== undefined && /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(host)
+    ? host
+    : undefined;
+}
+
+/**
  * Repository glob, one pattern per path segment (`owner/*`, `group/sub/*`): `*` matches any run of
  * characters within one segment, and the segment counts must be equal. Case-sensitive.
  */

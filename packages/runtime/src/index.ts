@@ -74,4 +74,13 @@ export {
   RESEARCH_GAP_DEADLINE_MS,
   type ResearchReport,
 } from "./research.ts";
+export {
+  buildPrompt,
+  childEnvironment,
+  claudeArguments,
+  credentialNames,
+  HarnessError,
+  type HarnessOptions,
+  harnessResearcher,
+} from "./research-harness.ts";
 export type { SubmitOutcome, SubmitReason, SubmitRequest, SubmitResult } from "./submit.ts";

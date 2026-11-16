@@ -97,6 +97,23 @@ export type GithubCredentials =
   | { tokenEnv: string }
   | { app: { idEnv: string; keyEnv: string; installationEnv: string } };
 
+/**
+ * How the `harness` research adapter runs an agent harness without a person at it. `claude-code`
+ * is Claude Code's print mode (Silica builds its flags); `command` is any program that reads the
+ * prompt on standard input and prints a JSON answer on standard output.
+ */
+export interface HarnessConfig {
+  kind: "claude-code" | "command";
+  /** The program and its fixed arguments. `claude-code` defaults to `["claude"]`. */
+  command: string[];
+  /** Upper bound on one run; a gap's own deadline can make it shorter. */
+  timeoutMs: number;
+  /** `claude-code` only: `--max-budget-usd`. */
+  maxBudgetUsd?: number;
+  /** `claude-code` only: `--max-turns`. */
+  maxTurns?: number;
+}
+
 /** `silica.config.yaml` for a deployment. */
 export interface DeploymentConfig {
   stores: StoreEntry[];
@@ -111,6 +128,6 @@ export interface DeploymentConfig {
   /** Deployment-wide upper bound on sources. Absent: only the store allowlists apply. */
   egress?: { allow: AllowRule[] };
   credentials: { github?: GithubCredentials };
-  research: { adapter: "none" | "harness" | "chat" };
+  research: { adapter: "none" | "harness" | "chat"; harness?: HarnessConfig };
   deadlineMs: number;
 }

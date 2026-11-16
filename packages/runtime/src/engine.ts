@@ -63,6 +63,7 @@ import { githubAuthFromEnv } from "./github-auth.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
 import { inlineResearch, type ResearchReport, researchGaps } from "./research.ts";
+import { credentialNames, harnessResearcher } from "./research-harness.ts";
 import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
@@ -492,7 +493,16 @@ export class Engine {
     this.#stateDir = options.stateDir;
     this.#shell = options.shell ?? "cli";
     this.#confirm = options.confirm;
-    this.#researcher = options.researcher;
+    const harness = options.config.research.harness;
+    this.#researcher =
+      options.researcher ??
+      (options.config.research.adapter === "harness" && harness !== undefined
+        ? harnessResearcher({
+            harness,
+            withhold: credentialNames(options.config),
+            clock: this.#clock,
+          })
+        : undefined);
     this.#allowLocalRemotes = options.allowLocalRemotes ?? false;
     this.#sleep = options.sleep ?? SYSTEM_SLEEP;
     this.state = new FileStateStore({ dir: options.stateDir });

@@ -17,8 +17,47 @@ research:
 ```
 
 With `none` (the default) there is no research: `silica research run` says so and does nothing, and
-lookups only record gaps. The `harness` and `chat` adapters arrive in later releases; the command
-and the gate described here do not depend on which adapter is used.
+lookups only record gaps. The `harness` adapter is described below; the `chat` adapter arrives in a
+later release. The command and the gate described here do not depend on which adapter is used.
+
+## The `harness` adapter
+
+It runs an agent harness without a person at it, once per gap, and reads findings from what it
+prints:
+
+```yaml
+research:
+  adapter: harness
+  harness:
+    kind: claude-code # claude-code | command
+    command: [claude] # the program and fixed arguments (default for claude-code)
+    timeoutMs: 280000 # per run; a gap's own deadline can make it shorter
+    maxBudgetUsd: 0.5 # claude-code only: --max-budget-usd
+    maxTurns: 12 # claude-code only: --max-turns
+```
+
+- `claude-code` runs Claude Code in print mode: `claude -p --output-format json --json-schema <schema>
+  --no-session-persistence --tools WebFetch,WebSearch --allowedTools WebFetch,WebSearch
+  --permission-mode dontAsk`, with the prompt on standard input. The answer is the result's
+  `structured_output`; an `is_error` result, or one without it, fails the attempt. Claude Code
+  must already be signed in, or have `ANTHROPIC_API_KEY` (or a cloud provider's credentials) in the
+  environment.
+- `command` is any program (for example another harness in its print or JSON mode) that reads the
+  prompt on standard input and prints one JSON object `{ "findings": [...] }` on standard output.
+  Silica adds no arguments.
+
+The prompt is the brief: the directive, the question terms, the fact the answer belongs to, nearby
+topics, the allowed sources and the answer's JSON schema. Whatever the harness prints is checked
+against that schema and refused whole if it does not fit; it then goes through the gate like any
+other finding. The child process:
+
+- starts in a new empty directory, never the store;
+- gets the environment of the process **without** `GITHUB_*`, `GH_*`, `GITLAB_*` and `SILICA_*`
+  variables and without the variables the deployment names for bearer tokens and GitHub credentials,
+  so it holds nothing that could write to a store;
+- is stopped (SIGTERM, then SIGKILL) when its time or the gap's deadline runs out, and when it prints
+  more than 4 MiB. A non-zero exit, output that is not JSON, and a missing command each fail the
+  attempt with a message.
 
 ## What an adapter is given and may return
 

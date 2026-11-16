@@ -272,6 +272,20 @@ describe("deployment config", () => {
     expect(result.ok && result.value.credentials.github).toEqual(github);
   });
 
+  it("reads a harness for research, with defaults", () => {
+    const claude = validateDeploymentConfig({
+      research: { adapter: "harness", harness: { kind: "claude-code", maxBudgetUsd: 0.5 } },
+    });
+    expect(claude.ok && claude.value.research).toEqual({
+      adapter: "harness",
+      harness: { kind: "claude-code", command: ["claude"], timeoutMs: 280_000, maxBudgetUsd: 0.5 },
+    });
+    const other = validateDeploymentConfig({
+      research: { adapter: "harness", harness: { kind: "command", command: ["pi", "--json"] } },
+    });
+    expect(other.ok && other.value.research.harness?.command).toEqual(["pi", "--json"]);
+  });
+
   it("accepts plain branch names", () => {
     for (const branch of ["main", "release/1.0", "team-x_fix+2"]) {
       const result = validateDeploymentConfig({ stores: [{ id: "a", path: "/x", branch }] });
@@ -340,6 +354,24 @@ describe("deployment config", () => {
     [{ credentials: { github: { tokenEnv: "A", app: {} } } }, "credentials.github", "exactly one"],
     [{ credentials: { github: { token: "ghp_x" } } }, "credentials.github.token", "unknown key"],
     [{ research: { adapter: "gpt" } }, "research.adapter", "must be one of"],
+    [{ research: { adapter: "harness" } }, "research.harness", "required when adapter is harness"],
+    [{ research: { harness: { kind: "command" } } }, "research.harness.command", "required"],
+    [{ research: { harness: { kind: "tool" } } }, "research.harness.kind", "must be one of"],
+    [
+      { research: { harness: { kind: "command", command: ["x"], maxTurns: 3 } } },
+      "research.harness",
+      "only to kind claude-code",
+    ],
+    [
+      { research: { harness: { kind: "claude-code", maxBudgetUsd: 0 } } },
+      "research.harness.maxBudgetUsd",
+      "above 0",
+    ],
+    [
+      { research: { harness: { kind: "claude-code", command: [""] } } },
+      "research.harness.command[0]",
+      "must not be empty",
+    ],
     [{ deadlineMs: 10 }, "deadlineMs", "at least 1000"],
     [{ egress: { allow: [{ kind: "ftp" }] } }, "egress.allow[0].kind", "must be one of"],
     // Misspelled security keys fail closed instead of meaning "no bound" / "ignored".

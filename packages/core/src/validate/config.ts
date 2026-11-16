@@ -11,6 +11,7 @@ import {
   type DirectoryEntry,
   GATES,
   type GithubCredentials,
+  type HarnessConfig,
   type StoreConfig,
   type StoreEntry,
   WRITE_MODES,
@@ -21,6 +22,7 @@ import {
   type Ctx,
   duration,
   enumOf,
+  hasControlChar,
   intIn,
   join,
   knownKeys,
@@ -296,6 +298,49 @@ function checkGithubCredentials(ctx: Ctx, v: unknown, path: string): GithubCrede
   return { app: { idEnv, keyEnv, installationEnv } };
 }
 
+function checkHarness(ctx: Ctx, v: unknown, path: string): HarnessConfig | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  strictKeys(ctx, o, path, ["kind", "command", "timeoutMs", "maxBudgetUsd", "maxTurns"]);
+  const kind = req(ctx, o, "kind", path, enumOf(["claude-code", "command"]));
+  const command = opt(
+    ctx,
+    o,
+    "command",
+    path,
+    listOf(program),
+    kind === "claude-code" ? ["claude"] : [],
+  );
+  const timeoutMs = opt(ctx, o, "timeoutMs", path, intIn({ min: 1_000, max: 3_600_000 }), 280_000);
+  const maxBudgetUsd = opt(ctx, o, "maxBudgetUsd", path, positiveNumber);
+  const maxTurns = opt(ctx, o, "maxTurns", path, intIn({ min: 1, max: 1_000 }));
+  if (kind === undefined) return undefined;
+  if (command.value.length === 0)
+    return ctx.error(join(path, "command"), "is required for kind command");
+  if (kind === "command" && (maxBudgetUsd.value !== undefined || maxTurns.value !== undefined)) {
+    return ctx.error(path, "maxBudgetUsd and maxTurns apply only to kind claude-code");
+  }
+  const out: HarnessConfig = { kind, command: command.value, timeoutMs: timeoutMs.value };
+  if (maxBudgetUsd.value !== undefined) out.maxBudgetUsd = maxBudgetUsd.value;
+  if (maxTurns.value !== undefined) out.maxTurns = maxTurns.value;
+  return out;
+}
+
+/** One word of a command line: not empty, no control characters. */
+function program(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = str(ctx, v, path);
+  if (s === undefined) return undefined;
+  if (hasControlChar(s)) return ctx.error(path, "must not contain control characters");
+  return s;
+}
+
+function positiveNumber(ctx: Ctx, v: unknown, path: string): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 1_000) {
+    return ctx.error(path, "must be a number above 0 and at most 1000");
+  }
+  return v;
+}
+
 function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentConfig | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
@@ -351,10 +396,15 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   const ro = section(ctx, o.research, rp);
   let research: DeploymentConfig["research"] | undefined;
   if (ro) {
-    strictKeys(ctx, ro, rp, ["adapter"]);
+    strictKeys(ctx, ro, rp, ["adapter", "harness"]);
     research = {
       adapter: opt(ctx, ro, "adapter", rp, enumOf(["none", "harness", "chat"]), "none").value,
     };
+    const harness = opt(ctx, ro, "harness", rp, checkHarness);
+    if (harness.value !== undefined) research.harness = harness.value;
+    if (research.adapter === "harness" && ro.harness === undefined) {
+      ctx.error(join(rp, "harness"), "is required when adapter is harness");
+    }
   }
 
   const deadlineMs = opt(

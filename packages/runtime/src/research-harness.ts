@@ -26,7 +26,16 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 /** From a polite stop to a kill. */
 const KILL_AFTER_MS = 2_000;
 /** Variables that never reach the child, whatever the deployment names. */
-const WITHHELD_PREFIXES = ["GITHUB_", "GH_", "GITLAB_", "SILICA_"];
+const WITHHELD_PREFIXES = [
+  "GITHUB_",
+  "GH_",
+  "GITLAB_",
+  "SILICA_",
+  "AWS_",
+  "NPM_",
+  "GIT_ASKPASS",
+  "SSH_AUTH_SOCK",
+];
 /** Claude Code tools the research run may use: the web, nothing that writes or runs a command. */
 const CLAUDE_TOOLS = "WebFetch,WebSearch";
 
@@ -139,7 +148,18 @@ function run(
       env: options.env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      // Its own process group, so a stop reaches what the harness started too.
+      detached: process.platform !== "win32",
     });
+    const signalTree = (signal: NodeJS.Signals) => {
+      try {
+        if (process.platform !== "win32" && child.pid !== undefined)
+          process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch {
+        // already gone
+      }
+    };
     let stdout = "";
     let stderr = "";
     let size = 0;
@@ -147,8 +167,8 @@ function run(
     let killer: NodeJS.Timeout | undefined;
     const stop = (why: HarnessError) => {
       failure ??= why;
-      child.kill("SIGTERM");
-      killer ??= setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+      signalTree("SIGTERM");
+      killer ??= setTimeout(() => signalTree("SIGKILL"), KILL_AFTER_MS);
     };
     const timer = setTimeout(
       () => stop(new HarnessError("The harness ran out of time and was stopped.")),
@@ -157,7 +177,7 @@ function run(
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
-      size += chunk.length;
+      size += Buffer.byteLength(chunk);
       if (size > MAX_OUTPUT_BYTES) stop(new HarnessError("The harness printed too much."));
       else stdout += chunk;
     });
@@ -181,16 +201,25 @@ function run(
       clearTimeout(killer);
       if (failure) reject(failure);
       else if (code !== 0) {
-        const line = stderr.trim().split("\n")[0] ?? "";
+        const line = tidy(stderr.trim().split("\n")[0] ?? "");
         reject(
           new HarnessError(
-            `The harness exited with ${code === null ? `signal ${signal}` : `code ${code}`}${line ? `: ${line.slice(0, 200)}` : "."}`,
+            `The harness exited with ${code === null ? `signal ${signal}` : `code ${code}`}${line ? `: ${line}` : "."}`,
           ),
         );
       } else resolve({ stdout, stderr });
     });
     child.stdin.end(stdin);
   });
+}
+
+/** Untrusted text for an error message: one short line, no control characters. */
+function tidy(text: string): string {
+  const clean = Array.from(text.slice(0, 400), (ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : ch;
+  });
+  return clean.join("").trim().slice(0, 200);
 }
 
 function parseJson(text: string, what: string): unknown {
@@ -209,7 +238,7 @@ function claudeAnswer(stdout: string): unknown {
   }
   const r = result as Record<string, unknown>;
   if (r.is_error === true) {
-    const why = typeof r.result === "string" ? r.result.slice(0, 200) : "no reason given";
+    const why = typeof r.result === "string" ? tidy(r.result) : "no reason given";
     throw new HarnessError(`The harness reported an error: ${why}`);
   }
   if (r.structured_output === undefined) {

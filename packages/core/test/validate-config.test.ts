@@ -355,7 +355,11 @@ describe("deployment config", () => {
     [{ credentials: { github: { token: "ghp_x" } } }, "credentials.github.token", "unknown key"],
     [{ research: { adapter: "gpt" } }, "research.adapter", "must be one of"],
     [{ research: { adapter: "harness" } }, "research.harness", "required when adapter is harness"],
-    [{ research: { harness: { kind: "command" } } }, "research.harness.command", "required"],
+    [
+      { research: { harness: { kind: "command" } } },
+      "research.harness.command",
+      "must name a program",
+    ],
     [{ research: { harness: { kind: "tool" } } }, "research.harness.kind", "must be one of"],
     [
       { research: { harness: { kind: "command", command: ["x"], maxTurns: 3 } } },

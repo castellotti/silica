@@ -315,8 +315,7 @@ function checkHarness(ctx: Ctx, v: unknown, path: string): HarnessConfig | undef
   const maxBudgetUsd = opt(ctx, o, "maxBudgetUsd", path, positiveNumber);
   const maxTurns = opt(ctx, o, "maxTurns", path, intIn({ min: 1, max: 1_000 }));
   if (kind === undefined) return undefined;
-  if (command.value.length === 0)
-    return ctx.error(join(path, "command"), "is required for kind command");
+  if (command.value.length === 0) return ctx.error(join(path, "command"), "must name a program");
   if (kind === "command" && (maxBudgetUsd.value !== undefined || maxTurns.value !== undefined)) {
     return ctx.error(path, "maxBudgetUsd and maxTurns apply only to kind claude-code");
   }

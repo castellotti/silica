@@ -1,6 +1,6 @@
 // What `silica_status` says: the stores and how they are doing, in counts, never in local paths.
 
-import { oneLine as collapse, shortRev } from "@silica/core";
+import { shortRev } from "@silica/core";
 import type { Engine } from "@silica/runtime";
 import { oneLine } from "./redact.ts";
 

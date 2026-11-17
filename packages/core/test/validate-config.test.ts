@@ -249,6 +249,24 @@ describe("deployment config", () => {
     });
   });
 
+  it("reads the OAuth resource-server block", () => {
+    const r = validateDeploymentConfig({
+      server: {
+        oauth: {
+          issuer: "https://idp.example.com/realm",
+          resource: "https://s.example.com/mcp",
+          scopes: ["silica:use"],
+        },
+      },
+    });
+    expect(r.ok && r.value.server.oauth).toEqual({
+      issuer: "https://idp.example.com/realm",
+      resource: "https://s.example.com/mcp",
+      scopes: ["silica:use"],
+      labelClaim: "sub",
+    });
+  });
+
   it("applies defaults", () => {
     expect(validateDeploymentConfig({})).toEqual({
       ok: true,
@@ -369,6 +387,33 @@ describe("deployment config", () => {
     ],
     [{ directories: [{ branch: "main" }] }, "directories[0].remote", "is required"],
     [{ server: { port: 70000 } }, "server.port", "at most 65535"],
+    [
+      {
+        server: {
+          oauth: { issuer: "http://idp.example.com", resource: "https://s.example.com/mcp" },
+        },
+      },
+      "server.oauth.issuer",
+      "https URL",
+    ],
+    [
+      { server: { oauth: { issuer: "https://idp.example.com" } } },
+      "server.oauth.resource",
+      "is required",
+    ],
+    [
+      {
+        server: {
+          oauth: {
+            issuer: "https://i.example.com",
+            resource: "https://s.example.com/mcp",
+            secret: "x",
+          },
+        },
+      },
+      "server.oauth.secret",
+      "unknown",
+    ],
     [
       { server: { tokens: [{ label: "x", token: "s3cret" }] } },
       "server.tokens[0].token",

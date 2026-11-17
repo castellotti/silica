@@ -1,9 +1,15 @@
 {
   "name": "@silica/store-obsidian",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Silica store adapter for Obsidian-style vaults.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/castellotti/silica.git",
+    "directory": "packages/store-obsidian"
+  },
+  "homepage": "https://github.com/castellotti/silica#readme",
+  "bugs": "https://github.com/castellotti/silica/issues",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -21,7 +27,11 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.0.0",
-    "@silica/store-okf": "0.0.0"
+    "@silica/core": "0.1.0",
+    "@silica/store-okf": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

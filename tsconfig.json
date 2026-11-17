@@ -10,6 +10,7 @@
     "packages/*/test",
     "packages/*/scripts",
     "scripts",
+    "bench",
     "vitest.config.ts"
   ]
 }

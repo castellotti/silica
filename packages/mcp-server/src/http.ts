@@ -15,6 +15,7 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Engine } from "@silica/runtime";
 import type { Logger } from "./log.ts";
+import { createOAuthVerifier, type OAuthConfig, type OAuthOptions } from "./oauth.ts";
 import { createSilicaServer, type SilicaServerOptions } from "./server.ts";
 
 /** A caller's token and the label it stands for. */
@@ -39,6 +40,10 @@ export interface HttpOptions extends Omit<SilicaServerOptions, "contributor" | "
   port: number;
   /** Who may call. None: only a loopback address may be served, and no caller is labelled. */
   tokens?: readonly Token[];
+  /** OAuth 2.1 resource-server mode: bearer JWTs from an external issuer, besides `tokens`. */
+  oauth?: OAuthConfig;
+  /** How the OAuth keys are fetched; tests replace them. */
+  oauthOptions?: OAuthOptions;
   /** Hostnames (no scheme or port) a browser `Origin` may name, besides localhost. */
   allowedOrigins?: readonly string[];
   /** Most bytes of a request body (default 1 MiB). */
@@ -72,6 +77,33 @@ export function tokenMatcher(tokens: readonly Token[]): (presented: string) => s
     for (const k of known) if (timingSafeEqual(wanted, k.digest)) found ??= k.label;
     return found;
   };
+}
+
+/** A 401 (or 403 for a missing scope) with the `WWW-Authenticate` challenge of RFC 6750 and RFC 9728. */
+function challenge(
+  res: ServerResponse,
+  oauth: { metadataUrl: string; scope: string | undefined } | undefined,
+  failure: "invalid_token" | "insufficient_scope" | undefined,
+  scope: string | undefined,
+): void {
+  const params = ['realm="silica"'];
+  if (failure !== undefined) params.push(`error="${failure}"`);
+  if (oauth !== undefined) {
+    const wanted = scope ?? oauth.scope;
+    if (wanted !== undefined) params.push(`scope="${wanted}"`);
+    params.push(`resource_metadata="${oauth.metadataUrl}"`);
+  }
+  const insufficient = failure === "insufficient_scope";
+  reply(
+    res,
+    insufficient ? 403 : 401,
+    {
+      error: insufficient
+        ? "The token lacks a scope this service needs."
+        : "A valid bearer token is required.",
+    },
+    { "www-authenticate": `Bearer ${params.join(", ")}` },
+  );
 }
 
 function reply(
@@ -120,10 +152,15 @@ function headersOf(req: IncomingMessage): Headers {
  */
 export async function startSilicaHttp(engine: Engine, options: HttpOptions): Promise<HttpService> {
   const tokens = options.tokens ?? [];
-  if (tokens.length === 0 && !isLoopback(options.bind)) {
+  const oauth =
+    options.oauth !== undefined
+      ? createOAuthVerifier(options.oauth, options.oauthOptions)
+      : undefined;
+  const authenticated = tokens.length > 0 || oauth !== undefined;
+  if (!authenticated && !isLoopback(options.bind)) {
     throw new HttpConfigError(
       `Refusing to listen on ${options.bind} without a token: anyone who can reach it could use it. ` +
-        "Configure server.tokens, or bind to a loopback address.",
+        "Configure server.tokens or server.oauth, or bind to a loopback address.",
     );
   }
   for (const t of tokens) {
@@ -139,6 +176,7 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
   const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const maxConcurrent = options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
   const match = tokenMatcher(tokens);
+  const staticLabels = new Set(tokens.map((t) => t.label));
   const loopback = isLoopback(options.bind);
   const origins = [...localhostAllowedOrigins(), ...(options.allowedOrigins ?? [])];
   const log = options.log;
@@ -180,7 +218,7 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
   const allowedHosts = [...localhostAllowedHostnames(), options.bind.replace(/^\[|\]$/g, "")];
   let active = 0;
 
-  async function mcp(req: IncomingMessage, res: ServerResponse, label: string | undefined) {
+  async function mcp(req: IncomingMessage, res: ServerResponse) {
     if (active >= maxConcurrent) {
       return reply(
         res,
@@ -202,6 +240,39 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
         (loopback ? hostHeaderValidationResponse(probe, allowedHosts) : undefined) ??
         originValidationResponse(probe, origins);
       if (rejected !== undefined) return await send(res, rejected);
+      let label: string | undefined;
+      if (authenticated) {
+        const header = req.headers.authorization;
+        const presented = /^Bearer\s+(\S+)$/i.exec(header ?? "")?.[1];
+        label = presented !== undefined ? match(presented) : undefined;
+        if (label === undefined) {
+          let failure: "invalid_token" | "insufficient_scope" | undefined;
+          let scope: string | undefined;
+          if (oauth !== undefined && presented !== undefined) {
+            const result = await oauth.verify(presented);
+            if (result.ok) {
+              // A person's label never doubles as a static token's: that would credit them as it.
+              // An unlabelled caller is "" here, so it is told apart from "not authenticated".
+              label = staticLabels.has(result.label ?? "") ? `oauth-${result.label}` : result.label;
+              label ??= "";
+            } else if (result.reason === "unavailable") {
+              return reply(
+                res,
+                503,
+                { error: "The sign-in service could not be reached; try again shortly." },
+                { "retry-after": "10" },
+              );
+            } else {
+              failure = result.reason;
+              if (result.reason === "insufficient_scope") scope = result.scope;
+            }
+          } else if (header !== undefined) {
+            failure = "invalid_token";
+          }
+          if (label === undefined) return challenge(res, oauth, failure, scope);
+        }
+      }
+      if (label === "") label = undefined;
       let body: Buffer | undefined;
       if (req.method === "POST") {
         try {
@@ -252,7 +323,14 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
   const server: Server = createServer((req, res) => {
     const started = Date.now();
     const path = (req.url ?? "/").split("?")[0];
-    const route = path === "/mcp" ? "/mcp" : path === "/healthz" ? "/healthz" : "other";
+    const route =
+      path === "/mcp"
+        ? "/mcp"
+        : path === "/healthz"
+          ? "/healthz"
+          : oauth?.metadataPaths.includes(path as string)
+            ? "/metadata"
+            : "other";
     res.on("close", () =>
       log?.({
         event: "http",
@@ -268,23 +346,17 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
         }
         return reply(res, 200, { ok: true });
       }
-      if (route !== "/mcp") return reply(res, 404, { error: "Not found." });
-      let label: string | undefined;
-      if (tokens.length > 0) {
-        const given = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "");
-        label = given?.[1] !== undefined ? match(given[1]) : undefined;
-        if (label === undefined) {
-          return reply(
-            res,
-            401,
-            { error: "A valid bearer token is required." },
-            {
-              "www-authenticate": 'Bearer realm="silica"',
-            },
-          );
+      if (route === "/metadata" && oauth !== undefined) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          return reply(res, 405, { error: "Method not allowed." }, { allow: "GET, HEAD" });
         }
+        return reply(res, 200, oauth.metadata, {
+          "cache-control": "public, max-age=300",
+          "access-control-allow-origin": "*",
+        });
       }
-      await mcp(req, res, label);
+      if (route !== "/mcp") return reply(res, 404, { error: "Not found." });
+      await mcp(req, res);
     })().catch(() => {
       if (!res.headersSent) reply(res, 500, { error: "The service could not answer." });
       else res.destroy();

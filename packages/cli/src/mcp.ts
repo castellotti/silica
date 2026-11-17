@@ -122,6 +122,7 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
           bind: typeof values.bind === "string" ? values.bind : server.bind,
           port: port ?? server.port,
           tokens,
+          ...(server.oauth !== undefined ? { oauth: server.oauth } : {}),
           ...maxOutput,
           deadlineMs: deadline ?? engine.config.deadlineMs,
           ...(maxBody !== undefined ? { maxBodyBytes: maxBody } : {}),
@@ -133,7 +134,7 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
         });
         io.stderr(
           `silica mcp: serving ${service.url}` +
-            `${tokens.length === 0 ? " (no token: loopback only)" : ""}\n`,
+            `${tokens.length === 0 && server.oauth === undefined ? " (no token: loopback only)" : ""}\n`,
         );
         await new Promise<void>((resolve) => {
           if (signal.aborted) resolve();

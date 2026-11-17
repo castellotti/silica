@@ -88,6 +88,38 @@ claude mcp add --transport http silica https://silica.example.com/mcp \
 - A token is never written to a log, the state volume or a store. A caller's label is written to a
   store only where the store credits contributors.
 
+## Per-user sign-in (OAuth 2.1, optional)
+
+For a service shared by people rather than teams, Silica can act as an OAuth 2.1 **resource
+server** ([MCP authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization)).
+It checks access tokens from an identity provider you already run (Keycloak, Entra ID, Auth0 and the
+like); it never issues a token, has no login page and holds no secret.
+
+```yaml
+server:
+  oauth:
+    issuer: https://idp.example.com/realms/team # the `iss` of your tokens
+    resource: https://silica.example.com/mcp # this service's public URL: the required `aud`
+    scopes: [silica:use] # optional: scopes a token must carry
+    # jwksUri: https://idp.example.com/keys       # optional: default is found from the issuer's metadata
+    # labelClaim: preferred_username              # optional: default `sub`
+```
+
+- The identity provider must put `resource` in the token's audience (RFC 8707 resource indicators).
+  A token for another audience, from another issuer, expired, unsigned or signed with a symmetric
+  key is refused with `401` and a `WWW-Authenticate: Bearer error="invalid_token"` challenge. A token
+  without a required scope gets `403` and `error="insufficient_scope"`.
+- A request with no token gets `401` and a challenge carrying `resource_metadata`, which points to
+  `/.well-known/oauth-protected-resource/mcp` (RFC 9728). A client reads the issuer from it.
+- The token's `sub` (or `labelClaim`) becomes the caller's label, reduced to letters, digits, `.`,
+  `_` and `-`; a value that had to be changed gets a short hash appended so two people never share a
+  label, and a label equal to a static token's is prefixed `oauth-`. A token needs `sub` and `exp`,
+  and a `typ` of `at+jwt` or none (an ID token is refused). As with static tokens, it reaches a store only where the store credits contributors.
+- `server.tokens` keep working beside `oauth`, for CI and scripts that cannot sign in. Put TLS in
+  front; the `resource` URL is the public one, not the address Silica binds.
+- Keys are cached and refreshed by the issuer's rotation; if the issuer cannot be reached, callers
+  get `503` (not a sign-in challenge) and the issuer is asked again after ten seconds.
+
 ## Writing back to a store
 
 A service writes as a bot and never asks for confirmation, since nobody is there to ask. What it

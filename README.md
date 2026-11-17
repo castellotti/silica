@@ -10,12 +10,35 @@ store together with its source, as a reviewable change.
 
 ## Status
 
-**Pre-alpha.** Nothing here is usable yet. The repository contains the core library (fact model,
-extractors, verifier, read-only lookup pipeline), a reader for Open Knowledge Format stores, source
-fetchers for local files, git repositories over HTTPS and web pages, a JSON-file state store, and
-a runtime that assembles them from configuration, and a `silica` command-line tool. There is no
-server yet, and nothing writes to a store. Interfaces, file formats and package names will change
-without notice.
+**Version 0.1.0: the first release.** The core library (fact model, extractors, verifier, lookup
+pipeline), readers for OKF stores and Obsidian vaults, fetchers for local files, git over https and
+web pages, writers for GitHub and GitLab, the `silica` command, an MCP server (stdio and HTTP, with
+optional OAuth 2.1 sign-in), a Claude Code plugin and a Pi extension all work. It has not been
+run against real identity providers or a live GitLab, and the benchmark of what its checks catch
+is small and synthetic: read [docs/limitations.md](docs/limitations.md) before relying on it.
+Interfaces and file formats may still change before 1.0.
+
+## Install
+
+```sh
+npm install --global @silica/cli
+silica --version
+```
+
+Needs Node.js 26 or later and `git`. Ten minutes to a checked fact: [docs/quickstart.md](docs/quickstart.md).
+
+## Documentation
+
+|                                                                                                                                                 |                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| [Quick start](docs/quickstart.md)                                                                                                               | install, make a store, check a fact                           |
+| [Store author guide](docs/authoring.md)                                                                                                         | the fact model, `x-silica`, the store's policy                |
+| [Integration guide](docs/integration.md)                                                                                                        | checks behind a store you already have; `StoreAdapter`        |
+| [What a check establishes](docs/limitations.md)                                                                                                 | each level, and the benchmark with its method and sample size |
+| [Security and privacy](docs/security.md)                                                                                                        | what is fetched, written and kept                             |
+| [MCP server](docs/mcp.md), [Claude Code](docs/claude-code.md), [Pi](docs/pi.md)                                                                 | use it from an agent                                          |
+| [Deployment](docs/deployment.md)                                                                                                                | the network service, tokens and OAuth sign-in                 |
+| [Review](docs/review.md), [GitHub](docs/github-writer.md), [GitLab](docs/gitlab.md), [Obsidian](docs/obsidian.md), [Research](docs/research.md) | the rest                                                      |
 
 ## Goals
 

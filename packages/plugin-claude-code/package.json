@@ -1,6 +1,6 @@
 {
   "name": "@silica/plugin-claude-code",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "The Silica plugin for Claude Code: the MCP server, the CLI and a skill, built into one directory.",
   "license": "Apache-2.0",
@@ -13,6 +13,6 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
-    "@silica/cli": "0.0.0"
+    "@silica/cli": "0.1.0"
   }
 }

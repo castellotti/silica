@@ -1,6 +1,6 @@
 # Contributing to Silica
 
-Thank you for your interest. Silica is pre-alpha, so expect interfaces to change.
+Thank you for your interest. Silica is at version 0.1, so expect interfaces to change.
 
 ## Setup
 
@@ -27,21 +27,28 @@ Dependencies between packages point one way: integrations depend on adapters, ad
 `@silica/core`, and `@silica/core` depends on nothing and performs no I/O of its own. Its build configuration has no
 Node.js types, so an accidental `node:*` import or Node global in core fails `npm run typecheck`.
 
-All packages are marked `private` while the project is pre-alpha; nothing is published yet.
+Eleven packages are published to npm under `@silica/` (all but the Claude Code plugin and the Pi
+extension, which are `private`). They share one version. A release is made by the `release`
+workflow, started by hand: it runs the checks, packs every package, installs the tarballs into an
+empty project with an empty npm cache and runs the quick start, and only then, after approval of
+the `npm-release` environment, publishes with provenance. `npm run pack:test` does the pack and
+clean-install test locally and publishes nothing.
 
 ## Scripts
 
-| Script                          | What it does                                                    |
-| ------------------------------- | --------------------------------------------------------------- |
-| `npm run check`                 | Lint, typecheck and test. **This is the merge gate.**           |
-| `npm run lint`                  | Biome lint and format check.                                    |
-| `npm run format`                | Apply Biome formatting and safe fixes.                          |
-| `npm run typecheck`             | Type-check every package, including tests, without emitting.    |
-| `npm test`                      | Run the Vitest suite once (`npm run test:watch` to watch).      |
-| `npm run build`                 | Compile packages to `dist/` with TypeScript project references. |
-| `npm run clean`                 | Remove build output.                                            |
-| `npm run bundle -w @silica/cli` | Bundle the CLI into one file, `packages/cli/dist/silica.mjs`.   |
-| `npm run hooks:install`         | Opt in to a git pre-push hook that runs `npm run check`.        |
+| Script                          | What it does                                                     |
+| ------------------------------- | ---------------------------------------------------------------- |
+| `npm run check`                 | Lint, typecheck and test. **This is the merge gate.**            |
+| `npm run lint`                  | Biome lint and format check.                                     |
+| `npm run format`                | Apply Biome formatting and safe fixes.                           |
+| `npm run typecheck`             | Type-check every package, including tests, without emitting.     |
+| `npm test`                      | Run the Vitest suite once (`npm run test:watch` to watch).       |
+| `npm run build`                 | Compile packages to `dist/` with TypeScript project references.  |
+| `npm run clean`                 | Remove build output.                                             |
+| `npm run bundle -w @silica/cli` | Bundle the CLI into one file, `packages/cli/dist/silica.mjs`.    |
+| `npm run hooks:install`         | Opt in to a git pre-push hook that runs `npm run check`.         |
+| `npm run bench`                 | Score the verification benchmark; writes `bench/RESULTS.md`.     |
+| `npm run pack:test`             | Pack every package and run the quick start from a clean install. |
 
 Remove the hook with `npm run hooks:install -- --remove`. The hook checks your working tree as it
 is, including uncommitted changes.

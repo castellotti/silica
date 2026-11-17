@@ -20,7 +20,7 @@ import {
   type PinTermCheck,
   type SourceRecipe,
 } from "@silica/core";
-import { ChangeError, type OkfStore } from "@silica/store-okf";
+import { type BundleStore, ChangeError } from "@silica/store-okf";
 import { mapLimited } from "./map-limited.ts";
 
 /** What `pin` was asked to do. */
@@ -85,7 +85,7 @@ export interface PinContext {
   root: string;
   /** A managed clone: refreshed from its remote, so not a place to write. */
   managed: boolean;
-  okf: OkfStore;
+  okf: BundleStore;
   store: LookupStore;
   egress: readonly AllowRule[] | undefined;
   clock: Clock;

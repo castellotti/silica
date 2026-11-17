@@ -31,8 +31,9 @@ without notice.
 - **Zero cost by default.** Everything works with free forge features and locally run commands.
   Hosted CI and paid plan features are optional.
 
-Integrations: an MCP server (local or networked, `docs/mcp.md`) and a Claude Code plugin
-(`docs/claude-code.md`); more plugins for agent harnesses are planned.
+Integrations: an MCP server (local or networked, `docs/mcp.md`), a Claude Code plugin
+(`docs/claude-code.md`) and a Pi extension (`docs/pi.md`); more plugins for agent harnesses are planned.
+A store is an OKF bundle or, optionally, an Obsidian vault (`docs/obsidian.md`).
 
 ## Command line
 

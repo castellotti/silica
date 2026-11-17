@@ -45,7 +45,13 @@ import {
   type Resolver,
 } from "@silica/fetchers";
 import { FileStateStore } from "@silica/state-file";
-import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
+import {
+  type BundleStore,
+  type DirectoryListing,
+  OkfStore,
+  parseYaml,
+  type StoreCheck,
+} from "@silica/store-okf";
 import {
   bundlePrefix,
   defaultBranch,
@@ -67,6 +73,7 @@ import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pi
 import { inlineResearch, type ResearchReport, researchGaps } from "./research.ts";
 import { chatResearcher } from "./research-chat.ts";
 import { credentialNames, harnessResearcher } from "./research-harness.ts";
+import { FormatStore } from "./store-format.ts";
 import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
@@ -281,7 +288,7 @@ function yamlForExtract(text: string): unknown {
 }
 
 class StoreRuntime {
-  readonly adapter: OkfStore;
+  readonly adapter: BundleStore;
   readonly status: StoreStatus;
   readonly #entry: StoreEntry;
   readonly #build: (config: StoreConfig, root: string) => LookupStore["fetchers"];
@@ -301,7 +308,7 @@ class StoreRuntime {
     this.#entry = entry;
     this.#build = build;
     this.#clone = { httpsOnly: origin?.httpsOnly ?? false };
-    this.adapter = new OkfStore({ id: entry.id, root });
+    this.adapter = new FormatStore({ id: entry.id, root });
     this.status = {
       id: entry.id,
       root,

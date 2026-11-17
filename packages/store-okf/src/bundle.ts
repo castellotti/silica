@@ -234,11 +234,11 @@ function collectListings(concepts: readonly Concept[], issues: IssueList): Direc
   return out;
 }
 
-function compare(a: string, b: string): number {
+export function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function defaultConfig(): StoreConfig {
+export function defaultConfig(): StoreConfig {
   const defaults = validateStoreConfig(null);
   if (!defaults.ok) throw new Error("default store config is invalid");
   return defaults.value;
@@ -258,7 +258,7 @@ function excludeOf(text: string | undefined): string[] {
 }
 
 /** The validated store config; the defaults when it is missing or invalid. */
-function readConfig(text: string | undefined, issues: IssueList): StoreConfig {
+export function readConfig(text: string | undefined, issues: IssueList): StoreConfig {
   if (text === undefined) return defaultConfig();
   const parsed = parseYaml(text);
   if (!parsed.ok) {
@@ -337,7 +337,7 @@ async function walk(
  * device. Undefined (and an issue) when it cannot be read; with `optional`, a missing file is not
  * an issue.
  */
-async function readBytes(
+export async function readBytes(
   root: string,
   file: string,
   limits: BundleLimits,
@@ -372,7 +372,7 @@ async function readBytes(
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-function decode(entry: SnapshotFile, issues: IssueList): string | undefined {
+export function decode(entry: SnapshotFile, issues: IssueList): string | undefined {
   try {
     return UTF8.decode(entry.bytes);
   } catch {

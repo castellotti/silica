@@ -4,8 +4,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type GapStatus, validateGenerateConfig } from "@silica/core";
-import type { Engine } from "@silica/runtime";
-import { OkfStore, parseYaml } from "@silica/store-okf";
+import { type Engine, FormatStore } from "@silica/runtime";
+import { parseYaml } from "@silica/store-okf";
 import {
   EXIT,
   helped,
@@ -139,7 +139,7 @@ async function checkStore(args: readonly string[], io: Io): Promise<number> {
       throw new UsageError("Give a directory or --config, not both.");
     const root = resolve(io.cwd, positionals[0]);
     if (!(await isDirectory(root))) throw new Error(`${root} is not a directory.`);
-    const store = new OkfStore({ id: "main", root });
+    const store = new FormatStore({ id: "main", root });
     check = { store: root, ...(await store.check()) };
   } else {
     check = await withEngine(values, io, (engine) => engine.check(storeOf(values)));

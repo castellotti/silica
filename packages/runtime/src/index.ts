@@ -84,4 +84,5 @@ export {
   type HarnessOptions,
   harnessResearcher,
 } from "./research-harness.ts";
+export { detectFormat, FormatStore, type StoreFormat } from "./store-format.ts";
 export type { SubmitOutcome, SubmitReason, SubmitRequest, SubmitResult } from "./submit.ts";

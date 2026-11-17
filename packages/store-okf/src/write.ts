@@ -238,7 +238,7 @@ function stamp(
  * such when the field holds one (or is new) and the text is their canonical form; a string stays
  * a string.
  */
-function fieldValue(value: string, existing: unknown): unknown {
+export function fieldValue(value: string, existing: unknown): unknown {
   if (typeof existing === "string") return value;
   try {
     const parsed: unknown = JSON.parse(value);

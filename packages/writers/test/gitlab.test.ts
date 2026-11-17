@@ -6,6 +6,7 @@ import { gitlabWriter, parseGitlabRemote } from "../src/index.ts";
 
 interface Mr {
   source_branch: string;
+  target_branch?: string;
   web_url: string;
   iid: number;
   title: string;
@@ -34,6 +35,7 @@ class MockGitlab {
     actions: Array<{ action: string; path: string; text: string }>;
   }> = [];
   merged: unknown[] = [];
+  pipeline = true;
 
   async start(): Promise<void> {
     this.server = createServer(async (req, res) => {
@@ -93,7 +95,11 @@ class MockGitlab {
         const source = url.searchParams.get("source_branch");
         return send(
           200,
-          this.mrs.filter((x) => x.source_branch === source),
+          this.mrs.filter(
+            (x) =>
+              x.source_branch === source &&
+              (x.target_branch ?? "main") === url.searchParams.get("target_branch"),
+          ),
         );
       }
       if (req.method === "POST" && p === "/merge_requests") {
@@ -101,12 +107,16 @@ class MockGitlab {
           source_branch: String(body?.source_branch),
           iid: this.mrs.length + 1,
           web_url: `https://gitlab.com/g/s/r/-/merge_requests/${this.mrs.length + 1}`,
+          target_branch: String(body?.target_branch),
           title: String(body?.title),
           description: String(body?.description),
         };
         this.mrs.push(mr);
         return send(201, mr);
       }
+      m = /^\/merge_requests\/(\d+)$/.exec(p);
+      if (req.method === "GET" && m)
+        return send(200, { head_pipeline: this.pipeline ? { id: 1 } : null });
       m = /^\/merge_requests\/(\d+)\/merge$/.exec(p);
       if (req.method === "PUT" && m) {
         if (this.merge === "refused") return send(405, { message: "Method Not Allowed" });
@@ -146,6 +156,7 @@ const writer = (extra: Partial<Parameters<typeof gitlabWriter>[0]> = {}) =>
     token: async () => "tok",
     pathPrefix: "bundle/",
     apiUrl: gl.url,
+    sleep: async () => undefined,
     ...extra,
   });
 
@@ -178,6 +189,19 @@ describe("gitlab writer", () => {
     });
     expect(new Set(gl.tokens)).toEqual(new Set(["tok"]));
     expect(gl.merged).toEqual([]);
+  });
+
+  it("ignores a merge request for the same branch into another target", async () => {
+    gl.mrs.push({
+      source_branch: "silica/a-port-1234abcd",
+      target_branch: "other",
+      web_url: "https://gitlab.com/g/s/r/-/merge_requests/9",
+      iid: 9,
+      title: "t",
+      description: "b",
+    });
+    const out = await writer().propose(request(), deadline());
+    expect(out.url).toBe("https://gitlab.com/g/s/r/-/merge_requests/2");
   });
 
   it("returns an existing merge request and writes nothing", async () => {
@@ -251,7 +275,7 @@ describe("gitlab writer", () => {
   });
 
   it("does not ask to merge where there is no pipeline to merge on", async () => {
-    gl.files.delete(".gitlab-ci.yml");
+    gl.pipeline = false;
     const out = await writer().propose(request({ automerge: true }), deadline());
     expect(out).toMatchObject({ status: "pr-opened" });
     expect(out.detail).toContain("no pipeline");

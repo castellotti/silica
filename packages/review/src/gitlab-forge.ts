@@ -110,13 +110,18 @@ function forge(call: Transport, project: GitlabProjectRef): ForgeClient {
   const mr = (j: Json): PullRequest => {
     const refs = (j.diff_refs ?? {}) as Json;
     const state = String(j.state);
+    const text = (v: unknown, what: string): string => {
+      if (typeof v !== "string" || v === "")
+        throw new Error(`GitLab gave no ${what} for the merge request`);
+      return v;
+    };
     return {
       number: Number(j.iid),
-      headRef: String(j.source_branch),
-      headSha: String(j.sha ?? refs.head_sha),
-      baseRef: String(j.target_branch),
+      headRef: text(j.source_branch, "source branch"),
+      headSha: text(j.sha ?? refs.head_sha, "head commit"),
+      baseRef: text(j.target_branch, "target branch"),
       // The merge base: what the change is measured against.
-      baseSha: String(refs.base_sha ?? refs.start_sha),
+      baseSha: text(refs.base_sha ?? refs.start_sha, "base commit"),
       state: state === "opened" ? "open" : state === "merged" ? "merged" : "closed",
       labels: Array.isArray(j.labels) ? (j.labels as unknown[]).map(String) : [],
       fromFork: j.source_project_id !== j.target_project_id,
@@ -135,8 +140,11 @@ function forge(call: Transport, project: GitlabProjectRef): ForgeClient {
   }
   const notes = async (iid: number) =>
     (await pages(`${base}/merge_requests/${iid}/notes`)).filter((n) => n.system !== true);
-  const getMr = async (iid: number) =>
-    (await call("GET", `${base}/merge_requests/${iid}`)).data as Json;
+  const getMr = async (iid: number): Promise<Json> => {
+    const { data } = await call("GET", `${base}/merge_requests/${iid}`);
+    if (typeof data !== "object" || data === null) throw new Error("GitLab gave no merge request");
+    return data as Json;
+  };
   return {
     remote: `https://${project.host}/${project.path}.git`,
     async getPr(number) {

@@ -9,7 +9,7 @@ self-managed host you name. There is no separate write mode; `write.mode: bot` i
 ```yaml
 # silica.config.yaml
 credentials:
-  gitlab: { tokenEnv: SILICA_GITLAB_TOKEN, hosts: [git.example.com] }   # hosts: self-managed only
+  gitlab: { tokenEnv: SILICA_GITLAB_TOKEN, hosts: [git.example.com] } # hosts: self-managed only
 ```
 
 A project, group or personal access token with the `api` scope; the role needs to push branches and
@@ -24,13 +24,13 @@ GitLab equivalent of a GitHub App.
    the same name is Silica's own and is moved.
 4. Opens a merge request (source branch removed on merge).
 5. With `automerge: derived-only` and a fully re-derived change, requests _merge when pipeline
-   succeeds_ (squash), only when the base has a `.gitlab-ci.yml`; without a pipeline GitLab would merge
+   succeeds_ (squash), only once the merge request has a head pipeline; without one GitLab would merge
    at once, so the merge request waits for a person instead.
 
 ## Reviewing: `silica review`
 
 On a GitLab remote, `silica review <iid>` (and `--watch`) uses the REST API when `SILICA_GITLAB_TOKEN`
-or `GITLAB_TOKEN` is set, else the `glab` command (`--gh <path>` names it). Self-managed hosts are read
+or `GITLAB_TOKEN` is set, else the `glab` command (`--glab <path>` names it). Self-managed hosts are read
 from `SILICA_GITLAB_HOSTS` (comma separated). Differences from GitHub: an approval carries no text (the
 report is the comment); the status is a commit status named `silica/verify-pr`; labels are set on the
 merge request.
@@ -42,11 +42,11 @@ report as an artifact. Include or copy it; nothing depends on it.
 
 ## Tiers
 
-| Gate       | Needs                                |
-| ---------- | ------------------------------------ |
-| `manual`   | `glab` login, or a token             |
+| Gate       | Needs                                              |
+| ---------- | -------------------------------------------------- |
+| `manual`   | `glab` login, or a token                           |
 | `reviewer` | API token (a different one from the proposing bot) |
-| `ci`       | `ci/gitlab-ci.yml`, CI minutes       |
+| `ci`       | `ci/gitlab-ci.yml`, CI minutes                     |
 
 Not yet checked against a live GitLab: the writer and forge follow the documented v4 API and are
 tested against a mock.

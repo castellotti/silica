@@ -62,6 +62,8 @@ export interface GitlabOptions {
   fetch?: Fetch;
   /** Epoch milliseconds on the clock the deadline is measured on. */
   now?: () => number;
+  /** Waits between looks for the pipeline. Default: a timer. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 class GitlabError extends Error {
@@ -105,6 +107,7 @@ async function propose(
     throw new GitlabError(`${req.branch} is not a Silica branch name`, 0);
   const api = o.apiUrl ?? `https://${o.project.host}/api/v4`;
   const send = o.fetch ?? fetch;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = o.now ?? Date.now;
   const project = `${api}/projects/${encodeURIComponent(o.project.path)}`;
   const token = await o.token();
@@ -144,10 +147,13 @@ async function propose(
     return at;
   };
 
+  const base =
+    o.base ?? String(field((await call("GET", project)).data, "default_branch") ?? "main");
+
   const existing = async (): Promise<WriteOutcome | undefined> => {
     const found = await call(
       "GET",
-      `${project}/merge_requests?state=opened&source_branch=${encodeURIComponent(req.branch)}`,
+      `${project}/merge_requests?state=opened&source_branch=${encodeURIComponent(req.branch)}&target_branch=${encodeURIComponent(base)}`,
     );
     const first = Array.isArray(found.data) ? found.data[0] : undefined;
     const url = field(first, "web_url");
@@ -164,8 +170,6 @@ async function propose(
   const open = await existing();
   if (open) return open;
 
-  const base =
-    o.base ?? String(field((await call("GET", project)).data, "default_branch") ?? "main");
   const baseSha = field(
     (await call("GET", `${project}/repository/branches/${encodeURIComponent(base)}`)).data,
     "commit",
@@ -248,21 +252,22 @@ async function propose(
   return { status: "pr-opened", url, branch: req.branch, detail };
 
   /**
-   * "Merge when the pipeline succeeds" merges at once where a project has no pipeline, so it is
-   * requested only when the base carries a CI configuration to gate it.
+   * "Merge when the pipeline succeeds" merges at once when the merge request has no pipeline, which
+   * would skip the check. So it is requested only once a head pipeline exists; GitLab creates it
+   * shortly after the merge request, so it is looked for a few times.
    */
   async function autoMerge(): Promise<string> {
     const waits =
       "A merge request was opened. Auto-merge could not be requested, so it waits for review.";
     try {
-      const ci = await call(
-        "GET",
-        `${project}/repository/files/${encodeURIComponent(".gitlab-ci.yml")}?ref=${encodeURIComponent(baseSha as string)}`,
-        undefined,
-        [404],
-      );
-      if (ci.status === 404) {
-        return "A merge request was opened. The project has no .gitlab-ci.yml, so there is no pipeline to merge on, and it waits for review.";
+      let pipeline = false;
+      for (let i = 0; i < 5 && !pipeline; i++) {
+        if (i > 0) await sleep(Math.min(1_000, Math.max(0, deadline.expiresAt - now())));
+        const mr = await call("GET", `${project}/merge_requests/${iid}`);
+        pipeline = field(mr.data, "head_pipeline") != null;
+      }
+      if (!pipeline) {
+        return "A merge request was opened. It has no pipeline to merge on, so it waits for review.";
       }
       await call("PUT", `${project}/merge_requests/${iid}/merge`, {
         auto_merge: true,

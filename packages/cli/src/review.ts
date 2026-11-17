@@ -76,7 +76,12 @@ function gitlabHosts(env: NodeJS.ProcessEnv): string[] {
 }
 
 /** The forge of a repository: the REST API when a token is in the environment, else `gh`. */
-async function forgeFor(repo: string, io: Io, ghPath: string | undefined): Promise<ForgeClient> {
+async function forgeFor(
+  repo: string,
+  io: Io,
+  ghPath: string | undefined,
+  glabPath: string | undefined,
+): Promise<ForgeClient> {
   const remote = await remoteUrl(repo);
   if (remote === undefined) throw new UsageError("The repository has no origin remote.");
   const lab = parseGitlabRemote(remote, gitlabHosts(io.env));
@@ -84,7 +89,7 @@ async function forgeFor(repo: string, io: Io, ghPath: string | undefined): Promi
     const labToken = io.env.SILICA_GITLAB_TOKEN ?? io.env.GITLAB_TOKEN;
     return labToken
       ? { ...gitlabRestForge({ ...lab, token: labToken }), remote }
-      : { ...glabForge({ ...lab, cwd: repo, ...(ghPath ? { command: ghPath } : {}) }), remote };
+      : { ...glabForge({ ...lab, cwd: repo, ...(glabPath ? { command: glabPath } : {}) }), remote };
   }
   const parsed = parseGithubRemote(remote);
   const token = io.env.SILICA_GITHUB_TOKEN ?? io.env.GITHUB_TOKEN ?? io.env.GH_TOKEN;
@@ -117,10 +122,16 @@ export async function reviewCommand(args: readonly string[], io: Io): Promise<nu
     once: { type: "boolean" },
     interval: { type: "string" },
     gh: { type: "string" },
+    glab: { type: "string" },
   });
   if (helped(values, io)) return EXIT.ok;
   const repo = resolve(io.cwd, typeof values.repo === "string" ? values.repo : ".");
-  const forge = await forgeFor(repo, io, typeof values.gh === "string" ? values.gh : undefined);
+  const forge = await forgeFor(
+    repo,
+    io,
+    typeof values.gh === "string" ? values.gh : undefined,
+    typeof values.glab === "string" ? values.glab : undefined,
+  );
   const prefix = ((await bundlePrefix(repo)) ?? "").replace(/\/+$/, "");
   const config = await new FormatStore({ id: "main", root: join(repo, prefix) })
     .config()

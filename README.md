@@ -21,12 +21,12 @@ Interfaces and file formats may still change before 1.0.
 ## Install
 
 Until the project is public, the packages are private to people with access to this repository, and
-are served by GitHub Packages. Sign in once (a token with the `read:packages` scope; `gh auth
-refresh -s read:packages` adds it to the GitHub CLI), then install:
+are served by GitHub Packages. Create a _classic_ personal access token with only the `read:packages`
+scope (GitHub Packages does not accept fine-grained tokens for npm), sign in once, then install:
 
 ```sh
-npm config set @castellotti:registry https://npm.pkg.github.com
-npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"
+npm login --scope=@castellotti --auth-type=legacy --registry=https://npm.pkg.github.com
+# username: your GitHub user name; password: the token
 npm install --global @castellotti/cli
 silica --version
 ```

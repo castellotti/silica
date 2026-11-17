@@ -81,7 +81,10 @@ const config = (extra: Partial<OAuthConfig> = {}): OAuthConfig => ({
 describe("the verifier", () => {
   it("accepts a valid token and labels it from sub", async () => {
     const v = createOAuthVerifier(config());
-    expect(await v.verify(await mint())).toEqual({ ok: true, label: "alice-example.com" });
+    expect(await v.verify(await mint())).toEqual({
+      ok: true,
+      label: expect.stringMatching(/^alice-example\.com-[0-9a-f]{8}$/),
+    });
   });
 
   it("finds the keys from the issuer's metadata once", async () => {
@@ -135,9 +138,51 @@ describe("the verifier", () => {
     expect((await v.verify(await mint({ exp: null }))).ok).toBe(false);
   });
 
-  it("is not accepted when the issuer cannot be reached, and recovers", async () => {
-    const dead = createOAuthVerifier(config({ issuer: "http://127.0.0.1:1" }));
-    expect((await dead.verify(await mint())).ok).toBe(false);
+  it("reports an unreachable issuer as unavailable, and does not ask again at once", async () => {
+    let calls = 0;
+    const dead = createOAuthVerifier(config({ issuer: "http://127.0.0.1:1" }), {
+      fetch: async () => {
+        calls++;
+        throw new Error("down");
+      },
+    });
+    const token = await mint({ iss: "http://127.0.0.1:1" });
+    expect(await dead.verify(token)).toEqual({ ok: false, reason: "unavailable" });
+    const first = calls;
+    expect(await dead.verify(token)).toEqual({ ok: false, reason: "unavailable" });
+    expect(calls).toBe(first);
+  });
+
+  it("refuses garbage and an ID token before fetching any key", async () => {
+    discoveryHits = 0;
+    const v = createOAuthVerifier(config());
+    expect(await v.verify("garbage")).toEqual({ ok: false, reason: "invalid_token" });
+    const idToken = await new SignJWT({})
+      .setProtectedHeader({ alg: "ES256", kid: "k1", typ: "id_token" })
+      .setIssuer(issuer)
+      .setAudience(RESOURCE)
+      .setSubject("x")
+      .setExpirationTime("5m")
+      .sign(pair.privateKey);
+    expect(await v.verify(idToken)).toEqual({ ok: false, reason: "invalid_token" });
+    expect(discoveryHits).toBe(0);
+  });
+
+  it("requires a subject", async () => {
+    const v = createOAuthVerifier(config());
+    expect((await v.verify(await mint({ sub: "" }))).ok).toBe(false);
+  });
+
+  it("reads scopes from scope and scp together", async () => {
+    const v = createOAuthVerifier(config({ scopes: ["silica:use"] }));
+    const token = await new SignJWT({ scope: "", scp: ["silica:use"] })
+      .setProtectedHeader({ alg: "ES256", kid: "k1" })
+      .setIssuer(issuer)
+      .setAudience(RESOURCE)
+      .setSubject("x")
+      .setExpirationTime("5m")
+      .sign(pair.privateKey);
+    expect((await v.verify(token)).ok).toBe(true);
   });
 
   it("requires the configured scopes", async () => {
@@ -153,7 +198,9 @@ describe("the verifier", () => {
   it("labels from another claim and tolerates a missing one", async () => {
     const v = createOAuthVerifier(config({ labelClaim: "preferred_username" }));
     expect(await v.verify(await mint())).toEqual({ ok: true, label: undefined });
-    expect(labelFrom("  Zoë Q/../x ")).toBe("Zo-Q-..-x");
+    expect(labelFrom("  Zoë Q/../x ")).toMatch(/^Zo-Q-\.\.-x-[0-9a-f]{8}$/);
+    expect(labelFrom("a@b.c")).not.toBe(labelFrom("a-b.c"));
+    expect(labelFrom("alice")).toBe("alice");
     expect(labelFrom("!!!")).toBeUndefined();
     expect(labelFrom(42)).toBeUndefined();
     expect(labelFrom("a".repeat(200))).toHaveLength(64);
@@ -272,6 +319,7 @@ describe("the service", () => {
     ]) {
       const res = await fetch(`${base}${path}`);
       expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBe("*");
       expect(await res.json()).toMatchObject({
         resource: RESOURCE,
         authorization_servers: [issuer],
@@ -280,6 +328,17 @@ describe("the service", () => {
     expect(
       (await fetch(`${base}/.well-known/oauth-protected-resource`, { method: "POST" })).status,
     ).toBe(405);
+  });
+
+  it("answers 503, not 401, while the issuer is unreachable", async () => {
+    const s = await start({ issuer: "http://127.0.0.1:1" });
+    const res = await list(s.url, await mint({ iss: "http://127.0.0.1:1" }));
+    expect(res.status).toBe(503);
+  });
+
+  it("does not let a person take a static token's label", async () => {
+    const s = await start({ labelClaim: "sub" }, true);
+    expect((await list(s.url, await mint({ sub: "ci" }))).status).toBe(200);
   });
 
   it("keeps static tokens working beside OAuth", async () => {

@@ -176,6 +176,7 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
   const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const maxConcurrent = options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
   const match = tokenMatcher(tokens);
+  const staticLabels = new Set(tokens.map((t) => t.label));
   const loopback = isLoopback(options.bind);
   const origins = [...localhostAllowedOrigins(), ...(options.allowedOrigins ?? [])];
   const log = options.log;
@@ -217,7 +218,7 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
   const allowedHosts = [...localhostAllowedHostnames(), options.bind.replace(/^\[|\]$/g, "")];
   let active = 0;
 
-  async function mcp(req: IncomingMessage, res: ServerResponse, label: string | undefined) {
+  async function mcp(req: IncomingMessage, res: ServerResponse) {
     if (active >= maxConcurrent) {
       return reply(
         res,
@@ -239,6 +240,42 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
         (loopback ? hostHeaderValidationResponse(probe, allowedHosts) : undefined) ??
         originValidationResponse(probe, origins);
       if (rejected !== undefined) return await send(res, rejected);
+      let label: string | undefined;
+      if (authenticated) {
+        const header = req.headers.authorization;
+        const presented = /^Bearer\s+(\S+)$/i.exec(header ?? "")?.[1];
+        label = presented !== undefined ? match(presented) : undefined;
+        if (label === undefined) {
+          let failure: "invalid_token" | "insufficient_scope" | undefined;
+          let scope: string | undefined;
+          if (oauth !== undefined && presented !== undefined) {
+            const result = await oauth.verify(presented);
+            if (result.ok) {
+              // A person's label never doubles as a static token's: that would credit them as it.
+              label =
+                result.label === undefined
+                  ? ""
+                  : staticLabels.has(result.label)
+                    ? `oauth-${result.label}`
+                    : result.label;
+            } else if (result.reason === "unavailable") {
+              return reply(
+                res,
+                503,
+                { error: "The sign-in service could not be reached; try again shortly." },
+                { "retry-after": "10" },
+              );
+            } else {
+              failure = result.reason;
+              if (result.reason === "insufficient_scope") scope = result.scope;
+            }
+          } else if (header !== undefined) {
+            failure = "invalid_token";
+          }
+          if (label === undefined) return challenge(res, oauth, failure, scope);
+        }
+      }
+      if (label === "") label = undefined;
       let body: Buffer | undefined;
       if (req.method === "POST") {
         try {
@@ -316,36 +353,13 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
         if (req.method !== "GET" && req.method !== "HEAD") {
           return reply(res, 405, { error: "Method not allowed." }, { allow: "GET, HEAD" });
         }
-        return reply(res, 200, oauth.metadata, { "cache-control": "public, max-age=300" });
+        return reply(res, 200, oauth.metadata, {
+          "cache-control": "public, max-age=300",
+          "access-control-allow-origin": "*",
+        });
       }
       if (route !== "/mcp") return reply(res, 404, { error: "Not found." });
-      let label: string | undefined;
-      if (authenticated) {
-        const header = req.headers.authorization;
-        const given = /^Bearer\s+(\S+)$/i.exec(header ?? "");
-        const presented = given?.[1];
-        label = presented !== undefined ? match(presented) : undefined;
-        if (label === undefined) {
-          let failure: "invalid_token" | "insufficient_scope" | undefined;
-          let scope: string | undefined;
-          if (oauth !== undefined && presented !== undefined) {
-            const result = await oauth.verify(presented);
-            if (result.ok) {
-              label = result.label ?? "";
-            } else {
-              failure = result.reason;
-              if (result.reason === "insufficient_scope") scope = result.scope;
-            }
-          } else if (header !== undefined) {
-            failure = "invalid_token";
-          }
-          if (label === undefined) {
-            return challenge(res, oauth, failure, scope);
-          }
-        }
-      }
-      if (label === "") label = undefined;
-      await mcp(req, res, label);
+      await mcp(req, res);
     })().catch(() => {
       if (!res.headersSent) reply(res, 500, { error: "The service could not answer." });
       else res.destroy();

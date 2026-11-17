@@ -98,9 +98,9 @@ like); it never issues a token, has no login page and holds no secret.
 ```yaml
 server:
   oauth:
-    issuer: https://idp.example.com/realms/team   # the `iss` of your tokens
-    resource: https://silica.example.com/mcp      # this service's public URL: the required `aud`
-    scopes: [silica:use]                          # optional: scopes a token must carry
+    issuer: https://idp.example.com/realms/team # the `iss` of your tokens
+    resource: https://silica.example.com/mcp # this service's public URL: the required `aud`
+    scopes: [silica:use] # optional: scopes a token must carry
     # jwksUri: https://idp.example.com/keys       # optional: default is found from the issuer's metadata
     # labelClaim: preferred_username              # optional: default `sub`
 ```
@@ -112,11 +112,13 @@ server:
 - A request with no token gets `401` and a challenge carrying `resource_metadata`, which points to
   `/.well-known/oauth-protected-resource/mcp` (RFC 9728). A client reads the issuer from it.
 - The token's `sub` (or `labelClaim`) becomes the caller's label, reduced to letters, digits, `.`,
-  `_` and `-`. As with static tokens, it reaches a store only where the store credits contributors.
+  `_` and `-`; a value that had to be changed gets a short hash appended so two people never share a
+  label, and a label equal to a static token's is prefixed `oauth-`. A token needs `sub` and `exp`,
+  and a `typ` of `at+jwt` or none (an ID token is refused). As with static tokens, it reaches a store only where the store credits contributors.
 - `server.tokens` keep working beside `oauth`, for CI and scripts that cannot sign in. Put TLS in
   front; the `resource` URL is the public one, not the address Silica binds.
-- Keys are cached and refreshed by the issuer's rotation; if the issuer cannot be reached, tokens
-  are refused until it can.
+- Keys are cached and refreshed by the issuer's rotation; if the issuer cannot be reached, callers
+  get `503` (not a sign-in challenge) and the issuer is asked again after ten seconds.
 
 ## Writing back to a store
 

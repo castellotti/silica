@@ -8,10 +8,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
 const keep = process.argv.includes("--keep");
+// With --tarballs <dir> the tested tarballs are kept there: those exact files are what is published.
+const keepTarballs = process.argv[process.argv.indexOf("--tarballs") + 1];
 
 interface Manifest {
   name: string;
@@ -45,10 +47,13 @@ function check(ok: boolean, what: string): void {
 
 const work = await mkdtemp(join(tmpdir(), "silica-pack-"));
 try {
-  const packs = join(work, "tarballs");
+  const packs =
+    process.argv.includes("--tarballs") && keepTarballs
+      ? resolve(keepTarballs)
+      : join(work, "tarballs");
   const project = join(work, "project");
   const cache = join(work, "npm-cache");
-  await mkdir(packs);
+  await mkdir(packs, { recursive: true });
   await mkdir(project);
 
   const packages = await published();

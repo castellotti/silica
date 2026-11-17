@@ -191,6 +191,9 @@ function deadlineFailure(ms: number): Failure {
  * now: with every store's write mode `disabled` a call never changes anything, otherwise lookup
  * and submit may propose a change to a store.
  */
+/** The version the server reports when the caller gives none; a test keeps it equal to package.json. */
+export const SERVER_VERSION = "0.1.0";
+
 export async function createSilicaServer(
   engine: Engine,
   options: SilicaServerOptions = {},
@@ -201,7 +204,7 @@ export async function createSilicaServer(
   }
   const writes =
     options.writes ?? (await engine.writePolicies()).some((p) => p.policy.mode !== "disabled");
-  const server = new McpServer(options.info ?? { name: "silica", version: "0.1.0" }, {
+  const server = new McpServer(options.info ?? { name: "silica", version: SERVER_VERSION }, {
     instructions: INSTRUCTIONS,
   });
   const contributor = (ctx: ServerContext) => options.contributor?.(ctx);

@@ -40,6 +40,7 @@ export {
   createSilicaServer,
   DEADLINE_GRACE_MS,
   lookupOutput,
+  SERVER_VERSION,
   type SilicaServerOptions,
   verifyKeys,
 } from "./server.ts";

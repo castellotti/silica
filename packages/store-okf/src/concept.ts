@@ -182,7 +182,7 @@ function checkListing(
   concept.listing = xs.store;
 }
 
-function buildFact(
+export function buildFact(
   concept: Concept,
   spec: FactSpec,
   blocks: MdBlocks,
@@ -214,7 +214,7 @@ function buildFact(
   return fact;
 }
 
-function checkFact(
+export function checkFact(
   fact: Fact,
   path: string,
   file: string,
@@ -363,7 +363,7 @@ function checkTimestamps(fm: Record<string, unknown>, file: string, issues: Issu
   }
 }
 
-function reportDuplicateHeadings(blocks: MdBlocks, file: string, issues: IssueList): void {
+export function reportDuplicateHeadings(blocks: MdBlocks, file: string, issues: IssueList): void {
   const seen = new Set<string>();
   const reported = new Set<string>();
   for (const h of blocks.headings) {
@@ -379,14 +379,14 @@ function reportDuplicateHeadings(blocks: MdBlocks, file: string, issues: IssueLi
   }
 }
 
-function nonEmptyString(v: unknown): string | undefined {
+export function nonEmptyString(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
   const s = v.trim();
   return s === "" ? undefined : s;
 }
 
 /** A list of strings; a single string is a one-element list. Other items are ignored. */
-function stringList(v: unknown): string[] {
+export function stringList(v: unknown): string[] {
   const items = typeof v === "string" ? [v] : Array.isArray(v) ? v : [];
   return items.flatMap((x: unknown) => {
     const s = nonEmptyString(x);

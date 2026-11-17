@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import {
   type ForgeClient,
   ghForge,
+  gitlabRestForge,
+  glabForge,
   ownRepoMatcher,
   type ReviewOptions,
   type ReviewResult,
@@ -15,8 +17,14 @@ import {
   verifyPr,
   watch,
 } from "@silica/review";
-import { OkfStore } from "@silica/store-okf";
-import { bundlePrefix, parseGithubRemote, remoteUrl, runGit } from "@silica/writers";
+import { FormatStore } from "@silica/runtime";
+import {
+  bundlePrefix,
+  parseGithubRemote,
+  parseGitlabRemote,
+  remoteUrl,
+  runGit,
+} from "@silica/writers";
 import { EXIT, helped, type Io, parse, positiveInt, UsageError } from "./common.ts";
 
 export async function verifyPrCommand(args: readonly string[], io: Io): Promise<number> {
@@ -59,10 +67,30 @@ export async function verifyPrCommand(args: readonly string[], io: Io): Promise<
   return report.ok ? EXIT.ok : EXIT.failed;
 }
 
+/** Self-managed GitLab hosts, comma separated in `SILICA_GITLAB_HOSTS`. */
+function gitlabHosts(env: NodeJS.ProcessEnv): string[] {
+  return (env.SILICA_GITLAB_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter((h) => h !== "");
+}
+
 /** The forge of a repository: the REST API when a token is in the environment, else `gh`. */
-async function forgeFor(repo: string, io: Io, ghPath: string | undefined): Promise<ForgeClient> {
+async function forgeFor(
+  repo: string,
+  io: Io,
+  ghPath: string | undefined,
+  glabPath: string | undefined,
+): Promise<ForgeClient> {
   const remote = await remoteUrl(repo);
   if (remote === undefined) throw new UsageError("The repository has no origin remote.");
+  const lab = parseGitlabRemote(remote, gitlabHosts(io.env));
+  if (lab !== undefined) {
+    const labToken = io.env.SILICA_GITLAB_TOKEN ?? io.env.GITLAB_TOKEN;
+    return labToken
+      ? { ...gitlabRestForge({ ...lab, token: labToken }), remote }
+      : { ...glabForge({ ...lab, cwd: repo, ...(glabPath ? { command: glabPath } : {}) }), remote };
+  }
   const parsed = parseGithubRemote(remote);
   const token = io.env.SILICA_GITHUB_TOKEN ?? io.env.GITHUB_TOKEN ?? io.env.GH_TOKEN;
   if (parsed !== undefined && token) {
@@ -94,12 +122,18 @@ export async function reviewCommand(args: readonly string[], io: Io): Promise<nu
     once: { type: "boolean" },
     interval: { type: "string" },
     gh: { type: "string" },
+    glab: { type: "string" },
   });
   if (helped(values, io)) return EXIT.ok;
   const repo = resolve(io.cwd, typeof values.repo === "string" ? values.repo : ".");
-  const forge = await forgeFor(repo, io, typeof values.gh === "string" ? values.gh : undefined);
+  const forge = await forgeFor(
+    repo,
+    io,
+    typeof values.gh === "string" ? values.gh : undefined,
+    typeof values.glab === "string" ? values.glab : undefined,
+  );
   const prefix = ((await bundlePrefix(repo)) ?? "").replace(/\/+$/, "");
-  const config = await new OkfStore({ id: "main", root: join(repo, prefix) })
+  const config = await new FormatStore({ id: "main", root: join(repo, prefix) })
     .config()
     .catch(() => undefined);
   const base: ReviewOptions = {

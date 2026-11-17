@@ -98,6 +98,16 @@ export type GithubCredentials =
   | { app: { idEnv: string; keyEnv: string; installationEnv: string } };
 
 /**
+ * The GitLab credential: a project, group or personal access token (scope `api`), named by
+ * environment variable. `hosts` lists self-managed GitLab hosts beyond gitlab.com whose remotes
+ * the writer may propose to.
+ */
+export interface GitlabCredentials {
+  tokenEnv: string;
+  hosts?: string[];
+}
+
+/**
  * How the `harness` research adapter runs an agent harness without a person at it. `claude-code`
  * is Claude Code's print mode (Silica builds its flags); `command` is any program that reads the
  * prompt on standard input and prints a JSON answer on standard output.
@@ -152,7 +162,7 @@ export interface DeploymentConfig {
   };
   /** Deployment-wide upper bound on sources. Absent: only the store allowlists apply. */
   egress?: { allow: AllowRule[] };
-  credentials: { github?: GithubCredentials };
+  credentials: { github?: GithubCredentials; gitlab?: GitlabCredentials };
   research: {
     adapter: "none" | "harness" | "chat";
     harness?: HarnessConfig;

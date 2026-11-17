@@ -20,7 +20,9 @@ export type IssueRule =
   | "fact-extract"
   | "fact-pin"
   | "duplicate-heading"
-  | "directory-entry";
+  | "directory-entry"
+  | "sidecar"
+  | "vault-note";
 
 export interface StoreIssue {
   severity: Severity;

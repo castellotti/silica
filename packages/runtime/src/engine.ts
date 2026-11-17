@@ -45,13 +45,21 @@ import {
   type Resolver,
 } from "@silica/fetchers";
 import { FileStateStore } from "@silica/state-file";
-import { type DirectoryListing, OkfStore, parseYaml, type StoreCheck } from "@silica/store-okf";
+import {
+  type BundleStore,
+  type DirectoryListing,
+  OkfStore,
+  parseYaml,
+  type StoreCheck,
+} from "@silica/store-okf";
 import {
   bundlePrefix,
   defaultBranch,
   githubWriter,
+  gitlabWriter,
   localGitWriter,
   parseGithubRemote,
+  parseGitlabRemote,
   recipeWriter,
   remoteUrl,
   tokenSource,
@@ -67,6 +75,7 @@ import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pi
 import { inlineResearch, type ResearchReport, researchGaps } from "./research.ts";
 import { chatResearcher } from "./research-chat.ts";
 import { credentialNames, harnessResearcher } from "./research-harness.ts";
+import { FormatStore } from "./store-format.ts";
 import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
@@ -281,7 +290,7 @@ function yamlForExtract(text: string): unknown {
 }
 
 class StoreRuntime {
-  readonly adapter: OkfStore;
+  readonly adapter: BundleStore;
   readonly status: StoreStatus;
   readonly #entry: StoreEntry;
   readonly #build: (config: StoreConfig, root: string) => LookupStore["fetchers"];
@@ -301,7 +310,7 @@ class StoreRuntime {
     this.#entry = entry;
     this.#build = build;
     this.#clone = { httpsOnly: origin?.httpsOnly ?? false };
-    this.adapter = new OkfStore({ id: entry.id, root });
+    this.adapter = new FormatStore({ id: entry.id, root });
     this.status = {
       id: entry.id,
       root,
@@ -532,8 +541,16 @@ export class Engine {
     const egress = options.config.egress?.allow;
     const gitCache = join(options.stateDir, "git-cache");
     const github = options.config.credentials.github;
-    const credentials =
-      github && "tokenEnv" in github ? [{ host: "github.com", env: github.tokenEnv }] : [];
+    const gitlab = options.config.credentials.gitlab;
+    const credentials = [
+      ...(github && "tokenEnv" in github ? [{ host: "github.com", env: github.tokenEnv }] : []),
+      ...(gitlab
+        ? ["gitlab.com", ...(gitlab.hosts ?? [])].map((h) => ({
+            host: h.toLowerCase(),
+            env: gitlab.tokenEnv,
+          }))
+        : []),
+    ];
     // Fetchers measure the deadline with the engine's clock, like the verifier.
     const clock = this.#clock;
     const now = () => clock.now().getTime();
@@ -868,12 +885,29 @@ export class Engine {
     ]);
     if (mode === "recipe") return recipeWriter({ base, pathPrefix: prefix ?? "" });
     if (mode === "bot") {
+      const gitlab = this.config.credentials.gitlab;
+      const lab = remote === undefined ? undefined : parseGitlabRemote(remote, gitlab?.hosts ?? []);
+      if (lab !== undefined) {
+        const token = gitlab === undefined ? undefined : process.env[gitlab.tokenEnv];
+        if (!token) {
+          return unavailable(
+            "No GitLab credential is available (credentials.gitlab in the deployment config, and its environment variable).",
+          );
+        }
+        return gitlabWriter({
+          project: lab,
+          token: async () => token,
+          base,
+          pathPrefix: prefix ?? "",
+          now: () => this.#clock.now().getTime(),
+        });
+      }
       const repo = remote === undefined ? undefined : parseGithubRemote(remote);
       const auth = githubAuthFromEnv(this.config.credentials.github, process.env);
       if (repo === undefined || auth === undefined) {
         return unavailable(
           repo === undefined
-            ? "The store's remote is not a GitHub repository, so the bot writer cannot propose changes."
+            ? "The store's remote is not a GitHub or GitLab repository, so the bot writer cannot propose changes."
             : "No GitHub credential is available (credentials.github in the deployment config, and its environment variable).",
         );
       }

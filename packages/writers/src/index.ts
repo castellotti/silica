@@ -13,6 +13,12 @@ export {
   tokenSource,
 } from "./github.ts";
 export {
+  type GitlabOptions,
+  type GitlabProject,
+  gitlabWriter,
+  parseGitlabRemote,
+} from "./gitlab.ts";
+export {
   bundlePrefix,
   defaultBranch,
   type LocalGitOptions,

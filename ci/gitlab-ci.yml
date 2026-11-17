@@ -1,0 +1,27 @@
+# Optional: runs `silica verify-pr` on merge requests that Silica opened. Include it from the store
+# repository's .gitlab-ci.yml, or copy the job. Nothing requires it: `silica review` on a person's
+# machine, or a reviewer process, gives the same report with no CI at all.
+#
+# The job fails when a fact fails to re-derive or a commit message breaks the privacy rules, and
+# never merges anything. SILICA_REF is a ref of the Silica repository to build the check from.
+
+silica-verify-pr:
+  image: node:26
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^silica\//
+  variables:
+    GIT_DEPTH: "0"
+    SILICA_REF: main
+    SILICA_STORE_PREFIX: ""
+  script:
+    - git clone --depth 1 --branch "$SILICA_REF" https://github.com/castellotti/silica.git /tmp/silica-src
+    - (cd /tmp/silica-src && npm ci && npm run bundle -w @silica/cli)
+    - |
+      set -- verify-pr --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA" --markdown silica-report.md --json
+      if [ -n "$SILICA_STORE_PREFIX" ]; then set -- "$@" --prefix "$SILICA_STORE_PREFIX"; fi
+      node "/tmp/silica-src/packages/cli/dist/silica.mjs" "$@" > silica-report.json
+  after_script:
+    - cat silica-report.md || true
+  artifacts:
+    when: always
+    paths: [silica-report.md, silica-report.json]

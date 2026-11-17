@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "notes": {
+    "Notes/Service A": {
+      "sources": {
+        "config": { "kind": "file", "path": "snapshots/service-a/config.json" },
+        "readme": { "kind": "file", "path": "snapshots/service-a/README.markdown" }
+      },
+      "refs": [
+        {
+          "id": "config",
+          "resource": "snapshots/service-a/config.json",
+          "title": "service-a default configuration"
+        },
+        {
+          "id": "readme",
+          "resource": "snapshots/service-a/README.markdown",
+          "title": "service-a README"
+        }
+      ],
+      "facts": [
+        {
+          "id": "run-locally",
+          "at": { "section": "Run Locally" },
+          "source": "readme",
+          "mode": "derived",
+          "extract": { "kind": "md-section", "heading": "Running locally" }
+        },
+        {
+          "id": "port",
+          "at": { "field": "port" },
+          "source": "config",
+          "mode": "derived",
+          "extract": { "kind": "json-pointer", "pointer": "/server/port" }
+        },
+        {
+          "id": "build-command",
+          "at": { "codeblock": { "section": "Build", "index": 0 } },
+          "source": "readme",
+          "mode": "derived",
+          "extract": { "kind": "md-codeblock", "heading": "Building", "index": 0 }
+        }
+      ],
+      "verified": { "by": "process:silica/0.0.0", "at": "2026-11-12T09:00:00Z" }
+    }
+  }
+}

@@ -108,10 +108,12 @@ export async function loadBundle(
 export async function readSnapshot(
   root: string,
   limits: BundleLimits = DEFAULT_LIMITS,
+  /** Paths to skip in addition to the store config's `exclude`. */
+  skip: readonly string[] = [],
 ): Promise<Snapshot> {
   const issues = new IssueList();
   const files: SnapshotFile[] = [];
-  let exclude: string[] = [];
+  let exclude: string[] = [...skip];
 
   // O_NOFOLLOW guards only the file itself; a linked `.silica` directory is refused here.
   const dir = await lstat(join(root, ".silica")).catch(() => undefined);
@@ -122,7 +124,7 @@ export async function readSnapshot(
       files.push(config);
       // Read here only for `exclude`, so the walk can skip those paths; buildBundle reports
       // whatever is wrong with the config.
-      exclude = excludeOf(decode(config, new IssueList()));
+      exclude = [...skip, ...excludeOf(decode(config, new IssueList()))];
     }
   } else if (dir !== undefined) {
     issues.error(
@@ -234,11 +236,11 @@ function collectListings(concepts: readonly Concept[], issues: IssueList): Direc
   return out;
 }
 
-function compare(a: string, b: string): number {
+export function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function defaultConfig(): StoreConfig {
+export function defaultConfig(): StoreConfig {
   const defaults = validateStoreConfig(null);
   if (!defaults.ok) throw new Error("default store config is invalid");
   return defaults.value;
@@ -258,7 +260,7 @@ function excludeOf(text: string | undefined): string[] {
 }
 
 /** The validated store config; the defaults when it is missing or invalid. */
-function readConfig(text: string | undefined, issues: IssueList): StoreConfig {
+export function readConfig(text: string | undefined, issues: IssueList): StoreConfig {
   if (text === undefined) return defaultConfig();
   const parsed = parseYaml(text);
   if (!parsed.ok) {
@@ -337,7 +339,7 @@ async function walk(
  * device. Undefined (and an issue) when it cannot be read; with `optional`, a missing file is not
  * an issue.
  */
-async function readBytes(
+export async function readBytes(
   root: string,
   file: string,
   limits: BundleLimits,
@@ -372,7 +374,7 @@ async function readBytes(
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-function decode(entry: SnapshotFile, issues: IssueList): string | undefined {
+export function decode(entry: SnapshotFile, issues: IssueList): string | undefined {
   try {
     return UTF8.decode(entry.bytes);
   } catch {

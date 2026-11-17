@@ -48,6 +48,20 @@ export interface OkfSnapshot {
   listings(): DirectoryListing[];
 }
 
+/**
+ * What the engine needs of a store that holds its facts in files: the shared surface of the OKF
+ * bundle and of the Obsidian vault (`@silica/store-obsidian`).
+ */
+export interface BundleStore extends StoreAdapter {
+  readonly root: string;
+  /** The store config (`.silica/config.yaml`); defaults when it is missing or invalid. */
+  config(): Promise<StoreConfig>;
+  /** Everything a lookup reads, from one read of the store. */
+  snapshot(): Promise<OkfSnapshot>;
+  /** Conformance check: the format's rules and Silica's own. */
+  check(): Promise<StoreCheck>;
+}
+
 export interface OkfStoreOptions {
   /** Store id, as configured for the deployment. */
   id: string;
@@ -78,7 +92,7 @@ interface Loaded {
  * - `<HEAD commit>+<content hash>` when they differ (edited, untracked or ignored files);
  * - `sha256:<content hash>` otherwise (not a git work tree, or git is not installed).
  */
-export class OkfStore implements StoreAdapter {
+export class OkfStore implements BundleStore {
   readonly id: string;
   readonly root: string;
   readonly #limits: BundleLimits;

@@ -264,6 +264,12 @@ describe("deployment config", () => {
     });
   });
 
+  it("accepts GitLab credentials with self-managed hosts", () => {
+    const gitlab = { tokenEnv: "SILICA_GITLAB_TOKEN", hosts: ["gitlab.example.com"] };
+    const result = validateDeploymentConfig({ credentials: { gitlab } });
+    expect(result.ok && result.value.credentials.gitlab).toEqual(gitlab);
+  });
+
   it("accepts GitHub App credentials", () => {
     const github = {
       app: { idEnv: "APP_ID", keyEnv: "APP_KEY", installationEnv: "APP_INSTALLATION" },
@@ -451,7 +457,13 @@ describe("deployment config", () => {
     [{ egress: { allow: [{ kind: "ftp" }] } }, "egress.allow[0].kind", "must be one of"],
     // Misspelled security keys fail closed instead of meaning "no bound" / "ignored".
     [{ egres: { allow: [] } }, "egres", "unknown key"],
-    [{ credentials: { gitlab: { token: "glpat-x" } } }, "credentials.gitlab", "unknown key"],
+    [{ credentials: { gitlab: { token: "glpat-x" } } }, "credentials.gitlab.token", "unknown key"],
+    [{ credentials: { gitlab: {} } }, "credentials.gitlab.tokenEnv", "required"],
+    [
+      { credentials: { gitlab: { tokenEnv: "A", hosts: ["10.0.0.1"] } } },
+      "credentials.gitlab.hosts[0]",
+      "host name",
+    ],
     [
       { server: { tokens: [{ label: "x", env: "A", note: 1 }] } },
       "server.tokens[0].note",

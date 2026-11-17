@@ -11,6 +11,7 @@
     { "path": "../fetchers/tsconfig.build.json" },
     { "path": "../scanners/tsconfig.build.json" },
     { "path": "../state-file/tsconfig.build.json" },
+    { "path": "../store-obsidian/tsconfig.build.json" },
     { "path": "../store-okf/tsconfig.build.json" },
     { "path": "../writers/tsconfig.build.json" }
   ]

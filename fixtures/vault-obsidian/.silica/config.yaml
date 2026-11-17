@@ -1,0 +1,11 @@
+# Store config for the fixture vault.
+format: obsidian
+role: store
+title: Fixture vault
+sources:
+  allow:
+    - { kind: file, path: snapshots }
+  maxAge: { file: 0s, git: 5m, http: 15m }
+  allowRegexExtractor: false
+write: { mode: disabled, attribution: none, confirm: never, automerge: never, gate: manual }
+research: { inline: false }

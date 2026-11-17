@@ -60,6 +60,8 @@ Commands:
                                   merges only a change fit to merge, unless --override gives a
                                   reason, which is written to the pull request. Uses the GitHub API
                                   with SILICA_GITHUB_TOKEN or GITHUB_TOKEN, else the gh command.
+                                  GitLab remotes (gitlab.com, or hosts in SILICA_GITLAB_HOSTS):
+                                  SILICA_GITLAB_TOKEN or GITLAB_TOKEN, else the glab command (--glab <path>).
   review --watch [--merge] [--once] [--interval <seconds>]
                                   The reviewer process: check each open silica/* pull request once
                                   per head commit, publish the report, merge what is fit if asked.

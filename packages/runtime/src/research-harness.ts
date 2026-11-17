@@ -64,6 +64,8 @@ export function credentialNames(config: DeploymentConfig): string[] {
     if ("tokenEnv" in github) names.push(github.tokenEnv);
     else names.push(github.app.idEnv, github.app.keyEnv, github.app.installationEnv);
   }
+  const gitlab = config.credentials.gitlab;
+  if (gitlab !== undefined) names.push(gitlab.tokenEnv);
   return names;
 }
 

@@ -56,8 +56,10 @@ import {
   bundlePrefix,
   defaultBranch,
   githubWriter,
+  gitlabWriter,
   localGitWriter,
   parseGithubRemote,
+  parseGitlabRemote,
   recipeWriter,
   remoteUrl,
   tokenSource,
@@ -539,8 +541,13 @@ export class Engine {
     const egress = options.config.egress?.allow;
     const gitCache = join(options.stateDir, "git-cache");
     const github = options.config.credentials.github;
-    const credentials =
-      github && "tokenEnv" in github ? [{ host: "github.com", env: github.tokenEnv }] : [];
+    const gitlab = options.config.credentials.gitlab;
+    const credentials = [
+      ...(github && "tokenEnv" in github ? [{ host: "github.com", env: github.tokenEnv }] : []),
+      ...(gitlab
+        ? ["gitlab.com", ...(gitlab.hosts ?? [])].map((host) => ({ host, env: gitlab.tokenEnv }))
+        : []),
+    ];
     // Fetchers measure the deadline with the engine's clock, like the verifier.
     const clock = this.#clock;
     const now = () => clock.now().getTime();
@@ -875,12 +882,29 @@ export class Engine {
     ]);
     if (mode === "recipe") return recipeWriter({ base, pathPrefix: prefix ?? "" });
     if (mode === "bot") {
+      const gitlab = this.config.credentials.gitlab;
+      const lab = remote === undefined ? undefined : parseGitlabRemote(remote, gitlab?.hosts ?? []);
+      if (lab !== undefined) {
+        const token = gitlab === undefined ? undefined : process.env[gitlab.tokenEnv];
+        if (!token) {
+          return unavailable(
+            "No GitLab credential is available (credentials.gitlab in the deployment config, and its environment variable).",
+          );
+        }
+        return gitlabWriter({
+          project: lab,
+          token: async () => token,
+          base,
+          pathPrefix: prefix ?? "",
+          now: () => this.#clock.now().getTime(),
+        });
+      }
       const repo = remote === undefined ? undefined : parseGithubRemote(remote);
       const auth = githubAuthFromEnv(this.config.credentials.github, process.env);
       if (repo === undefined || auth === undefined) {
         return unavailable(
           repo === undefined
-            ? "The store's remote is not a GitHub repository, so the bot writer cannot propose changes."
+            ? "The store's remote is not a GitHub or GitLab repository, so the bot writer cannot propose changes."
             : "No GitHub credential is available (credentials.github in the deployment config, and its environment variable).",
         );
       }

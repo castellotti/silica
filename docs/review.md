@@ -53,7 +53,7 @@ silica review 12 --merge --override "owner confirmed the new limit"
 
 `--merge` refuses a change that failed or needs a person unless `--override` gives a reason; the reason
 is written to the pull request before anything is merged. The forge can still refuse the merge, and
-Silica reports that. The command uses the GitHub API with `SILICA_GITHUB_TOKEN` or `GITHUB_TOKEN` when
+Silica reports that (GitLab: see `docs/gitlab.md`). The command uses the GitHub API with `SILICA_GITHUB_TOKEN` or `GITHUB_TOKEN` when
 one is set, and the `gh` command otherwise. Run it from a clone of the store repository.
 
 ### Reviewer process

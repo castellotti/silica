@@ -226,7 +226,7 @@ describe("engine lookups over the fixture store", () => {
         "services/service-a#port",
       ).storeUpdate;
       expect(update?.status).toBe("disabled");
-      expect(update?.detail).toContain("not a GitHub repository");
+      expect(update?.detail).toContain("not a GitHub or GitLab repository");
     });
 
     it("reports a store that is not a git repository as not updated", async () => {

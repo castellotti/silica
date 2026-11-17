@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import {
   type ForgeClient,
   ghForge,
+  gitlabRestForge,
+  glabForge,
   ownRepoMatcher,
   type ReviewOptions,
   type ReviewResult,
@@ -16,7 +18,13 @@ import {
   watch,
 } from "@silica/review";
 import { FormatStore } from "@silica/runtime";
-import { bundlePrefix, parseGithubRemote, remoteUrl, runGit } from "@silica/writers";
+import {
+  bundlePrefix,
+  parseGithubRemote,
+  parseGitlabRemote,
+  remoteUrl,
+  runGit,
+} from "@silica/writers";
 import { EXIT, helped, type Io, parse, positiveInt, UsageError } from "./common.ts";
 
 export async function verifyPrCommand(args: readonly string[], io: Io): Promise<number> {
@@ -59,10 +67,25 @@ export async function verifyPrCommand(args: readonly string[], io: Io): Promise<
   return report.ok ? EXIT.ok : EXIT.failed;
 }
 
+/** Self-managed GitLab hosts, comma separated in `SILICA_GITLAB_HOSTS`. */
+function gitlabHosts(env: NodeJS.ProcessEnv): string[] {
+  return (env.SILICA_GITLAB_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter((h) => h !== "");
+}
+
 /** The forge of a repository: the REST API when a token is in the environment, else `gh`. */
 async function forgeFor(repo: string, io: Io, ghPath: string | undefined): Promise<ForgeClient> {
   const remote = await remoteUrl(repo);
   if (remote === undefined) throw new UsageError("The repository has no origin remote.");
+  const lab = parseGitlabRemote(remote, gitlabHosts(io.env));
+  if (lab !== undefined) {
+    const labToken = io.env.SILICA_GITLAB_TOKEN ?? io.env.GITLAB_TOKEN;
+    return labToken
+      ? { ...gitlabRestForge({ ...lab, token: labToken }), remote }
+      : { ...glabForge({ ...lab, cwd: repo, ...(ghPath ? { command: ghPath } : {}) }), remote };
+  }
   const parsed = parseGithubRemote(remote);
   const token = io.env.SILICA_GITHUB_TOKEN ?? io.env.GITHUB_TOKEN ?? io.env.GH_TOKEN;
   if (parsed !== undefined && token) {

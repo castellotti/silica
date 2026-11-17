@@ -12,6 +12,7 @@ import {
   type DirectoryEntry,
   GATES,
   type GithubCredentials,
+  type GitlabCredentials,
   type HarnessConfig,
   type StoreConfig,
   type StoreEntry,
@@ -301,6 +302,16 @@ function checkGithubCredentials(ctx: Ctx, v: unknown, path: string): GithubCrede
   return { app: { idEnv, keyEnv, installationEnv } };
 }
 
+function checkGitlabCredentials(ctx: Ctx, v: unknown, path: string): GitlabCredentials | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  strictKeys(ctx, o, path, ["tokenEnv", "hosts"]);
+  const tokenEnv = req(ctx, o, "tokenEnv", path, envName);
+  const hosts = opt(ctx, o, "hosts", path, listOf(host));
+  if (tokenEnv === undefined) return undefined;
+  return hosts.value === undefined ? { tokenEnv } : { tokenEnv, hosts: hosts.value };
+}
+
 function checkHarness(ctx: Ctx, v: unknown, path: string): HarnessConfig | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
@@ -457,9 +468,11 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   const co = section(ctx, o.credentials, cp);
   const credentials: DeploymentConfig["credentials"] = {};
   if (co) {
-    strictKeys(ctx, co, cp, ["github"]);
+    strictKeys(ctx, co, cp, ["github", "gitlab"]);
     const github = opt(ctx, co, "github", cp, checkGithubCredentials);
     if (github.value !== undefined) credentials.github = github.value;
+    const gitlab = opt(ctx, co, "gitlab", cp, checkGitlabCredentials);
+    if (gitlab.value !== undefined) credentials.gitlab = gitlab.value;
   }
 
   const rp = join(path, "research");

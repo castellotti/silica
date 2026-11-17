@@ -10,6 +10,12 @@ export {
   restForge,
   STATUS_CONTEXT,
 } from "./forge.ts";
+export {
+  type GitlabRestOptions,
+  type GlabOptions,
+  gitlabRestForge,
+  glabForge,
+} from "./gitlab-forge.ts";
 export { ownRepoMatcher, repoId } from "./own.ts";
 export {
   buildReport,

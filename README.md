@@ -10,11 +10,12 @@ store together with its source, as a reviewable change.
 
 ## Status
 
-**Version 0.1.0: the first release.** The core library (fact model, extractors, verifier, lookup
+**Version 0.1.0: pre-release, not yet published and still under test.** The core library (fact model, extractors, verifier, lookup
 pipeline), readers for OKF stores and Obsidian vaults, fetchers for local files, git over https and
 web pages, writers for GitHub and GitLab, the `silica` command, an MCP server (stdio and HTTP, with
-optional OAuth 2.1 sign-in), a Claude Code plugin and a Pi extension all work. It has not been
-run against real identity providers or a live GitLab, and the benchmark of what its checks catch
+optional OAuth 2.1 sign-in), a Claude Code plugin and a Pi extension are built and pass their
+automated tests. Beyond those tests and a test store, it has not been run in real use: not against
+real identity providers or a live GitLab, and the benchmark of what its checks catch
 is small and synthetic: read [docs/limitations.md](docs/limitations.md) before relying on it.
 Interfaces and file formats may still change before 1.0.
 

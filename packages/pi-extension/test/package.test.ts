@@ -53,7 +53,7 @@ describe("the bundle", () => {
       expect(text).not.toContain(`// ../../node_modules/${name}/`);
     }
     expect(text).toMatch(/from "@earendil-works\/pi-coding-agent"/);
-    expect(text).not.toMatch(/from "@silica\//);
+    expect(text).not.toMatch(/from "@castellotti\//);
     // One file, so installing the package needs nothing beyond the host.
     expect(text).toContain("silica_lookup");
   });

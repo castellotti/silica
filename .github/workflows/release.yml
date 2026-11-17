@@ -47,6 +47,10 @@ jobs:
             v=$(node -p "require('./$f').version")
             if [ "$v" != "$VERSION" ]; then echo "$f is $v, not $VERSION"; exit 1; fi
           done
+      - name: Say so when publishing is switched off
+        if: inputs.publish && vars.SILICA_RELEASE_ENABLED != 'true'
+        run: |
+          echo "::warning::publish was requested, but the repository variable SILICA_RELEASE_ENABLED is not 'true'. The tests run; nothing will be published."
       - run: npm ci
       - run: npm run check
       # Builds, packs the published packages, installs the tarballs with an empty cache and runs the

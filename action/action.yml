@@ -44,7 +44,7 @@ runs:
       working-directory: ${{ inputs.silica-ref }}
       run: |
         npm ci
-        npm run bundle -w @castellotti/cli
+        npm run bundle -w packages/cli
     - name: Run the check
       id: check
       shell: bash

@@ -14,6 +14,7 @@ import {
   type GithubCredentials,
   type GitlabCredentials,
   type HarnessConfig,
+  type OAuthConfig,
   type StoreConfig,
   type StoreEntry,
   WRITE_MODES,
@@ -47,6 +48,11 @@ const REPO_GLOB = /^[A-Za-z0-9_.*-]+(?:\/[A-Za-z0-9_.*-]+){1,20}$/;
 const TOKEN_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** An https URL: a host (no credentials) and an optional path; no query, no fragment. */
 const ENDPOINT = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[^\s?#]*)?$/;
+/** An https URL, or http on a loopback host (a local test issuer): no credentials, query or fragment. */
+const OAUTH_URL =
+  /^(?:https:\/\/[A-Za-z0-9.-]+|http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]))(?::\d{1,5})?(?:\/[^\s?#]*)?$/;
+const CLAIM_NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
+const SCOPE_TOKEN = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
 /** Keys that would hold a token's value; tokens are named by environment variable instead. */
@@ -280,6 +286,30 @@ function checkToken(
   return { label, env };
 }
 
+function checkOAuth(ctx: Ctx, v: unknown, path: string): OAuthConfig | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  strictKeys(ctx, o, path, ["issuer", "resource", "jwksUri", "scopes", "labelClaim"]);
+  const url = matching(
+    OAUTH_URL,
+    "an https URL (http only for localhost), with no query or fragment",
+  );
+  const issuer = req(ctx, o, "issuer", path, url);
+  const resource = req(ctx, o, "resource", path, url);
+  const jwksUri = opt(ctx, o, "jwksUri", path, url);
+  const scopes = opt(ctx, o, "scopes", path, listOf(matching(SCOPE_TOKEN, "a scope token")), []);
+  const labelClaim = opt(ctx, o, "labelClaim", path, matching(CLAIM_NAME, "a claim name"), "sub");
+  if (issuer === undefined || resource === undefined) return undefined;
+  const out: OAuthConfig = {
+    issuer,
+    resource,
+    scopes: scopes.value,
+    labelClaim: labelClaim.value,
+  };
+  if (jwksUri.value !== undefined) out.jwksUri = jwksUri.value;
+  return out;
+}
+
 function checkGithubCredentials(ctx: Ctx, v: unknown, path: string): GithubCredentials | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
@@ -446,12 +476,14 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   const so = section(ctx, o.server, sp);
   let server: DeploymentConfig["server"] | undefined;
   if (so) {
-    strictKeys(ctx, so, sp, ["bind", "port", "tokens"]);
+    strictKeys(ctx, so, sp, ["bind", "port", "tokens", "oauth"]);
     const bind = opt(ctx, so, "bind", sp, str, "127.0.0.1");
     const port = opt(ctx, so, "port", sp, intIn({ min: 1, max: 65535 }), 8787);
     const tokens = opt(ctx, so, "tokens", sp, listOf(checkToken), []);
     reportDuplicates(ctx, tokens.value, join(sp, "tokens"), "label", "token label");
+    const oauth = opt(ctx, so, "oauth", sp, checkOAuth);
     server = { bind: bind.value, port: port.value, tokens: tokens.value };
+    if (oauth.value !== undefined) server.oauth = oauth.value;
   }
 
   let egress: DeploymentConfig["egress"];

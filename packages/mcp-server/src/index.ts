@@ -15,6 +15,14 @@ export {
 } from "./http.ts";
 export { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT } from "./limit.ts";
 export { jsonLogger, type Logger, type LogRecord } from "./log.ts";
+export {
+  createOAuthVerifier,
+  labelFrom,
+  type OAuthConfig,
+  type OAuthOptions,
+  type OAuthResult,
+  type OAuthVerifier,
+} from "./oauth.ts";
 export { oneLine } from "./redact.ts";
 export {
   ExtractSchema,

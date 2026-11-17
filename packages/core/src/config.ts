@@ -149,6 +149,23 @@ export interface ChatConfig {
   search?: { url: string; apiKeyEnv?: string };
 }
 
+/**
+ * Silica as an OAuth 2.1 resource server. It validates tokens from `issuer` and never issues any.
+ * Nothing secret is configured: the keys are fetched from the issuer.
+ */
+export interface OAuthConfig {
+  /** The authorization server: the `iss` of its tokens. */
+  issuer: string;
+  /** This server's canonical URL (e.g. `https://silica.example.com/mcp`): the required `aud`. */
+  resource: string;
+  /** Where the issuer's keys are. Absent: found from the issuer's metadata. */
+  jwksUri?: string;
+  /** Scopes a token must carry. Absent: none required. */
+  scopes: string[];
+  /** The claim whose value labels the contributor (default `sub`). */
+  labelClaim: string;
+}
+
 /** `silica.config.yaml` for a deployment. */
 export interface DeploymentConfig {
   stores: StoreEntry[];
@@ -159,6 +176,8 @@ export interface DeploymentConfig {
     port: number;
     /** Bearer tokens are read from environment variables; the config holds only their names. */
     tokens: Array<{ label: string; env: string }>;
+    /** Optional OAuth 2.1 resource-server mode: bearer JWTs from an external issuer. */
+    oauth?: OAuthConfig;
   };
   /** Deployment-wide upper bound on sources. Absent: only the store allowlists apply. */
   egress?: { allow: AllowRule[] };

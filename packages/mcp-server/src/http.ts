@@ -252,12 +252,9 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
             const result = await oauth.verify(presented);
             if (result.ok) {
               // A person's label never doubles as a static token's: that would credit them as it.
-              label =
-                result.label === undefined
-                  ? ""
-                  : staticLabels.has(result.label)
-                    ? `oauth-${result.label}`
-                    : result.label;
+              // An unlabelled caller is "" here, so it is told apart from "not authenticated".
+              label = staticLabels.has(result.label ?? "") ? `oauth-${result.label}` : result.label;
+              label ??= "";
             } else if (result.reason === "unavailable") {
               return reply(
                 res,
@@ -331,7 +328,7 @@ export async function startSilicaHttp(engine: Engine, options: HttpOptions): Pro
         ? "/mcp"
         : path === "/healthz"
           ? "/healthz"
-          : oauth?.metadataPaths.includes(path ?? "")
+          : oauth?.metadataPaths.includes(path as string)
             ? "/metadata"
             : "other";
     res.on("close", () =>

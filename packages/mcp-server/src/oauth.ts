@@ -204,7 +204,7 @@ export function createOAuthVerifier(
       if (config.scopes.length > 0) {
         const have = scopesOf(payload);
         if (!config.scopes.every((s) => have.has(s))) {
-          return { ok: false, reason: "insufficient_scope", scope: config.scopes.join(" ") };
+          return { ok: false, reason: "insufficient_scope", scope: scope as string };
         }
       }
       return { ok: true, label: labelFrom(payload[config.labelClaim]) };

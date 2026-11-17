@@ -64,20 +64,24 @@ export class FormatStore implements BundleStore {
     this.#vault = new VaultStore(options);
   }
 
-  /** The adapter for the store's format as it is now. */
-  async #current(): Promise<BundleStore> {
+  /** The store's format as it is now. */
+  #detect(): Promise<StoreFormat> {
     // Looked up once a second at most: a verify of many facts makes many calls.
     const now = Date.now();
     if (this.#detected === undefined || now - this.#detectedAt > DETECT_TTL_MS) {
       this.#detected = detectFormat(this.root);
       this.#detectedAt = now;
     }
-    return (await this.#detected) === "obsidian" ? this.#vault : this.#okf;
+    return this.#detected;
   }
 
-  async format(): Promise<StoreFormat> {
-    await this.#current();
-    return this.#detected as Promise<StoreFormat>;
+  /** The adapter for the store's format as it is now. */
+  async #current(): Promise<BundleStore> {
+    return (await this.#detect()) === "obsidian" ? this.#vault : this.#okf;
+  }
+
+  format(): Promise<StoreFormat> {
+    return this.#detect();
   }
 
   async search(query: string, limit: number): Promise<FactHit[]> {

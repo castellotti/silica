@@ -102,11 +102,9 @@ export async function readVault(
 
   const hash = createHash("sha256");
   hash.update(`${scope}\n`);
-  for (const { file, bytes } of files) {
+  const hashed = sidecar === undefined ? files : [...files, { file: SIDECAR_FILE, bytes: sidecar }];
+  for (const { file, bytes } of hashed) {
     hash.update(`${file}\0${createHash("sha256").update(bytes).digest("hex")}\n`);
-  }
-  if (sidecar !== undefined) {
-    hash.update(`${SIDECAR_FILE}\0${createHash("sha256").update(sidecar).digest("hex")}\n`);
   }
   return {
     scope,

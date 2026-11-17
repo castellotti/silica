@@ -29,11 +29,10 @@ import {
   IssueList,
   lineStarts,
   newlineOf,
-  parseYaml,
   renderYaml,
   resolveLocus,
 } from "@silica/store-okf";
-import { parseNote } from "./note.ts";
+import { parseNote, readNoteFrontmatter } from "./note.ts";
 import type { Sidecar, SidecarNote } from "./sidecar.ts";
 import { isVaultPath, type Scope } from "./vault.ts";
 import { flattenWikilinks } from "./wikilinks.ts";
@@ -191,13 +190,7 @@ function mergeRef(entry: SidecarNote, source: SourceRef): void {
 function writeLocus(change: ChangeSet, text: string, file: string): string {
   const blocks = scanMarkdown(text);
   const at = change.fact.at;
-  let fm: Record<string, unknown> | undefined;
-  if (blocks.start > 0) {
-    const parsed = parseYaml(blocks.lines.slice(1, blocks.start - 1).join("\n"));
-    if (parsed.ok && (parsed.value === null || isPlainObject(parsed.value))) {
-      fm = (parsed.value ?? {}) as Record<string, unknown>;
-    }
-  }
+  const fm = readNoteFrontmatter(blocks, file, new IssueList());
   const current = resolveLocus(at, blocks, fm);
   // The note holds links, the change holds what a reader sees: compare the latter.
   const holds =

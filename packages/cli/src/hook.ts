@@ -9,7 +9,7 @@
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { RESEARCH_DIRECTIVE } from "@silica/core";
+import { needsResearch, RESEARCH_DIRECTIVE } from "@silica/core";
 import { findDeployment } from "@silica/runtime";
 import { EXIT, type Io, parse, runEngine, UsageError } from "./common.ts";
 
@@ -187,12 +187,6 @@ async function postToolUse(input: Json, dir: string, session: string): Promise<u
     await bump(dir, { submitsAfterDirective: 1 });
   }
   return undefined;
-}
-
-/** Whether a silica_lookup result (as the client hands it to a hook) carries a research directive. */
-export function needsResearch(response: unknown): boolean {
-  const text = typeof response === "string" ? response : JSON.stringify(response ?? "");
-  return text.includes(RESEARCH_DIRECTIVE.slice(0, 60)) || /Research needed \(/.test(text);
 }
 
 /**

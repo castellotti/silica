@@ -42,6 +42,12 @@ export const RESEARCH_DIRECTIVE =
   "the value and where you found it, so the store can be corrected. If you do not, give your " +
   "answer and say plainly that it is unverified.";
 
+/** Whether a lookup result (text, or the data a client hands over) carries a research directive. */
+export function needsResearch(response: unknown): boolean {
+  const text = typeof response === "string" ? response : JSON.stringify(response ?? "");
+  return text.includes(RESEARCH_DIRECTIVE.slice(0, 60)) || /Research needed \(/.test(text);
+}
+
 export interface LookupRequest {
   query: string;
   /** Store id, for the caller to resolve with {@link pickStore}. Default: the first store. */

@@ -53,7 +53,39 @@ describe("the facts put before the model", () => {
   });
 });
 
+describe("what the facts hook leaves behind", () => {
+  it("records no gap and no count for a prompt the store cannot answer", async () => {
+    const h = await start([]);
+    await h.session.prompt("zebra quartz xylophone");
+    await h.session.prompt("/silica gaps");
+    expect(h.notes.at(-1)).toBe("Silica: no open gaps.");
+  });
+
+  it("does not add the same facts twice while they are still in the model's context", async () => {
+    const h = await start([]);
+    await h.session.prompt("What port does service-a use?");
+    await h.session.prompt("What port does service-a use?");
+    expect(added(h, "silica-facts")).toHaveLength(1);
+  });
+});
+
 describe("the gate at the end of the turn", () => {
+  it("is off with the facts hook when the settings turn the hooks off", async () => {
+    const h = await start([ZEBRA, "I do not know.", "Unused."], {
+      settings: { config: "<deployment>", hooks: false },
+    });
+    await h.session.prompt("What do zebras migrate for?");
+    expect(added(h, "silica-research")).toEqual([]);
+    expect(h.modelCalls()).toBe(2);
+  });
+
+  it("is not satisfied by a submit that failed", async () => {
+    const h = await start([ZEBRA, ["silica_submit", {}], "I do not know.", "Unverified."]);
+    await h.session.prompt("What do zebras migrate for?");
+    expect(h.results()[1]?.isError).toBe(true);
+    expect(added(h, "silica-research")).toHaveLength(1);
+  });
+
   it("sends the model back once when research was asked for and nothing was submitted", async () => {
     // The model looks up what the store lacks, then answers without researching, twice over.
     const h = await start([ZEBRA, "I do not know.", "Still no source."]);
@@ -139,6 +171,23 @@ describe("the change as shown", () => {
     expect(diffLines(null, "x\ny")).toEqual(["+ x", "+ y"]);
   });
 
+  it("says so when it cannot show a change in full, and names what it left out", () => {
+    const big = Array.from({ length: 400 }, (_, i) => `${"x".repeat(80)} ${i}`).join("\n");
+    const text = describeChange({
+      store: "main",
+      branch: "silica/x",
+      title: "Big",
+      edits: [
+        { path: "a.md", previous: null, next: big },
+        { path: "b.md", previous: null, next: big },
+        { path: "c.md", previous: "1", next: "2" },
+      ],
+    } as never);
+    expect(text).toContain("NOT SHOWN IN FULL");
+    expect(text).toMatch(/b\.md \(new file, not shown\)/);
+    expect(text.length).toBeLessThan(9000);
+  });
+
   it("names the store, the branch and each file", () => {
     const text = describeChange({
       store: "main",
@@ -179,5 +228,8 @@ describe("research with the host's model", () => {
     expect(parseFindings("nothing found")).toEqual([]);
     expect(parseFindings('[{"value": 3}]')).toEqual([]);
     expect(parseFindings("[not json]")).toEqual([]);
+    // A bracket in the prose before the list, and a source that is not a recipe.
+    expect(parseFindings(`See [1] for details: ${JSON.stringify([finding])}`)).toEqual([finding]);
+    expect(parseFindings('[{"value": "v", "source": ["x"]}]')).toEqual([]);
   });
 });

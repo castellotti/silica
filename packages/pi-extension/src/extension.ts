@@ -54,7 +54,7 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
     const turn: Turn = { pending: false, blocked: false };
     const counters = noCounters();
     if (remote !== undefined) {
-      registerGate(pi, turn, counters);
+      registerGate(pi, turn, counters, async () => global.settings.hooks !== false);
       pi.registerMcpServer(SERVER_NAME, {
         url: remote.url,
         ...(remote.tokenEnv !== undefined
@@ -76,7 +76,8 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
 
     const settingsFor = (ctx: Context): Running => {
       const trusted = ctx.isProjectTrusted();
-      const key = `${ctx.cwd}\n${trusted}`;
+      // Whether a person can be asked is fixed when the engine starts, so it is part of the key.
+      const key = `${ctx.cwd}\n${trusted}\n${ctx.hasUI}`;
       if (running?.key !== key) {
         // Work for another folder or another trust decision gets its own engine; the old one is
         // finished first so that two never write the same state directory.
@@ -154,8 +155,10 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
 
     pi.on("session_shutdown", () => stop());
 
-    registerGate(pi, turn, counters);
-    registerInjection(pi, turn, counters, async (ctx, query) => {
+    const hooksOn = async (ctx: Context) =>
+      (await settingsFor(ctx).settings.catch(() => undefined))?.hooks !== false;
+    registerGate(pi, turn, counters, hooksOn);
+    registerInjection(pi, counters, async (ctx, query) => {
       const settings = await settingsFor(ctx).settings;
       if (settings.hooks === false) return undefined;
       const engine = await engineFor(ctx);
@@ -163,7 +166,8 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
       const result = await engine.lookupAny(
         { query, ...(settings.store !== undefined ? { store: settings.store } : {}) },
         LOOKUP_DEADLINE_MS,
-        { readOnly: true },
+        // No change to a store, and nothing recorded: a prompt such as "thanks" is not a gap.
+        { readOnly: true, record: false },
       );
       // Nothing matched: say nothing, so a prompt the store has no bearing on costs no context.
       return result.facts.length === 0 && result.gaps.length === 0 ? undefined : result.summary;

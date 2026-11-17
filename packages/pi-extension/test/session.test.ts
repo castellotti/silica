@@ -106,8 +106,8 @@ describe("the extension in a Pi session", () => {
     expect(h.notes[0]).toMatch(/1 store\(s\)\n {2}main: available/);
     await h.session.prompt("Is there anything about zebras?");
     await h.session.prompt("/silica gaps");
-    // The model's lookup and the lookup of the prompt itself each opened one.
-    expect(h.notes.at(-1)).toMatch(/2 open gap\(s\)\n.*main: migration pattern zebra/);
+    // Only the model's own lookup opened one: the lookup of the prompt records nothing.
+    expect(h.notes.at(-1)).toMatch(/1 open gap\(s\)\n.*main: migration pattern zebra/);
     await h.session.prompt("/silica bogus");
     expect(h.notes.at(-1)).toBe("Usage: /silica [status|gaps]");
   });

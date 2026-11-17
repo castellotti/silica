@@ -4,7 +4,7 @@
 // goes wrong inside them is dropped.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { RESEARCH_DIRECTIVE } from "@silica/core";
+import { needsResearch, RESEARCH_DIRECTIVE } from "@silica/core";
 
 /** How long the lookup of a prompt may take. */
 export const LOOKUP_DEADLINE_MS = 3000;
@@ -49,38 +49,46 @@ function textOf(content: ReadonlyArray<{ type: string; text?: string }>): string
   return content.map((c) => (c.type === "text" ? (c.text ?? "") : "")).join("");
 }
 
-/** Whether a `silica_lookup` result carries a research directive. */
-export function needsResearch(text: string): boolean {
-  try {
-    const research = (JSON.parse(text) as { research?: unknown }).research;
-    if (Array.isArray(research) && research.length > 0) return true;
-  } catch {
-    // Not JSON: look for the directive's own words.
-  }
-  return text.includes(RESEARCH_DIRECTIVE.slice(0, 60));
-}
+/** Whether the hooks are on for the call of this context (`hooks: false` turns them off). */
+export type Enabled = (ctx: ExtensionContext) => Promise<boolean>;
 
 /**
  * The gate: notes what each lookup and submit of the turn said, and at the end of the turn sends
  * the model back once when it owes research. Works the same for tools of this extension and for
  * those of a remote Silica server.
  */
-export function registerGate(pi: ExtensionAPI, turn: Turn, counters: HookCounters): void {
-  pi.on("tool_result", (event) => {
+export function registerGate(
+  pi: ExtensionAPI,
+  turn: Turn,
+  counters: HookCounters,
+  enabled: Enabled,
+): void {
+  // A new prompt starts a new turn (a run started by a custom message only continues one).
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (event.messageType !== "user" || !(await enabled(ctx))) return undefined;
+    turn.pending = false;
+    turn.blocked = false;
+    return undefined;
+  });
+  pi.on("tool_result", async (event, ctx) => {
+    if (!(await enabled(ctx))) return undefined;
     const tool = event.toolName.split("__").pop();
     if (tool === "silica_lookup" && !event.isError) {
       if (needsResearch(textOf(event.content))) {
         turn.pending = true;
         counters.researchNeeded++;
       }
-    } else if (tool === "silica_submit" && turn.pending) {
+      // A submit that failed has recorded nothing, so the turn still owes its research.
+    } else if (tool === "silica_submit" && !event.isError && turn.pending) {
       turn.pending = false;
       counters.submitsAfterDirective++;
     }
+    return undefined;
   });
-  pi.on("agent_before_settle", (event) => {
+  pi.on("agent_before_settle", async (event, ctx) => {
     // Only a turn that ran to its end owes anything; an abort or an error is the person's call.
     if (event.outcome !== "completed" || !turn.pending || turn.blocked) return undefined;
+    if (!(await enabled(ctx))) return undefined;
     turn.blocked = true;
     counters.gateBlocks++;
     return {
@@ -100,23 +108,26 @@ export function registerGate(pi: ExtensionAPI, turn: Turn, counters: HookCounter
 }
 
 /** Puts the store's facts in front of the model before each prompt it answers. */
-export function registerInjection(
-  pi: ExtensionAPI,
-  turn: Turn,
-  counters: HookCounters,
-  lookup: Lookup,
-): void {
+export function registerInjection(pi: ExtensionAPI, counters: HookCounters, lookup: Lookup): void {
+  // What was put before the model last: the same facts are not added again while they are still in
+  // its context.
+  let previous: string | undefined;
   pi.on("before_agent_start", async (event, ctx) => {
-    // A new run starts a new turn, except one that only continues a custom message.
     if (event.messageType !== "user") return undefined;
-    turn.pending = false;
-    turn.blocked = false;
     const query = event.prompt.trim().slice(0, MAX_QUERY_CHARS);
     if (query === "") return undefined;
+    // The whole of it is bounded, the start of the engine included: a prompt never waits for Silica.
+    let timer: NodeJS.Timeout | undefined;
     try {
       counters.promptLookups++;
-      const summary = await lookup(ctx, query);
-      if (summary === undefined) return undefined;
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(resolve, LOOKUP_DEADLINE_MS + 500, undefined);
+      });
+      const work = lookup(ctx, query);
+      work.catch(() => {});
+      const summary = await Promise.race([work, late]);
+      if (summary === undefined || summary === previous) return undefined;
+      previous = summary;
       counters.promptInjected++;
       return {
         message: {
@@ -131,6 +142,8 @@ export function registerInjection(
       };
     } catch {
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   });
 }

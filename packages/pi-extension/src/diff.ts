@@ -84,11 +84,31 @@ export function diffLines(previous: string | null, next: string): string[] {
 
 /** The text of the confirmation: the change's title, where it goes, and what it does to each file. */
 export function describeChange(req: WriteRequest): string {
-  const parts = [`${req.title}`, `Store: ${req.store}, branch: ${req.branch}`];
+  const head = [`${req.title}`, `Store: ${req.store}, branch: ${req.branch}`];
+  const shown: string[] = [];
+  let used = head.join("\n").length;
+  let omitted = 0;
+  let trimmed = false;
   for (const edit of req.edits) {
     const kind = edit.previous === null ? "new file" : "changed";
-    parts.push("", `${edit.path} (${kind})`, ...diffLines(edit.previous, edit.next));
+    const lines = diffLines(edit.previous, edit.next);
+    if (lines.some((l) => l.startsWith("… ("))) trimmed = true;
+    const block = ["", `${edit.path} (${kind})`, ...lines].join("\n");
+    // A file whose diff does not fit is named, never half-shown: the person is told what is missing.
+    if (used + block.length > MAX_TOTAL_CHARS) {
+      omitted++;
+      shown.push(`\n${edit.path} (${kind}, not shown)`);
+      continue;
+    }
+    used += block.length;
+    shown.push(block);
   }
-  const text = parts.join("\n");
-  return text.length <= MAX_TOTAL_CHARS ? text : `${text.slice(0, MAX_TOTAL_CHARS)}\n… (cut)`;
+  const warning =
+    omitted > 0 || trimmed
+      ? [
+          `NOT SHOWN IN FULL: ${omitted} file(s) left out${trimmed ? " and long diffs cut" : ""}. ` +
+            "Decline if you cannot judge the change from this.",
+        ]
+      : [];
+  return [...head, ...warning, ...shown].join("\n");
 }

@@ -15,7 +15,6 @@ import {
   type Fetched,
   type Fetcher,
   type FetchFailure,
-  type FetchFailureReason,
   type Level,
   type Probed,
   type Verdict,
@@ -59,8 +58,7 @@ class Source implements Fetcher {
 }
 
 function gone(): FetchFailure {
-  const reason: FetchFailureReason = "not-found";
-  return { ok: false, reason, detail: "not found" };
+  return { ok: false, reason: "not-found", detail: "not found" };
 }
 
 const deps = (fetcher: Fetcher): VerifyDeps => ({
@@ -127,14 +125,14 @@ export interface Row {
 }
 
 export async function scoreAll(cases: readonly Case[] = CASES): Promise<Row[]> {
-  const rows: Row[] = [];
-  for (const c of cases) {
-    rows.push({
-      case: c,
-      outcomes: { derived: await score(c, "derived"), pinned: await score(c, "pinned") },
-    });
-  }
-  return rows;
+  return Promise.all(
+    cases.map(
+      async (c): Promise<Row> => ({
+        case: c,
+        outcomes: { derived: await score(c, "derived"), pinned: await score(c, "pinned") },
+      }),
+    ),
+  );
 }
 
 /** The 95% Wilson score interval for k of n, as percentages. */
@@ -147,6 +145,8 @@ export function wilson(k: number, n: number): [number, number] {
   const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
   return [Math.max(0, (centre - half) * 100), Math.min(100, (centre + half) * 100)];
 }
+
+const bump = (m: Map<string, number>, key: string) => m.set(key, (m.get(key) ?? 0) + 1);
 
 const pct = (k: number, n: number) => (n === 0 ? "n/a" : `${((100 * k) / n).toFixed(0)}%`);
 const interval = (k: number, n: number) => {
@@ -214,7 +214,7 @@ export function report(rows: readonly Row[]): string {
     for (const row of rows) {
       const o = row.outcomes[strategy];
       if (row.case.label === "supported" && o.applicable && o.accepted) {
-        byLevel.set(o.level, (byLevel.get(o.level) ?? 0) + 1);
+        bump(byLevel, o.level);
       }
     }
     const lost = tally(rows, strategy, "source-moved");
@@ -249,7 +249,7 @@ export function report(rows: readonly Row[]): string {
       const o = r.outcomes[strategy];
       if (!o.applicable) continue;
       const key = `${o.level}${o.problem ? ` (${o.problem})` : ""}`;
-      levels.set(key, (levels.get(key) ?? 0) + 1);
+      bump(levels, key);
     }
     out.push("Verdicts given, all cases:", "");
     for (const [key, count] of [...levels].sort((a, b) => b[1] - a[1]))

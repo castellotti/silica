@@ -84,7 +84,7 @@ export function diffLines(previous: string | null, next: string): string[] {
 
 /** The text of the confirmation: the change's title, where it goes, and what it does to each file. */
 export function describeChange(req: WriteRequest): string {
-  const head = [`${req.title}`, `Store: ${req.store}, branch: ${req.branch}`];
+  const head = [req.title, `Store: ${req.store}, branch: ${req.branch}`];
   const shown: string[] = [];
   let used = head.join("\n").length;
   let omitted = 0;

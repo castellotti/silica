@@ -15,6 +15,17 @@ describe("the benchmark", () => {
     expect(committed).toBe(report(await scoreAll()));
   });
 
+  it("is quoted correctly in docs/limitations.md", async () => {
+    const doc = await readFile(join(import.meta.dirname, "..", "docs", "limitations.md"), "utf8");
+    const results = await readFile(join(import.meta.dirname, "RESULTS.md"), "utf8");
+    for (const [, accepted, total] of results.matchAll(
+      /\*\*(?:Supported|Contradicted) facts accepted\*\*[^:]*: (\d+) of (\d+)/g,
+    )) {
+      expect(doc).toContain(`${accepted} of ${total}`);
+    }
+    expect(doc).toContain(`${CASES.length} labelled`);
+  });
+
   it("never accepts a source that is gone or a fact whose source moved, by any method", async () => {
     for (const row of await scoreAll()) {
       if (row.case.label !== "source-gone" && row.case.label !== "source-moved") continue;

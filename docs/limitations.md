@@ -46,21 +46,28 @@ A fact counts as _accepted_ when the verdict is `re-derived`, `unchanged` or `te
 
 **Results** (sample sizes are in the table; intervals are 95% Wilson intervals):
 
-|                                          | derived                | pinned                   |
-| ---------------------------------------- | ---------------------- | ------------------------ |
-| supported facts accepted                 | 10 of 24 (42%; 24–61%) | 21 of 21 (100%; 85–100%) |
-| unsupported facts accepted               | 0 of 66 (0%; 0–6%)     | 21 of 54 (39%; 27–52%)   |
-| facts that could not be checked this way | 0                      | 15 of 90                 |
+|                                                                         | derived                | pinned                   |
+| ----------------------------------------------------------------------- | ---------------------- | ------------------------ |
+| supported facts accepted                                                | 10 of 24 (42%; 24–61%) | 21 of 21 (100%; 85–100%) |
+| contradicted facts accepted (value-changed, negated, wrong-attribution) | 0 of 46 (0%; 0–8%)     | 21 of 34 (62%; 45–76%)   |
+| moved or unreachable sources accepted                                   | 0 of 20                | 0 of 20                  |
+| facts that could not be checked this way                                | 0                      | 15 of 90                 |
 
 What the rows show:
 
-- **Derived mode accepted no unsupported fact**, and paid for it: it accepts only verbatim copies
-  (10 of 24 supported cases). A reformatted, reworded or paraphrased fact is reported as `drifted`.
-  That is the intended trade: a person looks at those.
-- **The term check accepts most unsupported facts that keep the same words.** Of the cases it could
-  check: all 13 wrong-attribution cases, all 3 negated ones, and the 5 value-changed cases where
-  the old value is still mentioned. It rejected the value-changed cases whose old figure no longer
-  occurs (13 of 13), and every moved or missing source (20 of 20).
+- **Derived mode accepted no contradicted fact**, and paid for it: it accepts verbatim copies and
+  differences in whitespace only (8 verbatim and 2 whitespace-only of the 24 supported cases). The
+  other 14, which include 4 paraphrased facts and 4 reformattings that add markup or change line
+  breaks, are reported as `drifted`: by design, derived mode cannot accept a fact that is not a
+  copy. That is the intended trade (a person looks at those), and the 42% reflects this mix of
+  cases, not a rate to expect.
+- **The term check accepts most contradicted facts that keep the same words.** Of the cases it
+  could check: all 13 wrong-attribution cases, all 3 negated ones, and the 5 value-changed cases
+  where the old value is still mentioned. It rejected the value-changed cases whose old figure no
+  longer occurs (13 of 13), and every moved or missing source (20 of 20; the fact in a moved case
+  may still be true, but the check cannot find it).
+- **The pinned 100% is mostly `unchanged`.** In 12 of the 21 supported cases the source did not
+  change, so the pin still matched; only 9 supported cases exercised the term check.
 - **Most negated facts cannot be pinned at all**: 11 of 14 negated cases have no checkable term (a
   sentence such as "Uploads are encrypted at rest." contains no number, name or identifier), so
   prose like that can only be checked in derived mode or attested.
@@ -74,9 +81,11 @@ What the rows show:
   a rate to expect.
 - **Small samples.** The intervals are wide; a subgroup of 3 or 5 cases supports no more than "it
   happened". The 90 cases are not a random sample of anything.
-- **Labelled by the author.** One person assigned the labels, from the text, before any score was
-  computed, and the cases were not changed afterwards. Borderline labels (a partial negation, a
-  value that is true of one of two subjects) are a judgement call.
+- **Labelled by the author.** One person assigned the labels, from the text. The cases were written
+  to cover kinds of change, including ones a term check is known to miss, so the counts per kind
+  (for example the 5 "old value still mentioned" cases) are chosen, not observed. Borderline
+  labels (a partial negation, a change of week, a value true of one of two subjects) are a
+  judgement call.
 - **The selection of failure types is mine.** Other kinds of change (a table cell, a code block
   changing meaning, a source that is itself wrong, a source that is out of date but unchanged) are
   not measured. A fact that is false at the source is checked as true.

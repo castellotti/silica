@@ -25,6 +25,9 @@ import {
 import { CASES, type Case, LABELS, type Label } from "./cases.ts";
 
 export const STRATEGIES = ["derived", "pinned"] as const;
+/** Labels where the source now says something other than the fact. */
+const CONTRADICTED: readonly Label[] = ["value-changed", "negated", "wrong-attribution"];
+
 export type Strategy = (typeof STRATEGIES)[number];
 
 const HEADING = "Facts";
@@ -189,7 +192,7 @@ export function report(rows: readonly Row[]): string {
     const unpinnable = rows.filter((r) => !r.outcomes[strategy].applicable);
     if (unpinnable.length > 0) {
       out.push(
-        `${unpinnable.length} of ${rows.length} cases could not be checked this way at all (the fact has no checkable term, or a term is absent from the source it was written from) and are left out of the table below.`,
+        `${unpinnable.length} of ${rows.length} cases could not be checked this way at all (the fact has no checkable term to pin) and are left out of the table below.`,
         "",
       );
     }
@@ -201,16 +204,26 @@ export function report(rows: readonly Row[]): string {
       out.push(
         `| ${label} | ${t.n} | ${t.accepted} | ${pct(t.accepted, t.n)} | ${interval(t.accepted, t.n)} |`,
       );
-      if (label !== "supported") {
+      if (CONTRADICTED.includes(label)) {
         wrongN += t.n;
         wrongAccepted += t.accepted;
       }
     }
     const s = tally(rows, strategy, "supported");
+    const byLevel = new Map<string, number>();
+    for (const row of rows) {
+      const o = row.outcomes[strategy];
+      if (row.case.label === "supported" && o.applicable && o.accepted) {
+        byLevel.set(o.level, (byLevel.get(o.level) ?? 0) + 1);
+      }
+    }
+    const lost = tally(rows, strategy, "source-moved");
+    const gone = tally(rows, strategy, "source-gone");
     out.push(
       "",
-      `- **Supported facts accepted** (the fact is true and was recognised): ${s.accepted} of ${s.n}, ${pct(s.accepted, s.n)} (${interval(s.accepted, s.n)}).`,
-      `- **Wrong facts accepted** (a fact the source does not support was shown as checked): ${wrongAccepted} of ${wrongN}, ${pct(wrongAccepted, wrongN)} (${interval(wrongAccepted, wrongN)}).`,
+      `- **Supported facts accepted** (the fact is true and was recognised): ${s.accepted} of ${s.n}, ${pct(s.accepted, s.n)} (${interval(s.accepted, s.n)}); by level: ${[...byLevel].map(([l, c]) => `${l} ${c}`).join(", ") || "none"}.`,
+      `- **Contradicted facts accepted** (the source now says something else: value-changed, negated, wrong-attribution): ${wrongAccepted} of ${wrongN}, ${pct(wrongAccepted, wrongN)} (${interval(wrongAccepted, wrongN)}).`,
+      `- **Moved or unreachable sources accepted**: ${lost.accepted + gone.accepted} of ${lost.n + gone.n}.`,
       "",
     );
 

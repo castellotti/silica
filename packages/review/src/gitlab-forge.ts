@@ -10,7 +10,7 @@
 //   POST /merge_requests/:iid/approve                            approve
 //   PUT  /merge_requests/:iid/merge  (sha, squash)               merge
 
-import { runGh } from "@silica/writers";
+import { type GitlabProject, runGh } from "@silica/writers";
 import { type ForgeClient, type PullRequest, STATUS_CONTEXT } from "./forge.ts";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -27,20 +27,14 @@ type Transport = (
   accept?: readonly number[],
 ) => Promise<{ status: number; data: unknown }>;
 
-export interface GitlabProjectRef {
-  host: string;
-  /** `group/subgroup/project` */
-  path: string;
-}
-
-export interface GitlabRestOptions extends GitlabProjectRef {
+export interface GitlabRestOptions extends GitlabProject {
   token: string;
   /** Default `https://<host>/api/v4`. */
   apiUrl?: string;
   fetch?: Fetch;
 }
 
-export interface GlabOptions extends GitlabProjectRef {
+export interface GlabOptions extends GitlabProject {
   /** The `glab` command. Default `glab`. */
   command?: string;
   /** A directory inside the repository. */
@@ -105,7 +99,7 @@ const STATES: Record<"success" | "failure" | "pending", string> = {
   pending: "pending",
 };
 
-function forge(call: Transport, project: GitlabProjectRef): ForgeClient {
+function forge(call: Transport, project: GitlabProject): ForgeClient {
   const base = `/projects/${seg(project.path)}`;
   const mr = (j: Json): PullRequest => {
     const refs = (j.diff_refs ?? {}) as Json;

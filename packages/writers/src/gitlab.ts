@@ -179,38 +179,40 @@ async function propose(
     throw new GitlabError(`the base branch ${base} has no commit`, 0);
 
   const prefix = o.pathPrefix ?? "";
-  const actions: Array<Record<string, string>> = [];
-  for (const edit of req.edits) {
-    const path = `${prefix}${edit.path}`;
-    const current = await call(
-      "GET",
-      `${project}/repository/files/${encodeURIComponent(path)}?ref=${encodeURIComponent(baseSha)}`,
-      undefined,
-      [404],
-    );
-    if (current.status !== 404) {
-      if (field(current.data, "encoding") !== "base64") {
-        throw new GitlabError(`${edit.path} cannot be read through the GitLab files API`, 0);
-      }
-      const text = Buffer.from(String(field(current.data, "content") ?? ""), "base64").toString(
-        "utf8",
+  const actions = await Promise.all(
+    req.edits.map(async (edit): Promise<Record<string, string>> => {
+      const path = `${prefix}${edit.path}`;
+      const current = await call(
+        "GET",
+        `${project}/repository/files/${encodeURIComponent(path)}?ref=${encodeURIComponent(baseSha)}`,
+        undefined,
+        [404],
       );
-      if (text !== edit.previous) {
-        throw new GitlabError(
-          `${edit.path} differs on ${base} from the copy the change was made on`,
-          0,
+      const absent = current.status === 404;
+      if (!absent) {
+        if (field(current.data, "encoding") !== "base64") {
+          throw new GitlabError(`${edit.path} cannot be read through the GitLab files API`, 0);
+        }
+        const text = Buffer.from(String(field(current.data, "content") ?? ""), "base64").toString(
+          "utf8",
         );
+        if (text !== edit.previous) {
+          throw new GitlabError(
+            `${edit.path} differs on ${base} from the copy the change was made on`,
+            0,
+          );
+        }
+      } else if (edit.previous !== null) {
+        throw new GitlabError(`${edit.path} is not on ${base}, where the change expected it`, 0);
       }
-    } else if (edit.previous !== null) {
-      throw new GitlabError(`${edit.path} is not on ${base}, where the change expected it`, 0);
-    }
-    actions.push({
-      action: current.status === 404 ? "create" : "update",
-      file_path: path,
-      content: Buffer.from(edit.next, "utf8").toString("base64"),
-      encoding: "base64",
-    });
-  }
+      return {
+        action: absent ? "create" : "update",
+        file_path: path,
+        content: Buffer.from(edit.next, "utf8").toString("base64"),
+        encoding: "base64",
+      };
+    }),
+  );
 
   // One commit on the base's tip. `force` moves a stale branch of the same name (Silica's own) to it.
   await call("POST", `${project}/repository/commits`, {

@@ -545,9 +545,10 @@ export class Engine {
     const credentials = [
       ...(github && "tokenEnv" in github ? [{ host: "github.com", env: github.tokenEnv }] : []),
       ...(gitlab
-        ? ["gitlab.com", ...(gitlab.hosts ?? [])]
-            .map((h) => h.toLowerCase())
-            .map((host) => ({ host, env: gitlab.tokenEnv }))
+        ? ["gitlab.com", ...(gitlab.hosts ?? [])].map((h) => ({
+            host: h.toLowerCase(),
+            env: gitlab.tokenEnv,
+          }))
         : []),
     ];
     // Fetchers measure the deadline with the engine's clock, like the verifier.

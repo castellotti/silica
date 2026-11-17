@@ -6,9 +6,14 @@ and `git`.
 ## 1. Install
 
 ```sh
+npm config set @castellotti:registry https://npm.pkg.github.com
+npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"   # needs the read:packages scope
 npm install --global @castellotti/cli
 silica --version
 ```
+
+The packages are served by GitHub Packages and are private to people with access to the repository;
+the `gh auth token` line uses your GitHub sign-in (`gh auth refresh -s read:packages` adds the scope).
 
 Or run it from a clone of the repository, with no global install:
 

@@ -44,7 +44,6 @@
     "esbuild": "0.28.2"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "registry": "https://npm.pkg.github.com"
   }
 }

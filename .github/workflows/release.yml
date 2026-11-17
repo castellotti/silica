@@ -5,7 +5,9 @@
 # 2. `publish` runs only if `test` passed, the repository variable SILICA_RELEASE_ENABLED is `true`
 #    (it is not set until release day) and only after someone approves the `npm-release`
 #    environment (Settings > Environments: add required reviewers there). It publishes the very
-#    tarballs that were tested, with provenance, using the NPM_TOKEN secret of that environment.
+#    tarballs that were tested to GitHub Packages (npm.pkg.github.com) with the workflow's own
+#    GITHUB_TOKEN. Packages published from a private repository are private: only people granted
+#    access to the repository or the package can install them. No npm account or token is involved.
 #
 # Nothing here runs on a push, a tag or a pull request.
 name: release
@@ -72,12 +74,13 @@ jobs:
     environment: npm-release
     permissions:
       contents: read
-      id-token: write # npm provenance
+      packages: write
     steps:
       - uses: actions/setup-node@v7
         with:
           node-version: "26.0.0"
-          registry-url: https://registry.npmjs.org
+          registry-url: https://npm.pkg.github.com
+          scope: "@castellotti"
       - uses: actions/download-artifact@v5
         with:
           name: tarballs
@@ -86,7 +89,7 @@ jobs:
       # this version is skipped, so a failed run can be started again.
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           for t in artifacts/*.tgz; do
@@ -95,6 +98,6 @@ jobs:
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already published; skipping"
             else
-              npm publish "$t" --access public --provenance
+              npm publish "$t"
             fi
           done

@@ -186,14 +186,14 @@ function deadlineFailure(ms: number): Failure {
   };
 }
 
+/** The version the server reports when the caller gives none; a test keeps it equal to package.json. */
+export const SERVER_VERSION = "0.1.0";
+
 /**
  * Builds the server. What a tool is annotated with follows the stores' write settings as they are
  * now: with every store's write mode `disabled` a call never changes anything, otherwise lookup
  * and submit may propose a change to a store.
  */
-/** The version the server reports when the caller gives none; a test keeps it equal to package.json. */
-export const SERVER_VERSION = "0.1.0";
-
 export async function createSilicaServer(
   engine: Engine,
   options: SilicaServerOptions = {},

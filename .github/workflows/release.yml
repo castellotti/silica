@@ -83,8 +83,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           for t in artifacts/*.tgz; do
-            name=$(tar -xOzf "$t" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).name")
-            version=$(tar -xOzf "$t" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")
+            read -r name version < <(tar -xOzf "$t" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0)); p.name + ' ' + p.version")
             if [ "$version" != "$VERSION" ]; then echo "$t is $version, not $VERSION"; exit 1; fi
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already published; skipping"

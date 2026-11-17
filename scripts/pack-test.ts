@@ -2,7 +2,7 @@
 // tarball, the tarballs are installed into an empty project with an empty npm cache, and the quick
 // start is run against that install. Nothing here publishes anything.
 //
-// Usage: node scripts/pack-test.ts [--keep]   (run `npm run build` and the CLI bundle first, or
+// Usage: node scripts/pack-test.ts [--keep] [--tarballs <dir>]   (run `npm run build` and the CLI bundle first, or
 //        use `npm run pack:test`, which does)
 
 import { execFileSync } from "node:child_process";
@@ -13,7 +13,8 @@ import { join, resolve } from "node:path";
 const ROOT = join(import.meta.dirname, "..");
 const keep = process.argv.includes("--keep");
 // With --tarballs <dir> the tested tarballs are kept there: those exact files are what is published.
-const keepTarballs = process.argv[process.argv.indexOf("--tarballs") + 1];
+const tarballsFlag = process.argv.indexOf("--tarballs");
+const keepTarballs = tarballsFlag === -1 ? undefined : process.argv[tarballsFlag + 1];
 
 interface Manifest {
   name: string;
@@ -47,10 +48,7 @@ function check(ok: boolean, what: string): void {
 
 const work = await mkdtemp(join(tmpdir(), "silica-pack-"));
 try {
-  const packs =
-    process.argv.includes("--tarballs") && keepTarballs
-      ? resolve(keepTarballs)
-      : join(work, "tarballs");
+  const packs = keepTarballs ? resolve(keepTarballs) : join(work, "tarballs");
   const project = join(work, "project");
   const cache = join(work, "npm-cache");
   await mkdir(packs, { recursive: true });

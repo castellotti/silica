@@ -10,6 +10,7 @@
     "includes": [
       "**",
       "!fixtures",
+      "!bench/RESULTS.md",
       "!packages/plugin-claude-code/plugin",
       "!packages/pi-extension/skills"
     ]

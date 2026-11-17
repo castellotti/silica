@@ -3,10 +3,19 @@
 // support and registers no tools of its own. `/silica` shows what Silica holds, either way.
 
 import { homedir } from "node:os";
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Engine, findDeployment } from "@silica/runtime";
 import { loadSettings, type Settings } from "./config.ts";
+import { describeChange } from "./diff.ts";
+import {
+  LOOKUP_DEADLINE_MS,
+  noCounters,
+  registerGate,
+  registerInjection,
+  type Turn,
+} from "./hooks.ts";
+import { hostModelResearcher } from "./researcher.ts";
 import { registerTools } from "./tools.ts";
 
 /** The name Pi gives the remote server; its tools are `mcp__silica__<tool>`. */
@@ -19,12 +28,14 @@ export interface ExtensionOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-/** What the extension needs of the context of a call, which a tool context and a command share. */
-type Context = Pick<ExtensionToolContext, "cwd" | "isProjectTrusted">;
+/** What the extension needs of the context of a call, which a tool, a hook and a command share. */
+type Context = ExtensionContext;
 
 interface Running {
   key: string;
   trusted: boolean;
+  /** The context of the latest call: where a question for the person, or for the model, goes. */
+  ctx?: Context;
   settings: Promise<Settings>;
   engine?: Promise<Engine>;
 }
@@ -39,7 +50,11 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
     // tools Pi offers do not change when a project is opened.
     const global = await loadSettings({ agentDir, cwd: homedir(), trusted: false });
     const remote = global.settings.server;
+    // What the hooks remember of the turn, and count; one per extension, since Pi runs one turn at a time.
+    const turn: Turn = { pending: false, blocked: false };
+    const counters = noCounters();
     if (remote !== undefined) {
+      registerGate(pi, turn, counters);
       pi.registerMcpServer(SERVER_NAME, {
         url: remote.url,
         ...(remote.tokenEnv !== undefined
@@ -84,6 +99,7 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
 
     const engineFor = (ctx: Context): Promise<Engine> => {
       const run = settingsFor(ctx);
+      run.ctx = ctx;
       run.engine ??= run.settings.then(async (settings) => {
         // An untrusted project's own files (silica.config.yaml, .silica.yaml) are not looked for:
         // they could name stores and remotes the person never chose.
@@ -96,6 +112,20 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
           ...found,
           allowLocalRemotes: env.SILICA_ALLOW_LOCAL_REMOTES === "1",
           shell: "pi",
+          // A person can be asked only where Pi has a UI; without one, a store that asks first is
+          // never written to.
+          ...(ctx.hasUI
+            ? {
+                confirm: async (req) =>
+                  (await run.ctx?.ui.confirm(
+                    "Silica: write to the store?",
+                    describeChange(req),
+                  )) === true,
+              }
+            : {}),
+          ...(settings.research === "host-model"
+            ? { researcher: hostModelResearcher(() => run.ctx) }
+            : {}),
         });
       });
       // A failed start is tried again by the next call.
@@ -123,6 +153,21 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
     });
 
     pi.on("session_shutdown", () => stop());
+
+    registerGate(pi, turn, counters);
+    registerInjection(pi, turn, counters, async (ctx, query) => {
+      const settings = await settingsFor(ctx).settings;
+      if (settings.hooks === false) return undefined;
+      const engine = await engineFor(ctx);
+      // Looking a prompt up proposes no change to a store, whatever the store's write settings.
+      const result = await engine.lookupAny(
+        { query, ...(settings.store !== undefined ? { store: settings.store } : {}) },
+        LOOKUP_DEADLINE_MS,
+        { readOnly: true },
+      );
+      // Nothing matched: say nothing, so a prompt the store has no bearing on costs no context.
+      return result.facts.length === 0 && result.gaps.length === 0 ? undefined : result.summary;
+    });
 
     pi.registerCommand("silica", {
       description: "Show the Silica stores (status) or the questions they could not answer (gaps)",

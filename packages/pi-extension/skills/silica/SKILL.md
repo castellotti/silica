@@ -23,6 +23,11 @@ the user when that happens.
 
 Call `silica_status` to see which stores exist and whether Silica may write to them.
 
+Before you answer, Silica may already have put the facts it found for the prompt in front of you, each
+with its label. Use them as you would the result of a lookup. If the end of your turn is held back
+with a request to research, do what it says once: look into it with primary sources, or say plainly
+that the answer is unverified.
+
 ## Reading the labels
 
 Each fact comes back with a verdict:

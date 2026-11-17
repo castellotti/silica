@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, vi } from "vitest";
 import { fixtureCopy } from "../../cli/test/helpers.ts";
+import { git } from "../../runtime/test/repos.ts";
 import { createSilicaExtension } from "../src/index.ts";
 
 let root: string;
@@ -43,6 +44,12 @@ export interface Harness {
   agentDir: string;
   root: string;
   store: string;
+  /** How many times the model was asked. */
+  modelCalls(): number;
+  /** The text of each confirmation dialog the person was shown. */
+  dialogs: string[];
+  /** The branches Silica pushed to the store's remote (only with the `git` option). */
+  pushed(): string;
 }
 
 /**
@@ -50,7 +57,7 @@ export interface Harness {
  * says it is done.
  */
 export async function start(
-  calls: Array<[string, Parameters<typeof fauxToolCall>[1]]>,
+  calls: Array<[string, Parameters<typeof fauxToolCall>[1]] | string>,
   options: {
     mode?: string;
     settings?: object;
@@ -58,6 +65,13 @@ export async function start(
     project?: object;
     /** Load this built extension file instead of the source. */
     extensionPath?: string;
+    /**
+     * A git store with a remote, writing locally and asking first, whose source has moved since
+     * the fact was written, so a lookup proposes a repair.
+     */
+    git?: boolean;
+    /** The person's answer to a confirmation; `none`: Pi has no UI to ask in. Default: yes. */
+    ui?: "yes" | "no" | "none";
     /** Point Pi's agent directory at the harness's through the environment, as Pi reads it. */
     env?: boolean;
   } = {},
@@ -74,6 +88,28 @@ export async function start(
       `mode: ${options.mode ?? "disabled"}`,
     ),
   );
+  let pushed = () => "";
+  if (options.git) {
+    await writeFile(
+      config,
+      (await readFile(config, "utf8"))
+        .replace("mode: disabled", "mode: local")
+        .replace("confirm: never", "confirm: interactive"),
+    );
+    const readme = join(store, "snapshots", "service-a", "README.markdown");
+    await writeFile(
+      readme,
+      (await readFile(readme, "utf8")).replace("npm run build\n", "npm run build:prod\n"),
+    );
+    const remote = join(root, "remote.git");
+    git(store, "init", "-q");
+    git(store, "add", "-A");
+    git(store, "commit", "-q", "-m", "base");
+    git(store, "clone", "-q", "--bare", store, remote);
+    git(store, "remote", "add", "origin", remote);
+    git(store, "fetch", "-q", "origin");
+    pushed = () => git(remote, "branch", "--list", "silica/*");
+  }
   await writeFile(
     join(root, "silica.config.yaml"),
     "stores:\n  - { id: main, path: store }\nstate: state\n",
@@ -97,10 +133,12 @@ export async function start(
 
   const faux = fauxProvider();
   faux.setResponses([
-    ...calls.map(([name, args], i) =>
-      fauxAssistantMessage(fauxToolCall(name, args, { id: `call-${i}` }), {
-        stopReason: "toolUse",
-      }),
+    ...calls.map((call, i) =>
+      typeof call === "string"
+        ? fauxAssistantMessage(call)
+        : fauxAssistantMessage(fauxToolCall(call[0], call[1], { id: `call-${i}` }), {
+            stopReason: "toolUse",
+          }),
     ),
     fauxAssistantMessage("Done."),
   ]);
@@ -144,16 +182,23 @@ export async function start(
     settingsManager,
   });
   const notes: string[] = [];
-  await session.bindExtensions({
-    uiContext: {
-      notify: (message: string) => notes.push(message),
-    } as unknown as ExtensionUIContext,
-  });
+  const dialogs: string[] = [];
+  const ui = {
+    notify: (message: string) => notes.push(message),
+    confirm: async (_title: string, message: string) => {
+      dialogs.push(message);
+      return options.ui !== "no";
+    },
+  } as unknown as ExtensionUIContext;
+  await session.bindExtensions(options.ui === "none" ? {} : { uiContext: ui });
   closers.push(async () => session.dispose());
 
   return {
     session,
     notes,
+    dialogs,
+    pushed,
+    modelCalls: () => faux.state.callCount,
     root,
     agentDir,
     store,

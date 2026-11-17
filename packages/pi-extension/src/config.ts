@@ -27,6 +27,10 @@ const Settings = z.strictObject({
   maxOutput: z.number().int().min(2000).max(1_000_000).optional(),
   /** The time one call may take, in milliseconds. */
   deadlineMs: z.number().int().min(1000).max(600_000).optional(),
+  /** Put the store's facts before the model at each prompt, and gate the end of the turn. Default: on. */
+  hooks: z.boolean().optional(),
+  /** Let research use the model Pi is running (the store must allow inline research). Default: off. */
+  research: z.literal("host-model").optional(),
   server: Server.optional(),
 });
 

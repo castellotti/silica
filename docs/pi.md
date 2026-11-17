@@ -27,8 +27,35 @@ extension file.
   when the store has no answer.
 
 Writes to a store go through the same gate as everywhere else (`Engine.submit`) with the shell set to
-`pi`. A store whose `write.confirm` is `interactive` is not written to yet: the confirmation dialog
-comes with the hooks in the next phase.
+`pi`.
+
+## Hooks
+
+Two things work without the model having to remember to use Silica (turn them off with
+`"hooks": false`):
+
+- **Facts before the answer.** Before the model answers a prompt, Silica looks the prompt up (3 seconds
+  at most) and adds the facts it found, each with its label, as a hidden message; the research
+  directive comes with it when the store cannot answer. A prompt the store has no bearing on gets
+  nothing. This lookup never proposes a change to a store, whatever the store's write settings.
+- **A gate at the end of the turn.** If a `silica_lookup` asked for research and no `silica_submit`
+  followed, the model is sent back once, to look into it or to say plainly that its answer is
+  unverified. Never twice in a turn, and not after an abort or an error. It works for a remote Silica
+  server's tools too.
+
+## Confirming a write
+
+When a store writes locally (`write.mode: local`) and asks first (`write.confirm: interactive`, the
+default for a shell with a person), Pi shows the change before anything is written: the title, the
+store and branch, and each file as a short diff, with a yes/no. Declining writes nothing. Where Pi has
+no UI to ask in (print and JSON modes), nothing is written and the result says so.
+
+## Research with Pi's model
+
+With `"research": "host-model"` and a store that allows inline research (`research.inline: true`) and
+writing, a lookup that finds a gap asks the model Pi is running for findings, within the lookup's
+deadline. The model gets no tools for this and cannot write: each finding is a claim that Silica checks
+against its own fetch of the source, exactly as for `silica_submit`. Off by default.
 
 ## Settings
 
@@ -43,6 +70,8 @@ the reason, rather than being skipped: answers must not come from a store other 
 | `store`      | The store a call without a `store` uses.                                                            |
 | `maxOutput`  | Most characters of one tool result (default 32000).                                                 |
 | `deadlineMs` | The time one call may take, in milliseconds.                                                        |
+| `hooks`      | `false` turns off the facts before the answer and the end-of-turn gate. Default on.                 |
+| `research`   | `"host-model"`: research with the model Pi is running (see above). Default off.                     |
 | `server`     | `{ "url": "https://…/mcp", "tokenEnv": "NAME" }`: use a remote Silica server. Agent directory only. |
 
 Without `config`, the deployment is found the way the command line finds it (`SILICA_CONFIG`,

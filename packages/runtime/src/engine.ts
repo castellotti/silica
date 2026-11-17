@@ -802,8 +802,12 @@ export class Engine {
    * defaults allow, asking first where the store asks. The writer is built only when a change is
    * actually proposed, so a lookup with nothing to repair runs no git.
    */
-  #writerFor(runtime: StoreRuntime, store: LookupStore): { writer: Writer; credit: boolean } {
-    const policy = this.#policy(store.config.write);
+  #writerFor(
+    runtime: StoreRuntime,
+    store: LookupStore,
+    readOnly: boolean,
+  ): { writer: Writer; credit: boolean } {
+    const policy = this.#policy(store.config.write, readOnly);
     let made: Promise<Writer> | undefined;
     const lazy: Writer = {
       kind: WRITER_KINDS[policy.mode],
@@ -863,18 +867,19 @@ export class Engine {
     request: LookupRequest,
     expiresAt: number,
     listed?: readonly ListedCandidate[],
+    readOnly = this.#readOnly,
   ): Promise<LookupResult> {
     const store = await runtime.lookupStore();
-    const { writer, credit } = this.#writerFor(runtime, store);
-    const research = this.#inlineResearch(store);
+    const { writer, credit } = this.#writerFor(runtime, store, readOnly);
+    const research = this.#inlineResearch(store, readOnly);
     const deps = this.#deps(store, writer, credit, listed);
     return lookup(request, research ? { ...deps, research } : deps, { expiresAt });
   }
 
   /** The write policy of a store for this engine (see `resolvePolicy`). */
-  #policy(write: StoreConfig["write"]): WritePolicy {
+  #policy(write: StoreConfig["write"], readOnly = this.#readOnly): WritePolicy {
     return resolvePolicy(
-      this.#readOnly ? { ...write, mode: "disabled" } : write,
+      readOnly ? { ...write, mode: "disabled" } : write,
       this.#shell,
       this.#confirm !== undefined,
     );
@@ -884,9 +889,12 @@ export class Engine {
    * Inline research for a store, when there is an adapter, the store allows it, and a change could
    * be written at all (research that cannot be recorded is not worth its cost).
    */
-  #inlineResearch(store: LookupStore): ReturnType<typeof inlineResearch> | undefined {
+  #inlineResearch(
+    store: LookupStore,
+    readOnly: boolean,
+  ): ReturnType<typeof inlineResearch> | undefined {
     if (this.#researcher === undefined || !store.config.research.inline) return undefined;
-    if (!this.#policy(store.config.write).allowed) {
+    if (!this.#policy(store.config.write, readOnly).allowed) {
       return undefined;
     }
     return inlineResearch(
@@ -906,31 +914,39 @@ export class Engine {
    * {@link Engine.lookupAny}. The answer does not wait for the lookup's state writes (gap,
    * counters); {@link Engine.settled} does.
    */
-  async lookup(request: LookupRequest, deadlineMs?: number): Promise<LookupResult> {
+  async lookup(
+    request: LookupRequest,
+    deadlineMs?: number,
+    options: { readOnly?: boolean } = {},
+  ): Promise<LookupResult> {
     request = withoutEmptyStore(request);
     const store = this.#one(request.store);
     const expiresAt = this.#expiresAt(deadlineMs);
     // Without an explicit store, a query nothing answered may point at a listed store.
     const listed = request.store === undefined ? this.#candidates() : undefined;
-    return this.#lookupIn(store, request, expiresAt, listed);
+    return this.#lookupIn(store, request, expiresAt, listed, options.readOnly ?? this.#readOnly);
   }
 
   /**
    * A lookup in the store(s) the call is about: one store gives a {@link LookupResult}; several
    * (no store named, no default) are all searched and the answers merged into a
    * {@link CrossLookupResult}, each hit labelled with its store. Gaps and counters are recorded
-   * per store.
+   * per store. With `readOnly` this call proposes no change to any store, whatever the store's
+   * write settings.
    */
   async lookupAny(
     request: LookupRequest,
     deadlineMs?: number,
+    options: { readOnly?: boolean } = {},
   ): Promise<LookupResult | CrossLookupResult> {
     const stores = this.#select(request.store);
-    if (stores.length === 1) return this.lookup(request, deadlineMs);
+    if (stores.length === 1) return this.lookup(request, deadlineMs, options);
     const expiresAt = this.#expiresAt(deadlineMs);
     // One store that cannot be read must not hide what the others know.
     const settled = await Promise.allSettled(
-      stores.map((s) => this.#lookupIn(s, request, expiresAt)),
+      stores.map((s) =>
+        this.#lookupIn(s, request, expiresAt, undefined, options.readOnly ?? this.#readOnly),
+      ),
     );
     const results: LookupResult[] = [];
     const skipped: Array<{ id: string; error: string }> = [];
@@ -1030,7 +1046,7 @@ export class Engine {
   async submit(request: SubmitRequest): Promise<SubmitResult> {
     const context = await this.#pinContext(request.store);
     const runtime = this.#one(request.store);
-    const { writer, credit } = this.#writerFor(runtime, context.store);
+    const { writer, credit } = this.#writerFor(runtime, context.store, this.#readOnly);
     const day = this.#clock.now().toISOString().slice(0, 10);
     return submit(
       {

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deploymentFromEnv, Engine } from "@silica/runtime";
+import { deploymentFromEnv, Engine } from "@castellotti/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import { type ForgeClient, type PullRequest, watch } from "../src/index.ts";
 

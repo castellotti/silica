@@ -11,8 +11,8 @@ import {
   PLACEHOLDER,
   type StoreConfig,
   scanMarkdown,
-} from "@silica/core";
-import { applyChangeToConcept, parseYaml } from "@silica/store-okf";
+} from "@castellotti/core";
+import { applyChangeToConcept, parseYaml } from "@castellotti/store-okf";
 
 /** One revision of a store: all its facts, and the files that differ between the two revisions. */
 export interface Side {

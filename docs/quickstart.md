@@ -6,7 +6,7 @@ and `git`.
 ## 1. Install
 
 ```sh
-npm install --global @silica/cli
+npm install --global @castellotti/cli
 silica --version
 ```
 
@@ -15,7 +15,7 @@ Or run it from a clone of the repository, with no global install:
 ```sh
 git clone https://github.com/castellotti/silica.git && cd silica
 npm ci
-npm run bundle -w @silica/cli
+npm run bundle -w @castellotti/cli
 alias silica="node $PWD/packages/cli/dist/silica.mjs"
 ```
 

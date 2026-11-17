@@ -5,7 +5,7 @@ import {
   validateLocus,
   validateSourceRecipe,
   validateXSilica,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { expectError } from "../helpers.ts";
 

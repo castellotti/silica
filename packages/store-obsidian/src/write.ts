@@ -19,7 +19,7 @@ import {
   scanMarkdown,
   validateFactSpec,
   validateSourceRecipe,
-} from "@silica/core";
+} from "@castellotti/core";
 import {
   applySplices,
   bodyEdits,
@@ -31,7 +31,7 @@ import {
   newlineOf,
   renderYaml,
   resolveLocus,
-} from "@silica/store-okf";
+} from "@castellotti/store-okf";
 import { parseNote, readNoteFrontmatter } from "./note.ts";
 import type { Sidecar, SidecarNote } from "./sidecar.ts";
 import { isVaultPath, type Scope } from "./vault.ts";

@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/runtime";
+export const PACKAGE_NAME = "@castellotti/runtime";
 
 export type { ClaimOutcome, ClaimRequest, ClaimResult } from "./claim.ts";
 export {

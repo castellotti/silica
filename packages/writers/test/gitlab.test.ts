@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { ChangeSet, WriteRequest } from "@silica/core";
+import type { ChangeSet, WriteRequest } from "@castellotti/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { gitlabWriter, parseGitlabRemote } from "../src/index.ts";
 

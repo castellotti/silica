@@ -5,7 +5,7 @@ import {
   parseGitRepo,
   parseHttpsUrl,
   type SourceRecipe,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
 const git = (repo: string, path = "README.md"): SourceRecipe => ({ kind: "git", repo, path });

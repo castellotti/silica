@@ -13,7 +13,7 @@ WORKDIR /src
 COPY package.json package-lock.json tsconfig*.json ./
 COPY packages ./packages
 RUN npm ci --ignore-scripts \
- && npm run bundle -w @silica/cli
+ && npm run bundle -w @castellotti/cli
 
 # --- run: Node, git (stores and sources are git repositories), and the one file ------------------
 FROM node:26-slim

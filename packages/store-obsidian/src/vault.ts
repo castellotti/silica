@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { Fact, FactKey, StoreConfig } from "@silica/core";
+import type { Fact, FactKey, StoreConfig } from "@castellotti/core";
 import {
   type BundleLimits,
   type Concept,
@@ -21,7 +21,7 @@ import {
   type SnapshotFile,
   STORE_CONFIG_FILE,
   type StoreIssue,
-} from "@silica/store-okf";
+} from "@castellotti/store-okf";
 import { parseNote } from "./note.ts";
 import { parseSidecar, SIDECAR_FILE, type Sidecar } from "./sidecar.ts";
 

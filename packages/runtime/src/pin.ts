@@ -19,8 +19,8 @@ import {
   type PinRefusal,
   type PinTermCheck,
   type SourceRecipe,
-} from "@silica/core";
-import { type BundleStore, ChangeError } from "@silica/store-okf";
+} from "@castellotti/core";
+import { type BundleStore, ChangeError } from "@castellotti/store-okf";
 import { mapLimited } from "./map-limited.ts";
 
 /** What `pin` was asked to do. */

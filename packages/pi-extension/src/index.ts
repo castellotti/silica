@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/pi-extension";
+export const PACKAGE_NAME = "@castellotti/pi-extension";
 
 import { createSilicaExtension } from "./extension.ts";
 

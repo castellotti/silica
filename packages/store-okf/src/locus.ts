@@ -11,7 +11,7 @@ import {
   normalise,
   PLACEHOLDER,
   stripFootnotes,
-} from "@silica/core";
+} from "@castellotti/core";
 
 export interface ResolvedLocus {
   state: LocusState;

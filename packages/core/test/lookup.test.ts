@@ -16,7 +16,7 @@ import {
   type StoreConfig,
   type Verdict,
   validateStoreConfig,
-} from "@silica/core";
+} from "@castellotti/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeFetcher, MemoryState, TestClock } from "./helpers.ts";
 

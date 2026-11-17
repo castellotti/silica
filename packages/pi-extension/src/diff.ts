@@ -1,7 +1,7 @@
 // What a person is shown before Silica writes to their store: which branch, and what changes in
 // each file, as a short diff.
 
-import type { WriteRequest } from "@silica/core";
+import type { WriteRequest } from "@castellotti/core";
 
 const CONTEXT_LINES = 2;
 const MAX_FILE_LINES = 60;

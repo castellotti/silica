@@ -19,7 +19,7 @@ import {
   scanMarkdown,
   validateFactSpec,
   validateSourceRecipe,
-} from "@silica/core";
+} from "@castellotti/core";
 import { bodyEdits } from "./body.ts";
 import { parseConcept } from "./concept.ts";
 import { applySplices, lineStarts, newlineOf, type Splice } from "./edit.ts";

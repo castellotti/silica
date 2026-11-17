@@ -1,5 +1,5 @@
 {
-  "name": "silica-monorepo",
+  "name": "castellotti-silica-monorepo",
   "private": true,
   "description": "Self-verification and research layer for knowledge stores.",
   "license": "Apache-2.0",
@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
-    "build:plugin": "npm run build -w @silica/plugin-claude-code",
+    "build:plugin": "npm run build -w @castellotti/plugin-claude-code",
     "clean": "node scripts/clean.ts",
     "lint": "biome check .",
     "format": "biome check --write .",
@@ -21,10 +21,10 @@
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm run test",
     "bench": "node --conditions=@silica/source bench/cli.ts",
-    "pack:test": "npm run build && npm run bundle -w @silica/cli && node scripts/pack-test.ts",
+    "pack:test": "npm run build && npm run bundle -w @castellotti/cli && node scripts/pack-test.ts",
     "smoke:container": "node scripts/smoke-container.ts",
     "hooks:install": "node scripts/install-hooks.ts",
-    "build:pi": "npm run build -w @silica/pi-extension"
+    "build:pi": "npm run build -w @castellotti/pi-extension"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",

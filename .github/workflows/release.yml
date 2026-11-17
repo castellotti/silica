@@ -2,7 +2,8 @@
 #
 # 1. `test` builds, runs the checks, packs every published package, installs the tarballs into an
 #    empty project with an empty npm cache and runs the quick start against that install.
-# 2. `publish` runs only if `test` passed and only after someone approves the `npm-release`
+# 2. `publish` runs only if `test` passed, the repository variable SILICA_RELEASE_ENABLED is `true`
+#    (it is not set until release day) and only after someone approves the `npm-release`
 #    environment (Settings > Environments: add required reviewers there). It publishes the very
 #    tarballs that were tested, with provenance, using the NPM_TOKEN secret of that environment.
 #
@@ -59,7 +60,9 @@ jobs:
 
   publish:
     needs: test
-    if: inputs.publish
+    # Off until the repository variable SILICA_RELEASE_ENABLED is set to `true` (Settings > Secrets and
+    # variables > Actions > Variables). Unset, nothing here can publish, whoever starts the workflow.
+    if: inputs.publish && vars.SILICA_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: npm-release

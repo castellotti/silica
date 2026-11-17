@@ -1,5 +1,5 @@
-import type { Verdict } from "@silica/core";
-import type { CheckedFact, VerifyReport } from "@silica/runtime";
+import type { Verdict } from "@castellotti/core";
+import type { CheckedFact, VerifyReport } from "@castellotti/runtime";
 import { describe, expect, it } from "vitest";
 import { renderVerify } from "../src/format.ts";
 

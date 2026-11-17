@@ -12,7 +12,7 @@ import {
   type WriteOutcome,
   type WriteRequest,
   type Writer,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { MemoryState, TestClock } from "./helpers.ts";
 

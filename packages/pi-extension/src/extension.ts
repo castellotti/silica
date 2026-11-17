@@ -3,9 +3,9 @@
 // support and registers no tools of its own. `/silica` shows what Silica holds, either way.
 
 import { homedir } from "node:os";
+import { Engine, findDeployment } from "@castellotti/runtime";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Engine, findDeployment } from "@silica/runtime";
 import { loadSettings, type Settings } from "./config.ts";
 import { describeChange } from "./diff.ts";
 import {

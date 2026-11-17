@@ -15,7 +15,7 @@ import {
   type Probed,
   parseGitRepo,
   type SourceRecipe,
-} from "@silica/core";
+} from "@castellotti/core";
 import { type AddressOptions, type ResolvedAddress, resolvePublic } from "./address.ts";
 import {
   type AllowOptions,

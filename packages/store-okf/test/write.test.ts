@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ChangeSet, FactSpec } from "@silica/core";
+import type { ChangeSet, FactSpec } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { applyChangeToConcept, applyLogEntry, ChangeError } from "../src/write.ts";
 import { defaultConfig, FIXTURE_STORE, md } from "./helpers.ts";

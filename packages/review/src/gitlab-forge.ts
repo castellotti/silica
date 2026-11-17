@@ -10,7 +10,7 @@
 //   POST /merge_requests/:iid/approve                            approve
 //   PUT  /merge_requests/:iid/merge  (sha, squash)               merge
 
-import { type GitlabProject, runGh } from "@silica/writers";
+import { type GitlabProject, runGh } from "@castellotti/writers";
 import { type ForgeClient, type PullRequest, STATUS_CONTEXT } from "./forge.ts";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;

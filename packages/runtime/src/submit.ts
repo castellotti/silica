@@ -27,7 +27,7 @@ import {
   validateExtract,
   validateSourceRecipe,
   wholeSeconds,
-} from "@silica/core";
+} from "@castellotti/core";
 import { fetchSource, type PinContext } from "./pin.ts";
 
 export interface SubmitRequest {

@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/store-obsidian";
+export const PACKAGE_NAME = "@castellotti/store-obsidian";
 
 export {
   cloneSidecar,

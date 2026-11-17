@@ -1,7 +1,7 @@
 // The result of `verify-pr`: one outcome per changed fact, the changes outside any fact, privacy
 // findings, and the two renderings (JSON, markdown). The check never merges anything.
 
-import type { Fact, StoreConfig, Verdict } from "@silica/core";
+import type { Fact, StoreConfig, Verdict } from "@castellotti/core";
 import type { OutsideChange } from "./diff.ts";
 
 export const FACT_RESULTS = [

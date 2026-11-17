@@ -1,7 +1,7 @@
 // What a scanner is: a pure function from the text of a source to the facts it proposes. A scanner
 // reads no files, makes no requests and writes nothing; the generator fetches, checks and writes.
 
-import type { Extract, Locus } from "@silica/core";
+import type { Extract, Locus } from "@castellotti/core";
 
 /** A fact a scanner proposes. Always `derived`: the extractor reproduces what the concept says. */
 export interface ProposedFact {

@@ -1,5 +1,5 @@
 {
-  "name": "@silica/core",
+  "name": "@castellotti/core",
   "version": "0.1.0",
   "description": "Silica core: fact model, verification and research pipeline. Pure, no I/O.",
   "license": "Apache-2.0",

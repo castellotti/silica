@@ -10,7 +10,7 @@ import type {
   FileEdit,
   StoreAdapter,
   StoreConfig,
-} from "@silica/core";
+} from "@castellotti/core";
 import {
   type Bundle,
   type BundleLimits,
@@ -50,7 +50,7 @@ export interface OkfSnapshot {
 
 /**
  * What the engine needs of a store that holds its facts in files: the shared surface of the OKF
- * bundle and of the Obsidian vault (`@silica/store-obsidian`).
+ * bundle and of the Obsidian vault (`@castellotti/store-obsidian`).
  */
 export interface BundleStore extends StoreAdapter {
   readonly root: string;

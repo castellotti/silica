@@ -1,4 +1,4 @@
-import { IssueList } from "@silica/store-okf";
+import { IssueList } from "@castellotti/store-okf";
 import { describe, expect, it } from "vitest";
 import { parseSidecar, refsOf, renderSidecar, SIDECAR_FILE } from "../src/sidecar.ts";
 

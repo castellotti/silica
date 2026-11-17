@@ -1,7 +1,7 @@
 // Adversarial probes for pin computation: each mutates the source or the fact in a way that must
 // change what is written. A pin is never written for a claim the source does not support.
 
-import { buildPin, type Fact, factFingerprint } from "@silica/core";
+import { buildPin, type Fact, factFingerprint } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { md } from "../helpers.ts";
 

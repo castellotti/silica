@@ -29,7 +29,7 @@ import {
   type SourceRecipe,
   scannerForFile,
   wholeSeconds,
-} from "@silica/core";
+} from "@castellotti/core";
 import {
   DEFAULT_MARKDOWN_OPTIONS,
   makefileScanner,
@@ -37,8 +37,8 @@ import {
   type ProposedFact,
   packageJsonScanner,
   type Skipped,
-} from "@silica/scanners";
-import { ChangeError, isBundlePath, RESERVED_FILES } from "@silica/store-okf";
+} from "@castellotti/scanners";
+import { ChangeError, isBundlePath, RESERVED_FILES } from "@castellotti/store-okf";
 import { mapLimited } from "./map-limited.ts";
 import { fetchSource, type PinContext, writeChecked } from "./pin.ts";
 

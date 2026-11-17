@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type Finding, type Researcher, validateStoreConfig } from "@silica/core";
-import { parseYaml } from "@silica/store-okf";
+import { type Finding, type Researcher, validateStoreConfig } from "@castellotti/core";
+import { parseYaml } from "@castellotti/store-okf";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EXIT, main } from "../src/index.ts";
 import { fixtureCopy, replace } from "./helpers.ts";

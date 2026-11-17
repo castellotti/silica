@@ -1,6 +1,6 @@
 // OKF reserved files (`index.md`, `log.md`): never concepts, only checked for structure.
 
-import { isDate, isPlainObject, type MdBlocks, scanMarkdown } from "@silica/core";
+import { isDate, isPlainObject, type MdBlocks, scanMarkdown } from "@castellotti/core";
 import type { IssueList } from "./issues.ts";
 import { parseYaml } from "./yaml.ts";
 

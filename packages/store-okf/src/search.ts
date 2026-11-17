@@ -8,7 +8,7 @@ import {
   normalise,
   stripFootnotes,
   searchTerms as terms,
-} from "@silica/core";
+} from "@castellotti/core";
 import type { Concept } from "./concept.ts";
 
 /** Most hits returned by one search. */

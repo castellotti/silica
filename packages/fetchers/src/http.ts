@@ -5,7 +5,14 @@ import { type RequestOptions, request } from "node:https";
 import type { LookupFunction } from "node:net";
 import { createSecureContext, rootCertificates, type SecureContext } from "node:tls";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
-import type { FetchCtx, Fetched, Fetcher, FetchFailure, Probed, SourceRecipe } from "@silica/core";
+import type {
+  FetchCtx,
+  Fetched,
+  Fetcher,
+  FetchFailure,
+  Probed,
+  SourceRecipe,
+} from "@castellotti/core";
 import { type AddressOptions, type ResolvedAddress, resolvePublic } from "./address.ts";
 import {
   type AllowOptions,

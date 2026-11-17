@@ -15,7 +15,7 @@ npm run check
 ## Repository layout
 
 ```
-packages/<name>/        one npm workspace per package, named @silica/<name>
+packages/<name>/        one npm workspace per package, named @castellotti/<name>
   src/                  TypeScript sources (ESM)
   test/                 Vitest tests (*.test.ts)
 fixtures/               test data shared by packages; kept byte-exact (Biome skips it)
@@ -24,31 +24,33 @@ scripts/                repository maintenance scripts, run directly with Node
 ```
 
 Dependencies between packages point one way: integrations depend on adapters, adapters depend on
-`@silica/core`, and `@silica/core` depends on nothing and performs no I/O of its own. Its build configuration has no
+`@castellotti/core`, and `@castellotti/core` depends on nothing and performs no I/O of its own. Its build configuration has no
 Node.js types, so an accidental `node:*` import or Node global in core fails `npm run typecheck`.
 
-Eleven packages are published to npm under `@silica/` (all but the Claude Code plugin and the Pi
+Eleven packages are published to npm under `@castellotti/` (all but the Claude Code plugin and the Pi
 extension, which are `private`). They share one version. A release is made by the `release`
 workflow, started by hand: it runs the checks, packs every package, installs the tarballs into an
 empty project with an empty npm cache and runs the quick start, and only then, after approval of
 the `npm-release` environment, publishes with provenance. `npm run pack:test` does the pack and
-clean-install test locally and publishes nothing.
+clean-install test locally and publishes nothing. Publishing is switched off until the repository
+variable `SILICA_RELEASE_ENABLED` is set to `true`, and the `npm-release` environment and the
+`NPM_TOKEN` secret do not exist until release day.
 
 ## Scripts
 
-| Script                          | What it does                                                     |
-| ------------------------------- | ---------------------------------------------------------------- |
-| `npm run check`                 | Lint, typecheck and test. **This is the merge gate.**            |
-| `npm run lint`                  | Biome lint and format check.                                     |
-| `npm run format`                | Apply Biome formatting and safe fixes.                           |
-| `npm run typecheck`             | Type-check every package, including tests, without emitting.     |
-| `npm test`                      | Run the Vitest suite once (`npm run test:watch` to watch).       |
-| `npm run build`                 | Compile packages to `dist/` with TypeScript project references.  |
-| `npm run clean`                 | Remove build output.                                             |
-| `npm run bundle -w @silica/cli` | Bundle the CLI into one file, `packages/cli/dist/silica.mjs`.    |
-| `npm run hooks:install`         | Opt in to a git pre-push hook that runs `npm run check`.         |
-| `npm run bench`                 | Score the verification benchmark; writes `bench/RESULTS.md`.     |
-| `npm run pack:test`             | Pack every package and run the quick start from a clean install. |
+| Script                               | What it does                                                     |
+| ------------------------------------ | ---------------------------------------------------------------- |
+| `npm run check`                      | Lint, typecheck and test. **This is the merge gate.**            |
+| `npm run lint`                       | Biome lint and format check.                                     |
+| `npm run format`                     | Apply Biome formatting and safe fixes.                           |
+| `npm run typecheck`                  | Type-check every package, including tests, without emitting.     |
+| `npm test`                           | Run the Vitest suite once (`npm run test:watch` to watch).       |
+| `npm run build`                      | Compile packages to `dist/` with TypeScript project references.  |
+| `npm run clean`                      | Remove build output.                                             |
+| `npm run bundle -w @castellotti/cli` | Bundle the CLI into one file, `packages/cli/dist/silica.mjs`.    |
+| `npm run hooks:install`              | Opt in to a git pre-push hook that runs `npm run check`.         |
+| `npm run bench`                      | Score the verification benchmark; writes `bench/RESULTS.md`.     |
+| `npm run pack:test`                  | Pack every package and run the quick start from a clean install. |
 
 Remove the hook with `npm run hooks:install -- --remove`. The hook checks your working tree as it
 is, including uncommitted changes.
@@ -58,7 +60,7 @@ is, including uncommitted changes.
 - ESM only, `strict` mode, and `erasableSyntaxOnly`: no enums, namespaces or parameter properties,
   so sources run unchanged under Node's built-in type stripping.
 - Relative imports use the `.ts` extension; the build rewrites them to `.js`.
-- Tests import other workspace packages by package name (for example `@silica/core`). A custom
+- Tests import other workspace packages by package name (for example `@castellotti/core`). A custom
   export condition resolves them to their TypeScript sources, so tests and type checking never
   need a build first.
 - Runtime dependencies must be pure JavaScript. No native add-ons.

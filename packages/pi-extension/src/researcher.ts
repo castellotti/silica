@@ -3,8 +3,8 @@
 // anything is written. The model is given no tools here and no way to write; what it names is a
 // claim, not a fact.
 
+import type { Finding, ResearchBrief, Researcher } from "@castellotti/core";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Finding, ResearchBrief, Researcher } from "@silica/core";
 
 /** The context of the call in progress, or undefined when there is none (nothing then researches). */
 export type ContextSource = () => ExtensionContext | undefined;

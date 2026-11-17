@@ -1,7 +1,7 @@
 // What the review runners need from a forge: read a pull request, publish a report on it, merge.
 // Two implementations: the GitHub REST API with a token, and the `gh` command.
 
-import { runGh } from "@silica/writers";
+import { runGh } from "@castellotti/writers";
 
 export interface PullRequest {
   number: number;

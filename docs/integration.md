@@ -34,9 +34,9 @@ and pins live in one sidecar file. See [obsidian.md](obsidian.md).
 
 ## 3. Write a store adapter
 
-For any other format, implement `StoreAdapter` from `@silica/core`, the one interface between the
+For any other format, implement `StoreAdapter` from `@castellotti/core`, the one interface between the
 verifier and a store. Silica's own OKF and Obsidian readers are implementations of it
-(`@silica/store-okf`, `@silica/store-obsidian`).
+(`@castellotti/store-okf`, `@castellotti/store-obsidian`).
 
 ```ts
 interface StoreAdapter {
@@ -57,7 +57,7 @@ The rules an adapter keeps:
 
 - **Read-only by default.** `search`, `getFact` and `listFacts` change nothing. `applyChange` only
   _computes_ the file edits (`{ path, previous, next }`); writing them, committing and opening a
-  pull request belong to a writer (`@silica/writers`), which Silica runs under the store's
+  pull request belong to a writer (`@castellotti/writers`), which Silica runs under the store's
   `write` policy.
 - **Deterministic.** The same store revision and query give the same ranked answer: no model, no
   clock, no network.
@@ -73,7 +73,7 @@ The verifier is a function. It needs the fact, a fetcher for each kind of source
 deadline, and it never throws: anything unexpected becomes `unverified`.
 
 ```ts
-import { verifyFact, buildPin, type Fact, type Fetcher } from "@silica/core";
+import { verifyFact, buildPin, type Fact, type Fetcher } from "@castellotti/core";
 
 const verdict = await verifyFact(
   fact, // a Fact, from your adapter
@@ -93,7 +93,7 @@ const verdict = await verifyFact(
 // verdict.level is one of: re-derived, unchanged, terms-present, attested, unverified
 ```
 
-`@silica/fetchers` provides fetchers for local files, git repositories over https and web pages,
+`@castellotti/fetchers` provides fetchers for local files, git repositories over https and web pages,
 with the allowlist, size limits and address checks the service relies on. The
 [benchmark code](../bench/run.ts) is a complete small example that scores the verifier with an
 in-memory fetcher.

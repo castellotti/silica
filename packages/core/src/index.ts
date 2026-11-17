@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/core";
+export const PACKAGE_NAME = "@castellotti/core";
 
 export * from "./allow.ts";
 export * from "./config.ts";

@@ -11,7 +11,7 @@ import {
   type StoreConfig,
   scanMarkdown,
   type XSilica,
-} from "@silica/core";
+} from "@castellotti/core";
 import {
   BODY_FACT_ID,
   buildFact,
@@ -22,7 +22,7 @@ import {
   parseYaml,
   reportDuplicateHeadings,
   stringList,
-} from "@silica/store-okf";
+} from "@castellotti/store-okf";
 import { refsOf, type SidecarNote, xSilicaOf } from "./sidecar.ts";
 import { flattenWikilinks } from "./wikilinks.ts";
 

@@ -2,7 +2,7 @@
 
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { oneLine, resolveScope, type Scope, type StoreEntry } from "@silica/core";
+import { oneLine, resolveScope, type Scope, type StoreEntry } from "@castellotti/core";
 import {
   type Clash,
   type DirectoryStatus,
@@ -19,7 +19,7 @@ import {
   withoutStore,
   withStore,
   writeRegistry,
-} from "@silica/runtime";
+} from "@castellotti/runtime";
 import {
   allowLocalRemotes,
   EXIT,

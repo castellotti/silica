@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChangeSet, WriteRequest } from "@silica/core";
+import type { ChangeSet, WriteRequest } from "@castellotti/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { localGitWriter, recipeOf, recipeWriter } from "../src/index.ts";
 

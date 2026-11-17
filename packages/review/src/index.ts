@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/review";
+export const PACKAGE_NAME = "@castellotti/review";
 
 export { type ChangedFact, type Diff, diffStores, type OutsideChange, type Side } from "./diff.ts";
 export {

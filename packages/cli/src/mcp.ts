@@ -56,7 +56,7 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
   }
   const limit = outputLimit(values, io);
   // The MCP SDK is only loaded when this command runs.
-  const mcp = await import("@silica/mcp-server");
+  const mcp = await import("@castellotti/mcp-server");
   if (limit !== undefined && limit < mcp.MIN_MAX_OUTPUT) {
     throw new UsageError(`The output limit must be at least ${mcp.MIN_MAX_OUTPUT} characters.`);
   }

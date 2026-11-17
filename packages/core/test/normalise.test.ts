@@ -1,4 +1,4 @@
-import { contentHash, normalise, sha256Hex } from "@silica/core";
+import { contentHash, normalise, sha256Hex } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
 describe("normalise", () => {

@@ -2,7 +2,6 @@
 // input shapes and result shapes are the MCP server's; only the host's calling convention differs
 // (a failure is thrown, a result carries its data in `details`).
 
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import {
   DEFAULT_MAX_OUTPUT,
   fit,
@@ -15,8 +14,9 @@ import {
   TOOL_TEXT,
   VerifyInput,
   verifyKeys,
-} from "@silica/mcp-server";
-import type { Engine } from "@silica/runtime";
+} from "@castellotti/mcp-server";
+import type { Engine } from "@castellotti/runtime";
+import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { type TSchema, Type } from "typebox";
 import * as z from "zod/v4";
 import type { Settings } from "./config.ts";

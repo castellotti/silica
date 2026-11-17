@@ -1,7 +1,7 @@
 // The `recipe` writer: the change as data. A client that has its own forge tools performs the
 // steps; Silica touches nothing.
 
-import type { RecipeOp, WriteOutcome, WriteRequest, Writer } from "@silica/core";
+import type { RecipeOp, WriteOutcome, WriteRequest, Writer } from "@castellotti/core";
 
 export interface RecipeOptions {
   /** The branch the pull request targets. */

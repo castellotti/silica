@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { sha256, sha256Hex, utf8Encode } from "@silica/core";
+import { sha256, sha256Hex, utf8Encode } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
 const nodeHex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");

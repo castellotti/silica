@@ -1,5 +1,5 @@
 {
-  "name": "@silica/runtime",
+  "name": "@castellotti/runtime",
   "version": "0.1.0",
   "description": "Silica runtime: loads configuration and assembles stores, fetchers and state into an engine.",
   "license": "Apache-2.0",
@@ -27,13 +27,13 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.1.0",
-    "@silica/fetchers": "0.1.0",
-    "@silica/scanners": "0.1.0",
-    "@silica/state-file": "0.1.0",
-    "@silica/store-obsidian": "0.1.0",
-    "@silica/store-okf": "0.1.0",
-    "@silica/writers": "0.1.0"
+    "@castellotti/core": "0.1.0",
+    "@castellotti/fetchers": "0.1.0",
+    "@castellotti/scanners": "0.1.0",
+    "@castellotti/state-file": "0.1.0",
+    "@castellotti/store-obsidian": "0.1.0",
+    "@castellotti/store-okf": "0.1.0",
+    "@castellotti/writers": "0.1.0"
   },
   "publishConfig": {
     "access": "public",

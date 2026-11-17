@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/writers";
+export const PACKAGE_NAME = "@castellotti/writers";
 
 export {
   appJwt,

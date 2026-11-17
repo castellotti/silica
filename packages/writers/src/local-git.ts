@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@silica/core";
+import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@castellotti/core";
 import { gh, git, type Ran, type RunOptions } from "./run.ts";
 
 export interface LocalGitOptions {

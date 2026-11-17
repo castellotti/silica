@@ -1,7 +1,7 @@
 // The input and output schemas of the four tools. The SDK checks every result against its output
 // schema, so these are also the contract a client can rely on.
 
-import { LEVELS, PROBLEMS } from "@silica/core";
+import { LEVELS, PROBLEMS } from "@castellotti/core";
 import * as z from "zod/v4";
 
 const store = z

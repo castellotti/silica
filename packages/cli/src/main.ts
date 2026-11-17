@@ -3,9 +3,9 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { type GapStatus, validateGenerateConfig } from "@silica/core";
-import { type Engine, FormatStore } from "@silica/runtime";
-import { parseYaml } from "@silica/store-okf";
+import { type GapStatus, validateGenerateConfig } from "@castellotti/core";
+import { type Engine, FormatStore } from "@castellotti/runtime";
+import { parseYaml } from "@castellotti/store-okf";
 import {
   EXIT,
   helped,

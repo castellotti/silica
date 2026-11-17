@@ -1,4 +1,4 @@
-import { factFingerprint } from "@silica/core";
+import { factFingerprint } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { BODY_FACT_ID, parseConcept } from "../src/concept.ts";
 import { brief, concept, defaultConfig, md, newIssues } from "./helpers.ts";

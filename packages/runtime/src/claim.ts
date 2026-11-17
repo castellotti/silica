@@ -13,7 +13,7 @@ import {
   type SourceRecipe,
   validateExtract,
   validateSourceRecipe,
-} from "@silica/core";
+} from "@castellotti/core";
 import { fetchSource, type PinContext } from "./pin.ts";
 import type { SubmitReason } from "./submit.ts";
 

@@ -92,10 +92,10 @@ try {
   await writeFile(
     join(project, "consumer.mjs"),
     [
-      'import { verifyFact, LEVELS } from "@silica/core";',
-      'import { Engine } from "@silica/runtime";',
-      'import { startSilicaHttp } from "@silica/mcp-server";',
-      'import { loadBundle } from "@silica/store-okf";',
+      'import { verifyFact, LEVELS } from "@castellotti/core";',
+      'import { Engine } from "@castellotti/runtime";',
+      'import { startSilicaHttp } from "@castellotti/mcp-server";',
+      'import { loadBundle } from "@castellotti/store-okf";',
       'if (typeof verifyFact !== "function" || !LEVELS.includes("re-derived")) throw new Error("core");',
       'if (typeof Engine.start !== "function") throw new Error("runtime");',
       'if (typeof startSilicaHttp !== "function") throw new Error("mcp-server");',

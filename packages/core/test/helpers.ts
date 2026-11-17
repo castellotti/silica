@@ -11,7 +11,7 @@ import {
   type Probed,
   type StateStore,
   type Validation,
-} from "@silica/core";
+} from "@castellotti/core";
 import { expect } from "vitest";
 
 /** An invalid value must fail with an error at exactly `path` whose message contains `text`. */

@@ -7,8 +7,8 @@ import type {
   FetchFailure,
   FetchFailureReason,
   SourceRecipe,
-} from "@silica/core";
-import { isSourcePermitted } from "@silica/core";
+} from "@castellotti/core";
+import { isSourcePermitted } from "@castellotti/core";
 
 /** Largest source a fetcher returns (5 MiB). */
 export const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;

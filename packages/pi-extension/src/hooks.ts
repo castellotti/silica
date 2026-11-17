@@ -3,8 +3,8 @@
 // when a lookup asked for research and nothing was submitted. Neither ever gets in the way: what
 // goes wrong inside them is dropped.
 
+import { needsResearch, RESEARCH_DIRECTIVE } from "@castellotti/core";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { needsResearch, RESEARCH_DIRECTIVE } from "@silica/core";
 
 /** How long the lookup of a prompt may take. */
 export const LOOKUP_DEADLINE_MS = 3000;

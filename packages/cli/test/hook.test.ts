@@ -2,7 +2,7 @@
 
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { RESEARCH_DIRECTIVE } from "@silica/core";
+import { RESEARCH_DIRECTIVE } from "@castellotti/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { git } from "../../runtime/test/repos.ts";
 import { EXIT, main } from "../src/index.ts";

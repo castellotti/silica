@@ -1,5 +1,5 @@
 {
-  "name": "@silica/pi-extension",
+  "name": "@castellotti/pi-extension",
   "version": "0.1.0",
   "private": true,
   "description": "The Silica extension for Pi: the four tools in-process, a /silica command and a skill.",
@@ -36,8 +36,8 @@
     "@earendil-works/pi-ai": "1.4.0",
     "@earendil-works/pi-agent-core": "1.4.0",
     "@earendil-works/pi-coding-agent": "1.4.0",
-    "@silica/mcp-server": "0.1.0",
-    "@silica/runtime": "0.1.0",
+    "@castellotti/mcp-server": "0.1.0",
+    "@castellotti/runtime": "0.1.0",
     "esbuild": "0.28.2",
     "typebox": "1.3.27",
     "zod": "4.6.7"

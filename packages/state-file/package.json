@@ -1,5 +1,5 @@
 {
-  "name": "@silica/state-file",
+  "name": "@castellotti/state-file",
   "version": "0.1.0",
   "description": "Silica deployment state (verification cache, counters, gaps, write ledger) as JSON files.",
   "license": "Apache-2.0",
@@ -27,7 +27,7 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.1.0"
+    "@castellotti/core": "0.1.0"
   },
   "publishConfig": {
     "access": "public",

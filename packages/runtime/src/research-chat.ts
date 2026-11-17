@@ -17,7 +17,7 @@ import {
   type ResearchBrief,
   type Researcher,
   validateSourceRecipe,
-} from "@silica/core";
+} from "@castellotti/core";
 import { buildPrompt, tidy } from "./research-harness.ts";
 
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };

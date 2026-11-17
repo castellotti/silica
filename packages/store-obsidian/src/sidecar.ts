@@ -10,8 +10,8 @@
 //
 // `sources` and `facts` are the `x-silica` block of an OKF concept; `refs` is OKF's `sources[]`.
 
-import { isPlainObject, type SourceRef } from "@silica/core";
-import type { IssueList } from "@silica/store-okf";
+import { isPlainObject, type SourceRef } from "@castellotti/core";
+import type { IssueList } from "@castellotti/store-okf";
 
 /** Vault-relative path of the sidecar. */
 export const SIDECAR_FILE = ".silica/facts.json";

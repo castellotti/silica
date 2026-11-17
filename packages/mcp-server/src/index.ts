@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/mcp-server";
+export const PACKAGE_NAME = "@castellotti/mcp-server";
 
 export {
   DEFAULT_MAX_BODY,

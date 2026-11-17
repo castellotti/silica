@@ -11,7 +11,7 @@ import {
   type MdBlocks,
   type SourceRef,
   scanMarkdown,
-} from "@silica/core";
+} from "@castellotti/core";
 import { lineStarts, newlineOf, type Splice } from "./edit.ts";
 
 const BLANK = /^[ \t]*$/;

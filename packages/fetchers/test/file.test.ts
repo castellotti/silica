@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AllowRule, FetchCtx } from "@silica/core";
+import type { AllowRule, FetchCtx } from "@castellotti/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FileFetcher } from "../src/file.ts";
 import { removeDir } from "./servers.ts";

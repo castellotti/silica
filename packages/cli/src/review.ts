@@ -16,15 +16,15 @@ import {
   reviewPr,
   verifyPr,
   watch,
-} from "@silica/review";
-import { FormatStore } from "@silica/runtime";
+} from "@castellotti/review";
+import { FormatStore } from "@castellotti/runtime";
 import {
   bundlePrefix,
   parseGithubRemote,
   parseGitlabRemote,
   remoteUrl,
   runGit,
-} from "@silica/writers";
+} from "@castellotti/writers";
 import { EXIT, helped, type Io, parse, positiveInt, UsageError } from "./common.ts";
 
 export async function verifyPrCommand(args: readonly string[], io: Io): Promise<number> {

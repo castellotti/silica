@@ -21,7 +21,7 @@ Interfaces and file formats may still change before 1.0.
 ## Install
 
 ```sh
-npm install --global @silica/cli
+npm install --global @castellotti/cli
 silica --version
 ```
 
@@ -64,7 +64,7 @@ The `silica` command reads a store. Only `silica pin --write` and `silica genera
 change its files, and only in the working tree (nothing is committed):
 
 ```sh
-npm run bundle -w @silica/cli          # writes packages/cli/dist/silica.mjs
+npm run bundle -w @castellotti/cli          # writes packages/cli/dist/silica.mjs
 node packages/cli/dist/silica.mjs init my-store
 cd my-store
 silica check-store                     # OKF and Silica rules; exit code 1 on errors

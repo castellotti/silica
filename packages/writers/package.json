@@ -1,5 +1,5 @@
 {
-  "name": "@silica/writers",
+  "name": "@castellotti/writers",
   "version": "0.1.0",
   "description": "Silica writers: propose a store change as a branch and pull request, or as data.",
   "license": "Apache-2.0",
@@ -27,7 +27,7 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.1.0"
+    "@castellotti/core": "0.1.0"
   },
   "publishConfig": {
     "access": "public",

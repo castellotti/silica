@@ -5,7 +5,7 @@ import {
   type MdBlocks,
   scanMarkdown,
   stripFootnotes,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { md } from "./helpers.ts";
 

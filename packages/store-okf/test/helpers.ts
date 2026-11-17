@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type StoreConfig, validateStoreConfig } from "@silica/core";
+import { type StoreConfig, validateStoreConfig } from "@castellotti/core";
 import { afterEach } from "vitest";
 import { IssueList, type StoreIssue } from "../src/issues.ts";
 

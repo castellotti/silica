@@ -14,7 +14,7 @@ import {
   type StoreConfig,
   type StoreListing,
   validateStoreConfig,
-} from "@silica/core";
+} from "@castellotti/core";
 import { type Concept, parseConcept } from "./concept.ts";
 import { IssueList, type StoreIssue } from "./issues.ts";
 import { checkReserved, RESERVED_FILES } from "./reserved.ts";

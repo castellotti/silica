@@ -1,12 +1,12 @@
-import { PACKAGE_NAME } from "@silica/core";
+import { PACKAGE_NAME } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
-describe("@silica/core", () => {
+describe("@castellotti/core", () => {
   it("exports its package name", () => {
-    expect(PACKAGE_NAME).toBe("@silica/core");
+    expect(PACKAGE_NAME).toBe("@castellotti/core");
   });
 
   it("resolves to TypeScript sources, not build output", () => {
-    expect(import.meta.resolve("@silica/core")).toMatch(/\/packages\/core\/src\/index\.ts$/);
+    expect(import.meta.resolve("@castellotti/core")).toMatch(/\/packages\/core\/src\/index\.ts$/);
   });
 });

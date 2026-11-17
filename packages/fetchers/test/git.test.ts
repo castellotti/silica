@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AllowRule, FetchCtx, SourceRecipe } from "@silica/core";
+import type { AllowRule, FetchCtx, SourceRecipe } from "@castellotti/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyGitError, GitFetcher, type GitFetcherOptions } from "../src/git.ts";
 import {

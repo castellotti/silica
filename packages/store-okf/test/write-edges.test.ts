@@ -1,4 +1,4 @@
-import type { ChangeSet, FactSpec } from "@silica/core";
+import type { ChangeSet, FactSpec } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { OkfStore } from "../src/store.ts";
 import { applyChangeToConcept, applyLogEntry } from "../src/write.ts";

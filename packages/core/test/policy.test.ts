@@ -5,7 +5,7 @@ import {
   validateStoreConfig,
   type WriteRequest,
   type Writer,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
 function write(settings: Record<string, unknown> = {}): StoreConfig["write"] {

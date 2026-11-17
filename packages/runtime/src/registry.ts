@@ -12,8 +12,8 @@ import {
   type StoreEntry,
   validateProjectFile,
   validateRegistry,
-} from "@silica/core";
-import { parseYaml } from "@silica/store-okf";
+} from "@castellotti/core";
+import { parseYaml } from "@castellotti/store-okf";
 import { ConfigError } from "./config.ts";
 
 /** The project file looked for in the working directory. */

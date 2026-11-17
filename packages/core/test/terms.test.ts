@@ -5,7 +5,7 @@ import {
   MAX_TERM_LENGTH,
   MAX_TERMS,
   type TermKind,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
 const kinds = (value: string) => extractTerms(value).map((t) => [t.kind, t.text, t.caseSensitive]);

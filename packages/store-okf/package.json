@@ -1,5 +1,5 @@
 {
-  "name": "@silica/store-okf",
+  "name": "@castellotti/store-okf",
   "version": "0.1.0",
   "description": "Silica store adapter for Open Knowledge Format (OKF) bundles.",
   "license": "Apache-2.0",
@@ -27,7 +27,7 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.1.0",
+    "@castellotti/core": "0.1.0",
     "yaml": "2.9.1"
   },
   "publishConfig": {

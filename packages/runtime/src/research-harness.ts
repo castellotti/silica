@@ -17,7 +17,7 @@ import {
   parseFindings,
   type ResearchBrief,
   type Researcher,
-} from "@silica/core";
+} from "@castellotti/core";
 
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };
 

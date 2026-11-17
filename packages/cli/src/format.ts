@@ -1,6 +1,6 @@
 // Plain-text output of the commands. JSON output is the report objects themselves.
 
-import { type GapRecord, labelOf, oneLine, shortRev } from "@silica/core";
+import { type GapRecord, labelOf, oneLine, shortRev } from "@castellotti/core";
 import type {
   Clash,
   DirectoryStatus,
@@ -10,8 +10,8 @@ import type {
   StoreStatus,
   UncheckedReason,
   VerifyReport,
-} from "@silica/runtime";
-import type { StoreCheck } from "@silica/store-okf";
+} from "@castellotti/runtime";
+import type { StoreCheck } from "@castellotti/store-okf";
 
 /** Why a fact was not checked, in the order the report lists the reasons. */
 const UNCHECKED: ReadonlyArray<readonly [UncheckedReason, string]> = [

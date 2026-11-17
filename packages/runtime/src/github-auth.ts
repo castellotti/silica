@@ -1,8 +1,8 @@
 // The GitHub credential a deployment names, read from the environment (the config holds only the
 // names of the variables).
 
-import type { GithubCredentials } from "@silica/core";
-import type { GithubAuth } from "@silica/writers";
+import type { GithubCredentials } from "@castellotti/core";
+import type { GithubAuth } from "@castellotti/writers";
 
 /** The credential, or undefined when none is configured or a variable it needs is empty. */
 export function githubAuthFromEnv(

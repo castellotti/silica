@@ -12,7 +12,7 @@ import type {
   Listed,
   Probed,
   SourceRecipe,
-} from "@silica/core";
+} from "@castellotti/core";
 import {
   type AllowOptions,
   budget,

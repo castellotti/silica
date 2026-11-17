@@ -20,8 +20,14 @@ Interfaces and file formats may still change before 1.0.
 
 ## Install
 
+Until the project is public, the packages are private to people with access to this repository, and
+are served by GitHub Packages. Create a _classic_ personal access token with only the `read:packages`
+scope (GitHub Packages does not accept fine-grained tokens for npm), sign in once, then install:
+
 ```sh
-npm install --global @silica/cli
+npm login --scope=@castellotti --auth-type=legacy --registry=https://npm.pkg.github.com
+# username: your GitHub user name; password: the token
+npm install --global @castellotti/cli
 silica --version
 ```
 
@@ -64,7 +70,7 @@ The `silica` command reads a store. Only `silica pin --write` and `silica genera
 change its files, and only in the working tree (nothing is committed):
 
 ```sh
-npm run bundle -w @silica/cli          # writes packages/cli/dist/silica.mjs
+npm run bundle -w @castellotti/cli          # writes packages/cli/dist/silica.mjs
 node packages/cli/dist/silica.mjs init my-store
 cd my-store
 silica check-store                     # OKF and Silica rules; exit code 1 on errors

@@ -6,10 +6,10 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Clock, checkTextPrivacy, type Fact, type StoreConfig } from "@silica/core";
-import { deploymentFromEnv, Engine, type FetcherSettings, FormatStore } from "@silica/runtime";
-import { parseYaml } from "@silica/store-okf";
-import { runGit } from "@silica/writers";
+import { type Clock, checkTextPrivacy, type Fact, type StoreConfig } from "@castellotti/core";
+import { deploymentFromEnv, Engine, type FetcherSettings, FormatStore } from "@castellotti/runtime";
+import { parseYaml } from "@castellotti/store-okf";
+import { runGit } from "@castellotti/writers";
 import { diffStores, type Side } from "./diff.ts";
 import { buildReport, classify, type FactCheck, type PrReport } from "./report.ts";
 

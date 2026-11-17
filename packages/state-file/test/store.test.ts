@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { type CachedVerdict, type FactKey, gapId, PrivacyError } from "@silica/core";
+import { type CachedVerdict, type FactKey, gapId, PrivacyError } from "@castellotti/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FileStateStore, StateLockError } from "../src/index.ts";
 

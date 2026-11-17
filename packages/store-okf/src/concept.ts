@@ -16,7 +16,7 @@ import {
   type StoreListing,
   scanMarkdown,
   type XSilica,
-} from "@silica/core";
+} from "@castellotti/core";
 import type { IssueList } from "./issues.ts";
 import { resolveLocus } from "./locus.ts";
 import { parseYaml } from "./yaml.ts";

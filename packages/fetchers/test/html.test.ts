@@ -1,4 +1,4 @@
-import { extract, scanMarkdown } from "@silica/core";
+import { extract, scanMarkdown } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { htmlToText } from "../src/html.ts";
 

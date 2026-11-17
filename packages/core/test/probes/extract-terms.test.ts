@@ -1,7 +1,7 @@
 // Adversarial probes for extraction and the term check. Each mutates a source the way real drift
 // does; the result must change. Known misses are recorded with their expected (wrong) outcome so
 // the limitation stays visible: if one starts passing, update the probe.
-import { checkTerms, type Extract, extract, normalise, stripFootnotes } from "@silica/core";
+import { checkTerms, type Extract, extract, normalise, stripFootnotes } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { md } from "../helpers.ts";
 

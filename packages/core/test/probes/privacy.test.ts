@@ -5,7 +5,7 @@ import {
   checkRecordPrivacy,
   checkTextPrivacy,
   PrivacyError,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
 const none = { attribution: "none" } as const;

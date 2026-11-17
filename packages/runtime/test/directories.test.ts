@@ -1,8 +1,8 @@
 import { access, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CrossLookupResult, LookupError, type LookupResult } from "@silica/core";
-import { OkfStore } from "@silica/store-okf";
+import { type CrossLookupResult, LookupError, type LookupResult } from "@castellotti/core";
+import { OkfStore } from "@castellotti/store-okf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DIRECTORY_REFRESH_MS,

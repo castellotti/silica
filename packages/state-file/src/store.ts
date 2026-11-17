@@ -17,7 +17,7 @@ import {
   type LedgerEntry,
   type RecordKind,
   type StateStore,
-} from "@silica/core";
+} from "@castellotti/core";
 import { type LockOptions, withLock } from "./lock.ts";
 
 export interface FileStateOptions {

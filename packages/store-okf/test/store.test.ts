@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { access, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ChangeSet } from "@silica/core";
+import type { ChangeSet } from "@castellotti/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { OkfStore } from "../src/store.ts";
 import { ChangeError } from "../src/write.ts";

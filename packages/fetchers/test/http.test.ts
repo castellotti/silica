@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
-import type { AllowRule, FetchCtx } from "@silica/core";
+import type { AllowRule, FetchCtx } from "@castellotti/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { HttpFetcher, type HttpFetcherOptions, isTextType } from "../src/http.ts";
 import {

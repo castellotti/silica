@@ -10,7 +10,7 @@ import {
   type FactKey,
   type FileEdit,
   type StoreConfig,
-} from "@silica/core";
+} from "@castellotti/core";
 import {
   type BundleLimits,
   type BundleStore,
@@ -22,7 +22,7 @@ import {
   IssueList,
   type OkfSnapshot,
   type StoreCheck,
-} from "@silica/store-okf";
+} from "@castellotti/store-okf";
 import {
   cloneSidecar,
   parseSidecar,

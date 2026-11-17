@@ -1,8 +1,8 @@
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Engine, loadDeploymentConfig } from "@castellotti/runtime";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { Engine, loadDeploymentConfig } from "@silica/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   HttpConfigError,

@@ -5,8 +5,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { type DeploymentConfig, type Issue, validateDeploymentConfig } from "@silica/core";
-import { parseYaml } from "@silica/store-okf";
+import { type DeploymentConfig, type Issue, validateDeploymentConfig } from "@castellotti/core";
+import { parseYaml } from "@castellotti/store-okf";
 import { readProjectFile, readRegistry, registryExists, registryPath } from "./registry.ts";
 
 /** A configuration that cannot be used; `issues` lists each problem with its path. */

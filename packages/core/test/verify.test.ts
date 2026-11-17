@@ -8,7 +8,7 @@ import {
   type VerifyDeps,
   validateVerdict,
   verifyFact,
-} from "@silica/core";
+} from "@castellotti/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeFetcher, MemoryVerdicts, md, TestClock } from "./helpers.ts";
 

@@ -1,7 +1,7 @@
 // What `silica_status` says: the stores and how they are doing, in counts, never in local paths.
 
-import { shortRev } from "@silica/core";
-import type { Engine } from "@silica/runtime";
+import { shortRev } from "@castellotti/core";
+import type { Engine } from "@castellotti/runtime";
 import { oneLine } from "./redact.ts";
 
 const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);

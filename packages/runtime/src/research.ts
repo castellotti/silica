@@ -19,7 +19,7 @@ import {
   type StoreUpdate,
   sourceHost,
   sourceResource,
-} from "@silica/core";
+} from "@castellotti/core";
 import type { SubmitRequest, SubmitResult } from "./submit.ts";
 
 /** Research runs on one gap before it is given up (until it is asked about again). */

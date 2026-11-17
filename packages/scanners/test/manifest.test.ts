@@ -1,4 +1,4 @@
-import { extract } from "@silica/core";
+import { extract } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { makefileScanner, packageJsonScanner } from "../src/index.ts";
 

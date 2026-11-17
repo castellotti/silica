@@ -14,7 +14,7 @@ import {
   type MdHeading,
   scanMarkdown,
   stripFootnotes,
-} from "@silica/core";
+} from "@castellotti/core";
 import { IdPool, slugOf } from "./slug.ts";
 import type { ProposedFact, Scanner, ScanResult, Skipped } from "./types.ts";
 

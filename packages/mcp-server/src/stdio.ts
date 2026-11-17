@@ -1,7 +1,7 @@
 // Serving over stdio: the MCP stream owns stdout, so nothing else may be written there.
 
+import type { Engine } from "@castellotti/runtime";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
-import type { Engine } from "@silica/runtime";
 import { createSilicaServer, type SilicaServerOptions } from "./server.ts";
 
 export interface StdioOptions extends SilicaServerOptions {

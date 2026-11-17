@@ -1,7 +1,7 @@
 // The enforcement that does not depend on the model remembering: facts put before it, the gate at
 // the end of the turn, and the confirmation before a write. All through a real Pi session.
 
-import { RESEARCH_DIRECTIVE } from "@silica/core";
+import { RESEARCH_DIRECTIVE } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { describeChange, diffLines } from "../src/diff.ts";
 import { buildPrompt, parseFindings } from "../src/researcher.ts";

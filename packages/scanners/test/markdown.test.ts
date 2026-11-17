@@ -1,4 +1,4 @@
-import { extract } from "@silica/core";
+import { extract } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MARKDOWN_OPTIONS, markdownScanner, slugOf } from "../src/index.ts";
 

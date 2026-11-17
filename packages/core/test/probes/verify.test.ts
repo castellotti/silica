@@ -11,7 +11,7 @@ import {
   normalise,
   type Verdict,
   verifyFact,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { FakeFetcher, md, TestClock } from "../helpers.ts";
 

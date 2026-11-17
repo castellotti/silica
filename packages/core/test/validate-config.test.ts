@@ -1,4 +1,4 @@
-import { parseDuration, validateDeploymentConfig, validateStoreConfig } from "@silica/core";
+import { parseDuration, validateDeploymentConfig, validateStoreConfig } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { expectError } from "./helpers.ts";
 

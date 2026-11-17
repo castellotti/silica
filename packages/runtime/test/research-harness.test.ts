@@ -1,8 +1,8 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HarnessConfig, ResearchBrief } from "@silica/core";
-import { buildBrief } from "@silica/core";
+import type { HarnessConfig, ResearchBrief } from "@castellotti/core";
+import { buildBrief } from "@castellotti/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildPrompt,

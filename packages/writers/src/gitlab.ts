@@ -15,7 +15,7 @@
 //
 // `:id` is the URL-encoded `group/subgroup/project` path. The token goes in `PRIVATE-TOKEN`.
 
-import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@silica/core";
+import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@castellotti/core";
 import type { TokenSource } from "./github.ts";
 
 const BRANCH = /^silica\/[a-z0-9-]+$/;

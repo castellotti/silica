@@ -2,9 +2,9 @@
 
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ChangeSet, Fact, FactHit, FactKey, FileEdit, StoreConfig } from "@silica/core";
-import { isPlainObject } from "@silica/core";
-import { VaultStore } from "@silica/store-obsidian";
+import type { ChangeSet, Fact, FactHit, FactKey, FileEdit, StoreConfig } from "@castellotti/core";
+import { isPlainObject } from "@castellotti/core";
+import { VaultStore } from "@castellotti/store-obsidian";
 import {
   type BundleStore,
   type OkfSnapshot,
@@ -12,7 +12,7 @@ import {
   parseYaml,
   STORE_CONFIG_FILE,
   type StoreCheck,
-} from "@silica/store-okf";
+} from "@castellotti/store-okf";
 
 const DETECT_TTL_MS = 1000;
 

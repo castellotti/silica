@@ -1,5 +1,5 @@
 {
-  "name": "@silica/mcp-server",
+  "name": "@castellotti/mcp-server",
   "version": "0.1.0",
   "description": "Silica MCP server: the lookup, verify, submit and status tools over the Model Context Protocol.",
   "license": "Apache-2.0",
@@ -28,8 +28,8 @@
   "sideEffects": false,
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "@silica/core": "0.1.0",
-    "@silica/runtime": "0.1.0",
+    "@castellotti/core": "0.1.0",
+    "@castellotti/runtime": "0.1.0",
     "jose": "6.2.17",
     "zod": "4.6.7"
   },
@@ -37,7 +37,6 @@
     "@modelcontextprotocol/client": "2.4.0"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "registry": "https://npm.pkg.github.com"
   }
 }

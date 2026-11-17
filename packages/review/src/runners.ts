@@ -2,8 +2,8 @@
 // (`silica review --watch`). Both run `verify-pr` on a pull request's head revision, publish the
 // report as a comment, a commit status and a label, and merge only what is fit to merge.
 
-import type { Clock } from "@silica/core";
-import { runGit } from "@silica/writers";
+import type { Clock } from "@castellotti/core";
+import { runGit } from "@castellotti/writers";
 import { type ForgeClient, LABELS, type PullRequest } from "./forge.ts";
 import { ownRepoMatcher } from "./own.ts";
 import { type PrReport, renderMarkdown } from "./report.ts";

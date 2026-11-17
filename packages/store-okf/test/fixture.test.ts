@@ -1,6 +1,6 @@
 // The shared fixture store parses, and its facts come out as written.
 
-import { type Fact, factFingerprint } from "@silica/core";
+import { type Fact, factFingerprint } from "@castellotti/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { OkfStore } from "../src/store.ts";
 import { brief, FIXTURE_STORE } from "./helpers.ts";

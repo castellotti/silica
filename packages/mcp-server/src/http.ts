@@ -6,6 +6,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
+import type { Engine } from "@castellotti/runtime";
 import {
   createMcpHandler,
   hostHeaderValidationResponse,
@@ -13,7 +14,6 @@ import {
   localhostAllowedOrigins,
   originValidationResponse,
 } from "@modelcontextprotocol/server";
-import type { Engine } from "@silica/runtime";
 import type { Logger } from "./log.ts";
 import { createOAuthVerifier, type OAuthConfig, type OAuthOptions } from "./oauth.ts";
 import { createSilicaServer, type SilicaServerOptions } from "./server.ts";

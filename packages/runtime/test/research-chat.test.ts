@@ -1,8 +1,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AllowRule, ChatConfig, Fetcher, ResearchBrief } from "@silica/core";
-import { buildBrief } from "@silica/core";
+import type { AllowRule, ChatConfig, Fetcher, ResearchBrief } from "@castellotti/core";
+import { buildBrief } from "@castellotti/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChatError, chatResearcher, Engine, loadDeploymentConfig } from "../src/index.ts";
 

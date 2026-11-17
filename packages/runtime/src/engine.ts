@@ -36,22 +36,22 @@ import {
   verifyFact,
   type WritePolicy,
   type Writer,
-} from "@silica/core";
+} from "@castellotti/core";
 import {
   type AddressPolicy,
   FileFetcher,
   GitFetcher,
   HttpFetcher,
   type Resolver,
-} from "@silica/fetchers";
-import { FileStateStore } from "@silica/state-file";
+} from "@castellotti/fetchers";
+import { FileStateStore } from "@castellotti/state-file";
 import {
   type BundleStore,
   type DirectoryListing,
   OkfStore,
   parseYaml,
   type StoreCheck,
-} from "@silica/store-okf";
+} from "@castellotti/store-okf";
 import {
   bundlePrefix,
   defaultBranch,
@@ -64,7 +64,7 @@ import {
   remoteUrl,
   tokenSource,
   unavailable,
-} from "@silica/writers";
+} from "@castellotti/writers";
 import { type ClaimRequest, type ClaimResult, checkClaim } from "./claim.ts";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";

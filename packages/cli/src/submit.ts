@@ -2,8 +2,8 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { MAX_SUBMIT_VALUE } from "@silica/core";
-import type { SubmitResult } from "@silica/runtime";
+import { MAX_SUBMIT_VALUE } from "@castellotti/core";
+import type { SubmitResult } from "@castellotti/runtime";
 import {
   EXIT,
   helped,

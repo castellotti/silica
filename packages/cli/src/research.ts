@@ -2,7 +2,7 @@
 // adapter. The adapter proposes; every finding goes through the submit gate, which fetches the
 // cited source itself. Without an adapter the command says so and does nothing.
 
-import type { GapResult, ResearchReport } from "@silica/runtime";
+import type { GapResult, ResearchReport } from "@castellotti/runtime";
 import {
   EXIT,
   helped,

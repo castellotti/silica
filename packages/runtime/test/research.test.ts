@@ -1,7 +1,7 @@
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Finding, ResearchBrief, Researcher } from "@silica/core";
+import type { Finding, ResearchBrief, Researcher } from "@castellotti/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine, loadDeploymentConfig, MAX_GAP_ATTEMPTS } from "../src/index.ts";
 

@@ -16,7 +16,7 @@
 //   POST /app/installations/{id}/access_tokens  an App's installation token (RS256 JWT)
 
 import { createSign } from "node:crypto";
-import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@silica/core";
+import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@castellotti/core";
 
 export const GITHUB_API = "https://api.github.com";
 const API_VERSION = "2022-11-28";

@@ -6,16 +6,22 @@ and `git`.
 ## 1. Install
 
 ```sh
-npm install --global @silica/cli
+npm login --scope=@castellotti --auth-type=legacy --registry=https://npm.pkg.github.com
+# username: your GitHub user name; password: a classic token with the read:packages scope
+npm install --global @castellotti/cli
 silica --version
 ```
+
+The packages are served by GitHub Packages and are private to people with access to the repository.
+GitHub Packages does not accept fine-grained tokens for npm, so make a classic one with only
+`read:packages`.
 
 Or run it from a clone of the repository, with no global install:
 
 ```sh
 git clone https://github.com/castellotti/silica.git && cd silica
 npm ci
-npm run bundle -w @silica/cli
+npm run bundle -w @castellotti/cli
 alias silica="node $PWD/packages/cli/dist/silica.mjs"
 ```
 

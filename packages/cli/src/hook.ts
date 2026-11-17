@@ -9,8 +9,8 @@
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { needsResearch, RESEARCH_DIRECTIVE } from "@silica/core";
-import { findDeployment } from "@silica/runtime";
+import { needsResearch, RESEARCH_DIRECTIVE } from "@castellotti/core";
+import { findDeployment } from "@castellotti/runtime";
 import { EXIT, type Io, parse, runEngine, UsageError } from "./common.ts";
 
 /** The events the command handles, as named on its command line. */

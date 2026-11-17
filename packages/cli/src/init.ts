@@ -2,8 +2,8 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { oneLine } from "@silica/core";
-import { STORE_CONFIG } from "@silica/runtime";
+import { oneLine } from "@castellotti/core";
+import { STORE_CONFIG } from "@castellotti/runtime";
 
 /** The directory cannot become a store: it is one already, or the title is empty. */
 export class InitError extends Error {

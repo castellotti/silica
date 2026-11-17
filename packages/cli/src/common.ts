@@ -1,14 +1,14 @@
 // What every command shares: the process surroundings, exit codes, argument parsing and output.
 
 import { parseArgs } from "node:util";
-import type { Confirmer, Researcher, Shell } from "@silica/core";
+import type { Confirmer, Researcher, Shell } from "@castellotti/core";
 import {
   Engine,
   type FoundDeployment,
   findDeployment,
   type LoadedConfig,
   type ScopeDefaults,
-} from "@silica/runtime";
+} from "@castellotti/runtime";
 
 export interface Io {
   stdout(text: string): void;

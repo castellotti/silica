@@ -20,7 +20,7 @@ import {
   type Verdict,
   type VerifyDeps,
   verifyFact,
-} from "@silica/core";
+} from "@castellotti/core";
 import { CASES, type Case, LABELS, type Label } from "./cases.ts";
 
 export const STRATEGIES = ["derived", "pinned"] as const;

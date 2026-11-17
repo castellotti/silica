@@ -1,5 +1,5 @@
 {
-  "name": "@silica/review",
+  "name": "@castellotti/review",
   "version": "0.1.0",
   "description": "Silica review: the independent check of a store change (verify-pr) and its runners.",
   "license": "Apache-2.0",
@@ -27,13 +27,12 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.1.0",
-    "@silica/runtime": "0.1.0",
-    "@silica/store-okf": "0.1.0",
-    "@silica/writers": "0.1.0"
+    "@castellotti/core": "0.1.0",
+    "@castellotti/runtime": "0.1.0",
+    "@castellotti/store-okf": "0.1.0",
+    "@castellotti/writers": "0.1.0"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "registry": "https://npm.pkg.github.com"
   }
 }

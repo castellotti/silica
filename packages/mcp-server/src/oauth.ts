@@ -4,7 +4,7 @@
 // issuer's JWKS. A token's audience must be this server (RFC 8707); nothing else is accepted.
 
 import { createHash } from "node:crypto";
-import type { OAuthConfig } from "@silica/core";
+import type { OAuthConfig } from "@castellotti/core";
 import {
   createRemoteJWKSet,
   customFetch,
@@ -13,7 +13,7 @@ import {
   jwtVerify,
 } from "jose";
 
-export type { OAuthConfig } from "@silica/core";
+export type { OAuthConfig } from "@castellotti/core";
 
 /** Signature algorithms accepted: asymmetric only, so a shared secret can never stand in for a key. */
 const ALGORITHMS = [

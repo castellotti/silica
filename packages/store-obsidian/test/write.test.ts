@@ -1,5 +1,5 @@
-import type { ChangeSet, FileEdit } from "@silica/core";
-import { ChangeError } from "@silica/store-okf";
+import type { ChangeSet, FileEdit } from "@castellotti/core";
+import { ChangeError } from "@castellotti/store-okf";
 import { describe, expect, it } from "vitest";
 import { SIDECAR_FILE, VaultStore } from "../src/index.ts";
 import { fixtureCopy, read, sidecarOf, vaultWith, write } from "./helpers.ts";

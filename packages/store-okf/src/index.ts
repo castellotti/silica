@@ -1,5 +1,5 @@
 /** Name of this package, as published. */
-export const PACKAGE_NAME = "@silica/store-okf";
+export const PACKAGE_NAME = "@castellotti/store-okf";
 
 export { bodyEdits } from "./body.ts";
 export {

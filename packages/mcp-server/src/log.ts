@@ -2,7 +2,7 @@
 // never what was asked or by whom: every record goes through the privacy validator first, and one
 // it rejects is replaced by a line that says so.
 
-import { checkRecordPrivacy } from "@silica/core";
+import { checkRecordPrivacy } from "@castellotti/core";
 
 /** What a log line may say. Day, not time: the privacy rules forbid timestamps finer than a day. */
 export interface LogRecord {

@@ -1,5 +1,5 @@
 {
-  "name": "@silica/fetchers",
+  "name": "@castellotti/fetchers",
   "version": "0.1.0",
   "description": "Silica source fetchers (file, git, http) with an allowlist and an SSRF guard.",
   "license": "Apache-2.0",
@@ -42,11 +42,10 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.1.0",
+    "@castellotti/core": "0.1.0",
     "htmlparser2": "12.0.0"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "registry": "https://npm.pkg.github.com"
   }
 }

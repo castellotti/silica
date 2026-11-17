@@ -1,4 +1,4 @@
-import { MAX_QUERY_TERMS, stem, searchTerms as terms } from "@silica/core";
+import { MAX_QUERY_TERMS, stem, searchTerms as terms } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { type Concept, parseConcept } from "../src/concept.ts";
 import { MAX_SEARCH_LIMIT, SearchIndex } from "../src/search.ts";

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Confirmer, LookupResult, Shell } from "@silica/core";
+import type { Confirmer, LookupResult, Shell } from "@castellotti/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ConfigError,

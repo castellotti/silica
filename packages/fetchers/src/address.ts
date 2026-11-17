@@ -3,7 +3,7 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import type { FetchFailure } from "@silica/core";
+import type { FetchFailure } from "@castellotti/core";
 import { failure } from "./common.ts";
 
 export interface ResolvedAddress {

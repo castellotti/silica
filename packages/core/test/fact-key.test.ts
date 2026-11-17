@@ -1,4 +1,4 @@
-import { formatFactKey, isFactKey, parseFactKey } from "@silica/core";
+import { formatFactKey, isFactKey, parseFactKey } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
 describe("fact keys", () => {

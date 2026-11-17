@@ -1,7 +1,7 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LookupResult } from "@silica/core";
+import type { LookupResult } from "@castellotti/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { detectFormat, Engine, loadDeploymentConfig } from "../src/index.ts";
 import { git } from "./repos.ts";

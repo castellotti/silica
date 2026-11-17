@@ -2,9 +2,13 @@
 #
 # 1. `test` builds, runs the checks, packs every published package, installs the tarballs into an
 #    empty project with an empty npm cache and runs the quick start against that install.
-# 2. `publish` runs only if `test` passed and only after someone approves the `npm-release`
-#    environment (Settings > Environments: add required reviewers there). It publishes the very
-#    tarballs that were tested, with provenance, using the NPM_TOKEN secret of that environment.
+# 2. `publish` runs only if `test` passed, the repository variable SILICA_RELEASE_ENABLED is `true`
+#    (it is not set until release day) and only after someone approves the `release`
+#    environment (GitHub creates a missing environment with NO reviewers, so create it and add
+#    required reviewers BEFORE setting the variable SILICA_RELEASE_ENABLED). It publishes the very
+#    tarballs that were tested to GitHub Packages (npm.pkg.github.com) with the workflow's own
+#    GITHUB_TOKEN. Packages published from a private repository are private: only people granted
+#    access to the repository or the package can install them. No npm account or token is involved.
 #
 # Nothing here runs on a push, a tag or a pull request.
 name: release
@@ -17,7 +21,7 @@ on:
         required: true
         type: string
       publish:
-        description: Publish to npm after the tests pass (still waits for approval)
+        description: Publish to GitHub Packages after the tests pass (still waits for approval)
         required: true
         type: boolean
         default: false
@@ -46,6 +50,10 @@ jobs:
             v=$(node -p "require('./$f').version")
             if [ "$v" != "$VERSION" ]; then echo "$f is $v, not $VERSION"; exit 1; fi
           done
+      - name: Say so when publishing is switched off
+        if: inputs.publish && vars.SILICA_RELEASE_ENABLED != 'true'
+        run: |
+          echo "::warning::publish was requested, but the repository variable SILICA_RELEASE_ENABLED is not 'true'. The tests run; nothing will be published."
       - run: npm ci
       - run: npm run check
       # Builds, packs the published packages, installs the tarballs with an empty cache and runs the
@@ -59,35 +67,41 @@ jobs:
 
   publish:
     needs: test
-    if: inputs.publish
+    # Off until the repository variable SILICA_RELEASE_ENABLED is set to `true` (Settings > Secrets and
+    # variables > Actions > Variables). Unset, nothing here can publish, whoever starts the workflow.
+    if: inputs.publish && vars.SILICA_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: npm-release
+    environment: release
     permissions:
       contents: read
-      id-token: write # npm provenance
+      packages: write
     steps:
       - uses: actions/setup-node@v7
         with:
           node-version: "26.0.0"
-          registry-url: https://registry.npmjs.org
+          registry-url: https://npm.pkg.github.com
+          scope: "@castellotti"
       - uses: actions/download-artifact@v5
         with:
           name: tarballs
           path: artifacts
-      # Publishes the tarballs that were tested, not a fresh build. A package already on npm at
+      # Publishes the tarballs that were tested, not a fresh build. A package already published at
       # this version is skipped, so a failed run can be started again.
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           for t in artifacts/*.tgz; do
             read -r name version < <(tar -xOzf "$t" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0)); p.name + ' ' + p.version")
             if [ "$version" != "$VERSION" ]; then echo "$t is $version, not $VERSION"; exit 1; fi
-            if npm view "$name@$version" version >/dev/null 2>&1; then
+            if out=$(npm view "$name@$version" version 2>&1); then
               echo "$name@$version is already published; skipping"
+            elif echo "$out" | grep -q "E404"; then
+              npm publish "$t"
             else
-              npm publish "$t" --access public --provenance
+              echo "could not look up $name@$version: $out"
+              exit 1
             fi
           done

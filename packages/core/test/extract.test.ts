@@ -6,7 +6,7 @@ import {
   MAX_EXTRACT_INPUT,
   MAX_REGEX_INPUT,
   parseJsonPointer,
-} from "@silica/core";
+} from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 import { md } from "./helpers.ts";
 

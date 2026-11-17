@@ -12,6 +12,7 @@ import {
   type DirectoryEntry,
   disabledWriter,
   type Fact,
+  type GapRecord,
   governed,
   isSound,
   type ListedCandidate,
@@ -84,6 +85,27 @@ const WRITER_KINDS = {
   bot: "github",
   disabled: "disabled",
 } as const;
+
+/** What one lookup may be told to do differently from the engine's own settings. */
+export interface LookupOptions {
+  /** Propose no change to any store, whatever its write settings. */
+  readOnly?: boolean;
+  /** Record no gap and no count (default true). */
+  record?: boolean;
+}
+
+/** The gap record a lookup that records nothing hands back; it is never stored. */
+function untracked(gap: { store: string; terms: string[] }, day: string): GapRecord {
+  return {
+    id: "",
+    store: gap.store,
+    terms: gap.terms,
+    firstSeen: day,
+    lastSeen: day,
+    count: 0,
+    status: "open",
+  };
+}
 
 export interface EngineOptions extends LoadedConfig {
   clock?: Clock;
@@ -773,20 +795,28 @@ export class Engine {
     }));
   }
 
-  #deps(store: LookupStore, writer: Writer, credit: boolean, listed?: readonly ListedCandidate[]) {
+  #deps(
+    store: LookupStore,
+    writer: Writer,
+    credit: boolean,
+    listed?: readonly ListedCandidate[],
+    record = true,
+  ) {
     const egress = this.config.egress?.allow;
     return {
       store,
       ...(egress ? { egress } : {}),
-      // The verifier does not wait for verdict-cache writes; track them for settled().
+      // The verifier does not wait for verdict-cache writes; track them for settled(). A lookup
+      // that records nothing leaves no gap and no count behind (verdicts are still cached).
       state: {
         getVerdict: (...args: Parameters<FileStateStore["getVerdict"]>) =>
           this.state.getVerdict(...args),
         putVerdict: (...args: Parameters<FileStateStore["putVerdict"]>) =>
           this.#track(this.state.putVerdict(...args)),
         recordGap: (...args: Parameters<FileStateStore["recordGap"]>) =>
-          this.state.recordGap(...args),
-        count: (...args: Parameters<FileStateStore["count"]>) => this.state.count(...args),
+          record ? this.state.recordGap(...args) : Promise.resolve(untracked(args[0], args[1])),
+        count: (...args: Parameters<FileStateStore["count"]>) =>
+          record ? this.state.count(...args) : Promise.resolve(),
       },
       clock: this.#clock,
       parseYaml: yamlForExtract,
@@ -802,8 +832,12 @@ export class Engine {
    * defaults allow, asking first where the store asks. The writer is built only when a change is
    * actually proposed, so a lookup with nothing to repair runs no git.
    */
-  #writerFor(runtime: StoreRuntime, store: LookupStore): { writer: Writer; credit: boolean } {
-    const policy = this.#policy(store.config.write);
+  #writerFor(
+    runtime: StoreRuntime,
+    store: LookupStore,
+    readOnly: boolean,
+  ): { writer: Writer; credit: boolean } {
+    const policy = this.#policy(store.config.write, readOnly);
     let made: Promise<Writer> | undefined;
     const lazy: Writer = {
       kind: WRITER_KINDS[policy.mode],
@@ -863,18 +897,20 @@ export class Engine {
     request: LookupRequest,
     expiresAt: number,
     listed?: readonly ListedCandidate[],
+    options: LookupOptions = {},
   ): Promise<LookupResult> {
+    const readOnly = options.readOnly ?? this.#readOnly;
     const store = await runtime.lookupStore();
-    const { writer, credit } = this.#writerFor(runtime, store);
-    const research = this.#inlineResearch(store);
-    const deps = this.#deps(store, writer, credit, listed);
+    const { writer, credit } = this.#writerFor(runtime, store, readOnly);
+    const research = this.#inlineResearch(store, readOnly);
+    const deps = this.#deps(store, writer, credit, listed, options.record ?? true);
     return lookup(request, research ? { ...deps, research } : deps, { expiresAt });
   }
 
   /** The write policy of a store for this engine (see `resolvePolicy`). */
-  #policy(write: StoreConfig["write"]): WritePolicy {
+  #policy(write: StoreConfig["write"], readOnly = this.#readOnly): WritePolicy {
     return resolvePolicy(
-      this.#readOnly ? { ...write, mode: "disabled" } : write,
+      readOnly ? { ...write, mode: "disabled" } : write,
       this.#shell,
       this.#confirm !== undefined,
     );
@@ -884,9 +920,12 @@ export class Engine {
    * Inline research for a store, when there is an adapter, the store allows it, and a change could
    * be written at all (research that cannot be recorded is not worth its cost).
    */
-  #inlineResearch(store: LookupStore): ReturnType<typeof inlineResearch> | undefined {
+  #inlineResearch(
+    store: LookupStore,
+    readOnly: boolean,
+  ): ReturnType<typeof inlineResearch> | undefined {
     if (this.#researcher === undefined || !store.config.research.inline) return undefined;
-    if (!this.#policy(store.config.write).allowed) {
+    if (!this.#policy(store.config.write, readOnly).allowed) {
       return undefined;
     }
     return inlineResearch(
@@ -906,31 +945,37 @@ export class Engine {
    * {@link Engine.lookupAny}. The answer does not wait for the lookup's state writes (gap,
    * counters); {@link Engine.settled} does.
    */
-  async lookup(request: LookupRequest, deadlineMs?: number): Promise<LookupResult> {
+  async lookup(
+    request: LookupRequest,
+    deadlineMs?: number,
+    options: LookupOptions = {},
+  ): Promise<LookupResult> {
     request = withoutEmptyStore(request);
     const store = this.#one(request.store);
     const expiresAt = this.#expiresAt(deadlineMs);
     // Without an explicit store, a query nothing answered may point at a listed store.
     const listed = request.store === undefined ? this.#candidates() : undefined;
-    return this.#lookupIn(store, request, expiresAt, listed);
+    return this.#lookupIn(store, request, expiresAt, listed, options);
   }
 
   /**
    * A lookup in the store(s) the call is about: one store gives a {@link LookupResult}; several
    * (no store named, no default) are all searched and the answers merged into a
    * {@link CrossLookupResult}, each hit labelled with its store. Gaps and counters are recorded
-   * per store.
+   * per store. With `readOnly` this call proposes no change to any store, whatever the store's
+   * write settings; with `record: false` it leaves no gap and no count behind either.
    */
   async lookupAny(
     request: LookupRequest,
     deadlineMs?: number,
+    options: LookupOptions = {},
   ): Promise<LookupResult | CrossLookupResult> {
     const stores = this.#select(request.store);
-    if (stores.length === 1) return this.lookup(request, deadlineMs);
+    if (stores.length === 1) return this.lookup(request, deadlineMs, options);
     const expiresAt = this.#expiresAt(deadlineMs);
     // One store that cannot be read must not hide what the others know.
     const settled = await Promise.allSettled(
-      stores.map((s) => this.#lookupIn(s, request, expiresAt)),
+      stores.map((s) => this.#lookupIn(s, request, expiresAt, undefined, options)),
     );
     const results: LookupResult[] = [];
     const skipped: Array<{ id: string; error: string }> = [];
@@ -1030,7 +1075,7 @@ export class Engine {
   async submit(request: SubmitRequest): Promise<SubmitResult> {
     const context = await this.#pinContext(request.store);
     const runtime = this.#one(request.store);
-    const { writer, credit } = this.#writerFor(runtime, context.store);
+    const { writer, credit } = this.#writerFor(runtime, context.store, this.#readOnly);
     const day = this.#clock.now().toISOString().slice(0, 10);
     return submit(
       {

@@ -13,8 +13,9 @@ export {
   type Token,
   tokenMatcher,
 } from "./http.ts";
-export { DEFAULT_MAX_OUTPUT, MIN_MAX_OUTPUT } from "./limit.ts";
+export { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT } from "./limit.ts";
 export { jsonLogger, type Logger, type LogRecord } from "./log.ts";
+export { oneLine } from "./redact.ts";
 export {
   ExtractSchema,
   LookupInput,
@@ -27,5 +28,13 @@ export {
   VerifyInput,
   VerifyOutput,
 } from "./schemas.ts";
-export { createSilicaServer, DEADLINE_GRACE_MS, type SilicaServerOptions } from "./server.ts";
+export {
+  createSilicaServer,
+  DEADLINE_GRACE_MS,
+  lookupOutput,
+  type SilicaServerOptions,
+  verifyKeys,
+} from "./server.ts";
+export { statusReport } from "./status.ts";
 export { type StdioOptions, serveSilicaStdio } from "./stdio.ts";
+export { INSTRUCTIONS, TOOL_TEXT, type ToolText } from "./tools.ts";

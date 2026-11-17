@@ -272,6 +272,36 @@ describe("what a write refuses", () => {
     ).rejects.toThrow(/different resource/);
   });
 
+  it("refuses a hand-edited sidecar entry of the wrong shape, and a note the walk would not read", async () => {
+    const root = await vaultWith({
+      "n.md": "# N\n",
+      ".silica/facts.json": sidecarOf({ n: { facts: "oops" } }),
+    });
+    await expect(
+      edits(
+        root,
+        change({
+          concept: "n",
+          op: "create-fact",
+          fact: { id: "f", at: { body: true } },
+          value: "v",
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ChangeError);
+    await expect(
+      edits(
+        await vaultWith({ "n.md": "# N\n" }),
+        change({
+          concept: ".obsidian/x",
+          op: "create-concept",
+          newConcept: { type: "T", title: "T" },
+          fact: { id: "f", at: { section: "S" } },
+          value: "v",
+        }),
+      ),
+    ).rejects.toThrow(/outside/);
+  });
+
   it("refuses a field locus in a note with no frontmatter", async () => {
     const root = await vaultWith({ "n.md": "No frontmatter.\n" });
     await expect(

@@ -146,6 +146,21 @@ describe("what a vault may look like", () => {
     expect(warnings.map((w) => w.rule)).toContain("fact-locus");
   });
 
+  it("does not walk what is out of scope, so it cannot hit the limits", async () => {
+    const store = new VaultStore({
+      id: "v",
+      root: await vaultWith({
+        "wiki/a.md": "A.\n",
+        ".claude-obsidian.json": "{}\n",
+        "raw/1.md": "1\n",
+        "raw/2.md": "2\n",
+      }),
+      limits: { maxFiles: 1 },
+    });
+    expect(await keys(store)).toEqual(["wiki/a#body"]);
+    expect((await store.check()).errors).toEqual([]);
+  });
+
   it("reads only wiki/ in a claude-obsidian vault, and everything otherwise", async () => {
     const files = {
       "wiki/concepts/a.md": "---\ntype: concept\n---\n\nIn the wiki.\n",

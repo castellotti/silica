@@ -15,7 +15,7 @@ import {
   verifyPr,
   watch,
 } from "@silica/review";
-import { OkfStore } from "@silica/store-okf";
+import { FormatStore } from "@silica/runtime";
 import { bundlePrefix, parseGithubRemote, remoteUrl, runGit } from "@silica/writers";
 import { EXIT, helped, type Io, parse, positiveInt, UsageError } from "./common.ts";
 
@@ -99,7 +99,7 @@ export async function reviewCommand(args: readonly string[], io: Io): Promise<nu
   const repo = resolve(io.cwd, typeof values.repo === "string" ? values.repo : ".");
   const forge = await forgeFor(repo, io, typeof values.gh === "string" ? values.gh : undefined);
   const prefix = ((await bundlePrefix(repo)) ?? "").replace(/\/+$/, "");
-  const config = await new OkfStore({ id: "main", root: join(repo, prefix) })
+  const config = await new FormatStore({ id: "main", root: join(repo, prefix) })
     .config()
     .catch(() => undefined);
   const base: ReviewOptions = {

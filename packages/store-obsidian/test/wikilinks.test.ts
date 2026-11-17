@@ -29,6 +29,11 @@ describe("flattenWikilinks", () => {
     );
   });
 
+  it("does not close a fence on a line that carries an info string", () => {
+    const text = "````md\n```lang\n[[kept]]\n````\n[[gone]]";
+    expect(flattenWikilinks(text)).toBe("````md\n```lang\n[[kept]]\n````\ngone");
+  });
+
   it("leaves text without links, and broken links, as they are", () => {
     expect(flattenWikilinks("plain [text] and [[unclosed")).toBe("plain [text] and [[unclosed");
   });

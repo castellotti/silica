@@ -3,7 +3,7 @@
 // not changed, and compare the bytes with a git commit.
 
 import { createHash } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Fact, FactKey, StoreConfig } from "@silica/core";
 import {
@@ -81,14 +81,18 @@ export async function readVault(
   root: string,
   limits: BundleLimits = DEFAULT_LIMITS,
 ): Promise<VaultSnapshot> {
-  const base = await readSnapshot(root, limits);
-  const issues = new IssueList();
-  issues.issues.push(...base.issues);
-
   const scoped =
     (await lstat(join(root, WORKSPACE_FILE)).catch(() => undefined))?.isFile() === true &&
     (await isDirectory(join(root, WIKI_DIR)));
   const scope: Scope = scoped ? "wiki" : "vault";
+  // Out-of-scope paths are not walked, so they cannot hit the limits or report read errors.
+  const skip =
+    scope === "vault"
+      ? [INBOX_DIR]
+      : (await readdir(root).catch(() => [] as string[])).filter((n) => n !== WIKI_DIR);
+  const base = await readSnapshot(root, limits, skip);
+  const issues = new IssueList();
+  issues.issues.push(...base.issues);
   const files = base.files.filter((f) => f.file === STORE_CONFIG_FILE || inScope(f.file, scope));
 
   // A linked `.silica` is refused by readSnapshot; the sidecar is not read through it either.

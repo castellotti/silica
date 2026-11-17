@@ -30,7 +30,8 @@ export function flattenWikilinks(text: string): string {
       if (i % 2 === 1) return line; // a line ending
       const open = /^[ \t]*(`{3,}|~{3,})/.exec(line)?.[1];
       if (fence !== undefined) {
-        if (open !== undefined && open[0] === fence[0] && open.length >= fence.length) {
+        const closes = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+        if (closes !== undefined && closes[0] === fence[0] && closes.length >= fence.length) {
           fence = undefined;
         }
         return line;

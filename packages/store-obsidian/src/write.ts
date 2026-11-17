@@ -35,7 +35,7 @@ import {
 } from "@silica/store-okf";
 import { parseNote } from "./note.ts";
 import type { Sidecar, SidecarNote } from "./sidecar.ts";
-import { inScope, type Scope } from "./vault.ts";
+import { isVaultPath, type Scope } from "./vault.ts";
 import { flattenWikilinks } from "./wikilinks.ts";
 
 /** The keys of a fact entry Silica manages, in the order they are written. */
@@ -72,7 +72,7 @@ export function applyVaultChange(
   const problem = conceptIdProblem(change.concept);
   need(problem === undefined, `concept id ${problem}`);
   need(
-    inScope(`${change.concept}.md`, scope),
+    isVaultPath(`${change.concept}.md`, scope, config.exclude),
     `'${change.concept}' is outside the part of the vault Silica serves`,
   );
   need(isPlainObject(change.fact), "the change holds no fact entry");
@@ -128,6 +128,12 @@ function template(change: ChangeSet): string {
 /** The sidecar entry after the change: the recipe, the reference, the fact entry, the stamps. */
 function updateEntry(entry: SidecarNote, change: ChangeSet, file: string): void {
   const spec = change.fact;
+  need(entry.facts === undefined || Array.isArray(entry.facts), `'facts' of ${file} is not a list`);
+  need(
+    entry.sources === undefined || isPlainObject(entry.sources),
+    `'sources' of ${file} is not a mapping`,
+  );
+  need(entry.refs === undefined || Array.isArray(entry.refs), `'refs' of ${file} is not a list`);
   entry.facts ??= [];
   const facts = entry.facts;
   const index = facts.findIndex((f) => isPlainObject(f) && f.id === spec.id);

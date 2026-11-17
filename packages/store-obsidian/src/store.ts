@@ -144,20 +144,20 @@ export class VaultStore implements BundleStore {
       }
     }
     const sidecar: Sidecar = cloneSidecar(vault.sidecar);
-    const files = new Map<string, { previous: string | null; next: string }>();
+    const files = new Map<string, { previous: string | null; next: string | null }>();
     for (const change of changes) {
       const path = `${change.concept}.md`;
       let known = files.get(path);
       if (known === undefined) {
         const previous = await readText(join(this.root, path));
-        known = { previous, next: previous as string };
+        known = { previous, next: previous };
         files.set(path, known);
       }
-      known.next = applyVaultChange(change, known.next ?? null, sidecar, vault.config, vault.scope);
+      known.next = applyVaultChange(change, known.next, sidecar, vault.config, vault.scope);
     }
     const edits: FileEdit[] = [];
     for (const [path, { previous, next }] of files) {
-      if (next !== previous) edits.push({ path, previous, next });
+      if (next !== null && next !== previous) edits.push({ path, previous, next });
     }
     // The sidecar is written again only when what it says changed, not when its layout differs.
     if (canonicalValue(sidecar) !== canonicalValue(vault.sidecar)) {

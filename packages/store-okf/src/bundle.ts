@@ -108,10 +108,12 @@ export async function loadBundle(
 export async function readSnapshot(
   root: string,
   limits: BundleLimits = DEFAULT_LIMITS,
+  /** Paths to skip in addition to the store config's `exclude`. */
+  skip: readonly string[] = [],
 ): Promise<Snapshot> {
   const issues = new IssueList();
   const files: SnapshotFile[] = [];
-  let exclude: string[] = [];
+  let exclude: string[] = [...skip];
 
   // O_NOFOLLOW guards only the file itself; a linked `.silica` directory is refused here.
   const dir = await lstat(join(root, ".silica")).catch(() => undefined);
@@ -122,7 +124,7 @@ export async function readSnapshot(
       files.push(config);
       // Read here only for `exclude`, so the walk can skip those paths; buildBundle reports
       // whatever is wrong with the config.
-      exclude = excludeOf(decode(config, new IssueList()));
+      exclude = [...skip, ...excludeOf(decode(config, new IssueList()))];
     }
   } else if (dir !== undefined) {
     issues.error(

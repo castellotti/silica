@@ -14,6 +14,8 @@ import {
   type StoreCheck,
 } from "@silica/store-okf";
 
+const DETECT_TTL_MS = 1000;
+
 export type StoreFormat = "okf" | "obsidian";
 
 /** Files a vault has and a bundle does not (Obsidian's own folder; claude-obsidian's marker). */
@@ -52,6 +54,8 @@ export class FormatStore implements BundleStore {
   readonly root: string;
   readonly #okf: OkfStore;
   readonly #vault: VaultStore;
+  #detected: Promise<StoreFormat> | undefined;
+  #detectedAt = 0;
 
   constructor(options: { id: string; root: string }) {
     this.id = options.id;
@@ -62,11 +66,18 @@ export class FormatStore implements BundleStore {
 
   /** The adapter for the store's format as it is now. */
   async #current(): Promise<BundleStore> {
-    return (await detectFormat(this.root)) === "obsidian" ? this.#vault : this.#okf;
+    // Looked up once a second at most: a verify of many facts makes many calls.
+    const now = Date.now();
+    if (this.#detected === undefined || now - this.#detectedAt > DETECT_TTL_MS) {
+      this.#detected = detectFormat(this.root);
+      this.#detectedAt = now;
+    }
+    return (await this.#detected) === "obsidian" ? this.#vault : this.#okf;
   }
 
   async format(): Promise<StoreFormat> {
-    return detectFormat(this.root);
+    await this.#current();
+    return this.#detected as Promise<StoreFormat>;
   }
 
   async search(query: string, limit: number): Promise<FactHit[]> {

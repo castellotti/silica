@@ -1,9 +1,15 @@
 {
   "name": "@silica/state-file",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Silica deployment state (verification cache, counters, gaps, write ledger) as JSON files.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/castellotti/silica.git",
+    "directory": "packages/state-file"
+  },
+  "homepage": "https://github.com/castellotti/silica#readme",
+  "bugs": "https://github.com/castellotti/silica/issues",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -21,6 +27,10 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@silica/core": "0.0.0"
+    "@silica/core": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

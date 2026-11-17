@@ -1,7 +1,7 @@
 {
   "name": "silica",
   "displayName": "Silica",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Checks what a knowledge store says against its sources before the agent answers, and labels what it could not check.",
   "author": { "name": "Steve Castellotti" },
   "homepage": "https://github.com/castellotti/silica",

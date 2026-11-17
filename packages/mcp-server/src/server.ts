@@ -201,7 +201,7 @@ export async function createSilicaServer(
   }
   const writes =
     options.writes ?? (await engine.writePolicies()).some((p) => p.policy.mode !== "disabled");
-  const server = new McpServer(options.info ?? { name: "silica", version: "0.0.0" }, {
+  const server = new McpServer(options.info ?? { name: "silica", version: "0.1.0" }, {
     instructions: INSTRUCTIONS,
   });
   const contributor = (ctx: ServerContext) => options.contributor?.(ctx);

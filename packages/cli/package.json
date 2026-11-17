@@ -1,9 +1,15 @@
 {
   "name": "@silica/cli",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "The silica command: check, search and verify a knowledge store.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/castellotti/silica.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/castellotti/silica#readme",
+  "bugs": "https://github.com/castellotti/silica/issues",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -26,15 +32,19 @@
     "bundle": "node scripts/bundle.ts"
   },
   "dependencies": {
-    "@silica/core": "0.0.0",
-    "@silica/mcp-server": "0.0.0",
-    "@silica/review": "0.0.0",
-    "@silica/runtime": "0.0.0",
-    "@silica/store-okf": "0.0.0",
-    "@silica/writers": "0.0.0"
+    "@silica/core": "0.1.0",
+    "@silica/mcp-server": "0.1.0",
+    "@silica/review": "0.1.0",
+    "@silica/runtime": "0.1.0",
+    "@silica/store-okf": "0.1.0",
+    "@silica/writers": "0.1.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
     "esbuild": "0.28.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

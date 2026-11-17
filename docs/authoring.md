@@ -1,0 +1,136 @@
+# Store author guide
+
+A Silica store is a directory of markdown files, usually a git repository. The files follow the
+Open Knowledge Format (OKF): a concept is a markdown file with YAML frontmatter. Silica adds one
+frontmatter key, `x-silica`, that says which parts of a concept are facts and where each one comes
+from. A store can also be an Obsidian vault, where Silica's data lives in a sidecar file instead
+([obsidian.md](obsidian.md)).
+
+## The fact model
+
+A **fact** is one place in a concept (a _locus_) that Silica can check against a _source_:
+
+```yaml
+x-silica:
+  v: 1
+  sources: # recipes: where the text is read from
+    readme: { kind: file, path: snapshots/service-a/README.md }
+  facts:
+    - id: port # the fact key is <concept>#port
+      at: { field: port } # where in the concept the value sits
+      source: readme # which recipe
+      mode: derived # how it is checked
+      extract: { kind: md-section, heading: Running locally } # which part of the source
+```
+
+**Locus** (`at`): `{ field: name }` is a frontmatter field; `{ section: Heading }` is the text
+under a heading of the concept; `{ codeblock: { section: Heading, index: 0 } }` is a code block in
+a section; `{ body: true }` is the whole body. A locus that holds the placeholder `_Not found._` is
+a known gap, not an answer.
+
+**Source recipe** (`sources.<id>`): `{ kind: file, path }` (a path in the store or a snapshot
+directory), `{ kind: git, repo, ref?, path }` (an https git repository), `{ kind: http, url }` (a
+web page), or `{ kind: attested }` (a person's word). A fact reaches a source only if the store's
+`sources.allow` lists it (below).
+
+**Extractor** (`extract`): picks the region of the source the fact is compared with.
+
+| kind           | picks                                                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| `whole`        | the whole text                                                                                            |
+| `md-section`   | the text under a heading (`heading`, optional `level`)                                                    |
+| `md-codeblock` | a code block under a heading (`heading`, `index`)                                                         |
+| `json-pointer` | a value in JSON or YAML (`pointer`, e.g. `/server/port`)                                                  |
+| `text-between` | the text between two literal strings (`start`, `end`)                                                     |
+| `regex`        | a pattern (`pattern`, optional `group`, `flags`); off unless the store sets `sources.allowRegexExtractor` |
+
+No extractor uses line numbers: a source that gains a paragraph above the region does not break
+the fact.
+
+**Mode** (`mode`) decides how strongly a fact can be checked:
+
+| mode       | the fact                         | checked by                                                                   | best result  |
+| ---------- | -------------------------------- | ---------------------------------------------------------------------------- | ------------ |
+| `derived`  | is a copy of the source region   | comparing it with the region, after normalising whitespace and footnotes     | `re-derived` |
+| `pinned`   | is prose about the source region | a _pin_ (below) and, if the source moved, a check that its terms still occur | `unchanged`  |
+| `attested` | is a person's word               | the attestation's expiry date, no source read                                | `attested`   |
+
+A fact with no mode is served, labelled unverified.
+
+**Pins.** `silica pin <fact-key>… | --all` records what the source looked like: a hash of the
+region, the revision, the time, and a fingerprint of the fact. While the source has not moved a
+check answers `unchanged` without comparing text. A prose fact is pinned only if it has at least
+one checkable term (a number, version, name, identifier, path, host or quantity) and every term
+occurs in the region. Run `silica pin --all --write` to write pins; nothing is committed.
+
+**Attestation** (`mode: attested`) needs `attest: { by: "human:<id>", at, expires }`. It is a claim
+that a person vouched for the fact until `expires`, nothing more; a store accepts attested
+submissions only if it sets `sources.allowAttestedSubmissions`.
+
+What each level shows, and what it cannot, is in [limitations.md](limitations.md): read it before
+you trust a `terms-present` result.
+
+### Provenance
+
+Cite the source in the text with a footnote (`[^config]`) and list it under `sources` in the
+frontmatter (`id`, `resource`, `title`). Footnotes are stripped before a fact is compared with
+its source.
+
+## The store's policy
+
+`.silica/config.yaml` at the root of the store holds the policy. Everything has a default; an
+unknown key is an error.
+
+```yaml
+format: okf # or obsidian
+role: store # or directory (a catalogue of other stores)
+title: Team notes
+sources:
+  allow: # nothing is read unless it matches a rule
+    - { kind: file, path: snapshots }
+    - { kind: git, host: git.example.com, repo: "team-x/*" }
+    - { kind: http, host: docs.example.com }
+  maxAge: { file: 0s, git: 5m, http: 15m } # how long a verdict may be reused
+  allowRegexExtractor: false
+  allowAttestedSubmissions: false
+write:
+  mode: disabled # bot | local | recipe | disabled
+  attribution: none # none | credit
+  confirm: never # never | interactive
+  automerge: derived-only # derived-only | never
+  gate: manual # manual | reviewer | ci
+  log: false # also add an entry to log.md for each change
+research: { inline: false }
+exclude: [drafts/] # paths Silica never reads
+```
+
+- **`sources.allow`** is the most the store may read. A deployment can narrow it further with
+  `egress.allow` ([deployment.md](deployment.md)). Anything not listed is never fetched, so a source
+  that is not allowed ends as `unverified (source-not-allowed)`.
+- **`write.mode`** decides what Silica may do with a change. Left out, the shell's default applies
+  (`bot` on a network service, `local` in the CLI, Claude Code and Pi); `silica init` sets `disabled`. `disabled`: nothing is proposed.
+  `recipe`: Silica only describes the change for a client to make. `local`: it commits the change on a
+  branch in a separate worktree, pushes it with your own git credentials and opens a pull request
+  with `gh` if that is installed. `bot`: it opens a pull request (GitHub) or merge request
+  (GitLab) with a token ([github-writer.md](github-writer.md), [gitlab.md](gitlab.md)).
+- **`write.attribution`**: with `none`, no name, e-mail address or contributor label reaches a
+  commit or a pull request. With `credit`, the caller's label is credited.
+- **`write.automerge`** and **`write.gate`**: whether a change that passes the check may merge
+  itself, and where the check runs ([review.md](review.md)). Who may merge is always the forge's
+  decision, never Silica's.
+- **`research.inline`**: whether a lookup that finds a gap may ask the configured research adapter
+  for a value ([research.md](research.md)). A proposed value is checked against its source like any
+  other contribution.
+
+## Checking your store
+
+```sh
+silica check-store      # OKF and Silica rules; exit code 1 on errors
+silica verify --all     # every fact against its source; lists what could not be checked, by reason
+silica pin --all        # the pins that would be written
+silica generate generate.yaml --write   # propose concepts from declared sources, with pins
+```
+
+`silica verify-pr` checks a change to a store before it merges ([review.md](review.md)): it derives
+each changed fact again from its source, and fails the change if one no longer matches or if a
+commit message carries a name or address the store's attribution setting forbids.

@@ -361,5 +361,5 @@ export function renderDirectories(report: DirectoryListReport): string {
 
 function count(n: number, noun: string): string {
   if (n === 1) return `${n} ${noun}`;
-  return `${n} ${noun.endsWith("y") ? `${noun.slice(0, -1)}ies` : `${noun}s`}`;
+  return `${n} ${/[^aeiou]y$/.test(noun) ? `${noun.slice(0, -1)}ies` : `${noun}s`}`;
 }

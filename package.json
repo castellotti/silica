@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm run test",
     "bench": "node --conditions=@silica/source bench/cli.ts",
+    "pack:test": "npm run build && npm run bundle -w @silica/cli && node scripts/pack-test.ts",
     "smoke:container": "node scripts/smoke-container.ts",
     "hooks:install": "node scripts/install-hooks.ts",
     "build:pi": "npm run build -w @silica/pi-extension"

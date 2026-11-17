@@ -1,0 +1,84 @@
+# Release. Started by hand only (Actions tab, or `gh workflow run release -f version=0.1.0`).
+#
+# 1. `test` builds, runs the checks, packs every published package, installs the tarballs into an
+#    empty project with an empty npm cache and runs the quick start against that install.
+# 2. `publish` runs only if `test` passed and only after someone approves the `npm-release`
+#    environment (Settings > Environments: add required reviewers there). It publishes the
+#    packages with provenance, using the NPM_TOKEN secret of that environment.
+#
+# Nothing here runs on a push, a tag or a pull request.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release; must equal the version in every package.json
+        required: true
+        type: string
+      publish:
+        description: Publish to npm after the tests pass (still waits for approval)
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.0.0"
+      - name: The requested version is the version of every package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          for f in packages/*/package.json; do
+            v=$(node -p "require('./$f').version")
+            if [ "$v" != "$VERSION" ]; then echo "$f is $v, not $VERSION"; exit 1; fi
+          done
+      - run: npm ci
+      - run: npm run check
+      # Builds, packs, installs the tarballs with an empty cache and runs the quick start.
+      - run: npm run pack:test
+      - name: Pack the artifacts
+        run: |
+          mkdir artifacts
+          npm pack --workspaces --pack-destination artifacts
+      - uses: actions/upload-artifact@v5
+        with:
+          name: tarballs
+          path: artifacts/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: test
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.0.0"
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      - run: npm run bundle -w @silica/cli
+      # Private workspaces (the Claude Code plugin, the Pi extension) are skipped by npm.
+      - run: npm publish --workspaces --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

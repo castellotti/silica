@@ -2,7 +2,15 @@
 
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ChangeSet, Fact, FactHit, FactKey, FileEdit, StoreConfig } from "@castellotti/core";
+import type {
+  ChangeSet,
+  Fact,
+  FactHit,
+  FactKey,
+  FileEdit,
+  SearchFilter,
+  StoreConfig,
+} from "@castellotti/core";
 import { isPlainObject } from "@castellotti/core";
 import { VaultStore } from "@castellotti/store-obsidian";
 import {
@@ -84,8 +92,8 @@ export class FormatStore implements BundleStore {
     return this.#detect();
   }
 
-  async search(query: string, limit: number): Promise<FactHit[]> {
-    return (await this.#current()).search(query, limit);
+  async search(query: string, limit: number, filter?: SearchFilter): Promise<FactHit[]> {
+    return (await this.#current()).search(query, limit, filter);
   }
 
   async getFact(key: FactKey): Promise<Fact | undefined> {

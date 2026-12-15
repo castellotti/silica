@@ -193,6 +193,53 @@ describe("ranking", () => {
   });
 });
 
+describe("within", () => {
+  // Two folders holding the same words; `b/` ranks first on them.
+  const idx = index(
+    ["a/one", ["title: Watering"], "Water tomato plants deeply."],
+    ["a/two", ["title: Mulch"], "Mulch tomato beds with straw."],
+    ["b/one", ["title: Tomato watering tomato"], "Water tomato plants daily, tomato."],
+    ["b/one/deep", ["title: Tomato tomato"], "Tomato tomato tomato water."],
+    ["ab/one", ["title: Tomato"], "Water tomato."],
+  );
+
+  it("returns only the facts of concepts within the prefixes", () => {
+    expect(idx.search("water tomato", 10, { within: ["a"] }).map((h) => h.key)).toEqual([
+      "a/one#body",
+      "a/two#body",
+    ]);
+    expect(
+      idx
+        .search("water tomato", 10, { within: ["b/"] })
+        .map((h) => h.key)
+        .sort(),
+    ).toEqual(["b/one#body", "b/one/deep#body"]);
+    expect(
+      idx
+        .search("water tomato", 10, { within: ["a/two", "ab"] })
+        .map((h) => h.key)
+        .sort(),
+    ).toEqual(["a/two#body", "ab/one#body"]);
+  });
+
+  it("scores a fact the same with and without the filter", () => {
+    const whole = new Map(idx.search("water tomato", 10).map((h) => [h.key, h.score]));
+    const scoped = idx.search("water tomato", 10, { within: ["a"] });
+    expect(scoped.length).toBeGreaterThan(0);
+    for (const hit of scoped) expect(hit.score).toBe(whole.get(hit.key));
+  });
+
+  it("fills the slots from inside the scope when facts outside it rank first", () => {
+    expect(idx.search("tomato", 1).map((h) => h.key)).not.toEqual(["a/one#body"]);
+    expect(idx.search("tomato", 1, { within: ["a/"] }).map((h) => h.key)).toHaveLength(1);
+    expect(idx.search("tomato", 1, { within: ["a/"] })[0]?.key).toMatch(/^a\//);
+  });
+
+  it("searches everything with an empty list", () => {
+    expect(idx.search("tomato", 10, { within: [] })).toEqual(idx.search("tomato", 10));
+  });
+});
+
 describe("limits", () => {
   const big = index(
     // Indexed in reverse key order, so only the tie-break puts the hits in key order.

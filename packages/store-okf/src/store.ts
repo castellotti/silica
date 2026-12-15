@@ -8,6 +8,7 @@ import type {
   FactHit,
   FactKey,
   FileEdit,
+  SearchFilter,
   StoreAdapter,
   StoreConfig,
 } from "@castellotti/core";
@@ -40,7 +41,7 @@ async function readText(path: string): Promise<string | null> {
 export interface OkfSnapshot {
   revision: string;
   config: StoreConfig;
-  search(query: string, limit: number): FactHit[];
+  search(query: string, limit: number, filter?: SearchFilter): FactHit[];
   getFact(key: FactKey): Fact | undefined;
   /** Every fact, in bundle order. */
   listFacts(): Fact[];
@@ -105,8 +106,8 @@ export class OkfStore implements BundleStore {
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits };
   }
 
-  async search(query: string, limit: number): Promise<FactHit[]> {
-    return (await this.#load()).bundle.index.search(query, limit);
+  async search(query: string, limit: number, filter?: SearchFilter): Promise<FactHit[]> {
+    return (await this.#load()).bundle.index.search(query, limit, filter);
   }
 
   async getFact(key: FactKey): Promise<Fact | undefined> {
@@ -138,7 +139,7 @@ export class OkfStore implements BundleStore {
     return {
       revision,
       config: bundle.config,
-      search: (query, limit) => bundle.index.search(query, limit),
+      search: (query, limit, filter) => bundle.index.search(query, limit, filter),
       getFact: (key) => bundle.facts.get(key),
       listFacts: () => [...bundle.facts.values()],
       listings: () => bundle.listings,

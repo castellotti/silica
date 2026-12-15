@@ -56,6 +56,17 @@ const DOC = [
 ].join("\n");
 
 describe("planFact", () => {
+  it("derives a copy of a source that has footnotes of its own, as the verifier would", () => {
+    const noted = "Rate is five percent[^1].\n\n[^1]: Board minutes.\n";
+    expect(plan(noted, noted)).toMatchObject({
+      ok: true,
+      mode: "derived",
+      extract: { kind: "whole" },
+    });
+    expect(plan(noted, noted, { kind: "whole" })).toMatchObject({ ok: true, mode: "derived" });
+    expect(plan("Rate is five percent.", noted)).toMatchObject({ ok: true, mode: "derived" });
+  });
+
   it("derives a whole section, a code block and a JSON value, trying extractors itself", () => {
     expect(plan("Clients may send 100 requests per minute, with bursts of 20.", DOC)).toMatchObject(
       {

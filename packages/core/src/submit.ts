@@ -13,7 +13,7 @@ import type { Extract, Fact, Pin, SourceRecipe } from "./model.ts";
 import { normalise } from "./normalise.ts";
 import { buildPin } from "./pin.ts";
 import { checkTerms } from "./terms.ts";
-import { claimedText } from "./verify.ts";
+import { claimedText, derivedMatch } from "./verify.ts";
 
 /** Largest value a submission may carry. */
 export const MAX_SUBMIT_VALUE = 64 * 1024;
@@ -139,7 +139,7 @@ export function planFact(input: PlanInput): PlanResult {
         detail: `The extractor could not read the source (${got.code}): ${got.message}.`,
       };
     }
-    if (normalise(got.value) === claimed) {
+    if (derivedMatch(claimed, got.value, normalise(got.value))) {
       const built = build("derived", input.extract);
       if (built.ok) return { ok: true, mode: "derived", extract: input.extract, pin: built.pin };
     }
@@ -153,7 +153,7 @@ export function planFact(input: PlanInput): PlanResult {
   const matches: Array<{ spec: Extract; pin: Pin }> = [];
   for (const spec of exactCandidates(text)) {
     const got = extract(spec, text, extractOptions);
-    if (!got.ok || normalise(got.value) !== claimed) continue;
+    if (!got.ok || !derivedMatch(claimed, got.value, normalise(got.value))) continue;
     const built = build("derived", spec);
     if (!built.ok) continue;
     if (spec.kind === "whole") return { ok: true, mode: "derived", extract: spec, pin: built.pin };

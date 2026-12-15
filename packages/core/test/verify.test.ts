@@ -402,6 +402,49 @@ describe("5. probe", () => {
   });
 });
 
+describe("a source whose text has footnote markers", () => {
+  const NOTED = "Mulch with straw[^1] ok\n\n[^1]: a footnote\n";
+  /** A derived fact whose whole body is a file source's whole text. */
+  function body(value: string, text = NOTED): [Fact, VerifyDeps] {
+    const file = new FakeFetcher("file", text);
+    const f: Fact = {
+      key: "turns/s1/p1#turn",
+      concept: "turns/s1/p1",
+      id: "turn",
+      title: "Mulch",
+      at: { body: true },
+      state: "present",
+      value,
+      sourceId: "record",
+      source: { kind: "file", path: "snapshots/s1.json" },
+      mode: "derived",
+      extract: { kind: "whole" },
+    };
+    const d: VerifyDeps = {
+      ...deps,
+      sources: { ...deps.sources, allow: [{ kind: "file", path: "snapshots" }] },
+      fetchers: { file },
+    };
+    return [f, d];
+  }
+
+  it("re-derives a store copy of the same text, footnotes and all", async () => {
+    expect(await verify(...body(NOTED))).toMatchObject({ level: "re-derived", verified: true });
+  });
+
+  it("re-derives a store copy without the footnote definitions", async () => {
+    for (const value of ["Mulch with straw[^1] ok\n", "Mulch with straw ok\n"]) {
+      expect(await verify(...body(value))).toMatchObject({ level: "re-derived" });
+    }
+  });
+
+  it("still finds a real drift, and attaches the source's text as it is", async () => {
+    const v = await verify(...body("Mulch with hay[^1] ok\n\n[^1]: a footnote\n"));
+    expect(v).toMatchObject({ level: "unverified", problem: "drifted" });
+    expect(v.liveValue).toBe("Mulch with straw[^1] ok\n\n[^1]: a footnote");
+  });
+});
+
 describe("6. fetch, extract and compare", () => {
   it("derived, equal after footnotes are stripped and text normalised: re-derived", async () => {
     const value = md(

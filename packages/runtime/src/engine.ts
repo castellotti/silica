@@ -36,6 +36,7 @@ import {
   verifyFact,
   type WritePolicy,
   type Writer,
+  withinProblem,
 } from "@castellotti/core";
 import {
   type AddressPolicy,
@@ -101,6 +102,15 @@ export interface LookupOptions {
   readOnly?: boolean;
   /** Record no gap and no count (default true). */
   record?: boolean;
+}
+
+/**
+ * Refuses a `within` outside its limits before any store is read, so the refusal is the answer
+ * whichever store would have failed first (the core lookup checks it again).
+ */
+function checkWithin(request: LookupRequest): void {
+  const problem = withinProblem(request.within ?? []);
+  if (problem !== undefined) throw new LookupError(problem);
 }
 
 /** The gap record a lookup that records nothing hands back; it is never stored. */
@@ -359,7 +369,7 @@ class StoreRuntime {
     const store = this.adapter;
     const view: StoreAdapter = {
       id: store.id,
-      search: async (query, limit) => snapshot.search(query, limit),
+      search: async (query, limit, filter) => snapshot.search(query, limit, filter),
       getFact: async (key) => snapshot.getFact(key),
       listFacts: async function* (filter) {
         for (const fact of snapshot.listFacts()) {
@@ -985,6 +995,7 @@ export class Engine {
     options: LookupOptions = {},
   ): Promise<LookupResult> {
     request = withoutEmptyStore(request);
+    checkWithin(request);
     const store = this.#one(request.store);
     const expiresAt = this.#expiresAt(deadlineMs);
     // Without an explicit store, a query nothing answered may point at a listed store.
@@ -1004,6 +1015,7 @@ export class Engine {
     deadlineMs?: number,
     options: LookupOptions = {},
   ): Promise<LookupResult | CrossLookupResult> {
+    checkWithin(request);
     const stores = this.#select(request.store);
     if (stores.length === 1) return this.lookup(request, deadlineMs, options);
     const expiresAt = this.#expiresAt(deadlineMs);

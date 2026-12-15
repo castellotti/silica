@@ -157,6 +157,50 @@ describe("the tools", () => {
     expect(one.stores.map((s) => s.id)).toEqual(["second"]);
   });
 
+  it("silica_lookup takes 'within' (its input schema shows it) and confines the lookup to it", async () => {
+    const { client } = await connect();
+    const lookup = (await client.listTools()).tools.find((t) => t.name === "silica_lookup");
+    expect(lookup?.inputSchema.properties).toHaveProperty("within");
+    expect(lookup?.inputSchema.properties?.within).toMatchObject({
+      type: "array",
+      maxItems: 2000,
+      items: { type: "string", minLength: 1, maxLength: 400 },
+    });
+    const keys = async (args: Record<string, unknown>) =>
+      LookupOutput.parse((await call(client, "silica_lookup", args)).data).facts.map((f) => f.key);
+    const all = await keys({ query: "service port", limit: 20 });
+    expect(all.some((k) => !k.startsWith("services/service-a#"))).toBe(true);
+    const scoped = await keys({ query: "service port", limit: 20, within: ["services/service-a"] });
+    expect(scoped.length).toBeGreaterThan(0);
+    expect(scoped.every((k) => k.startsWith("services/service-a#"))).toBe(true);
+  });
+
+  it("silica_lookup applies 'within' to each store when it searches several", async () => {
+    const { client } = await connect("disabled", {}, 2);
+    const { data } = await call(client, "silica_lookup", {
+      query: "service port",
+      limit: 20,
+      within: ["services/service-a"],
+    });
+    const parsed = LookupOutput.parse(data);
+    expect(new Set(parsed.facts.map((f) => f.store))).toEqual(new Set(["main", "second"]));
+    expect(parsed.facts.every((f) => f.key.startsWith("services/service-a#"))).toBe(true);
+  });
+
+  it("silica_lookup refuses 'within' outside its limits", async () => {
+    const { client } = await connect();
+    for (const within of [
+      [""],
+      ["x".repeat(401)],
+      Array.from({ length: 2001 }, (_, i) => `t/${i}`),
+      ["/services"],
+      ["services/../x"],
+    ]) {
+      const { result } = await call(client, "silica_lookup", { query: "port", within });
+      expect(result.isError).toBe(true);
+    }
+  });
+
   it("silica_lookup reports an unknown store as a tool error", async () => {
     const { client } = await connect();
     const { result, text } = await call(client, "silica_lookup", { query: "port", store: "nope" });

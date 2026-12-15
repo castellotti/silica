@@ -199,6 +199,28 @@ describe("lookup", () => {
     expect((await run(["status"])).out).toContain("Knowledge gaps: 1 open, 1 in all.");
   });
 
+  it("confines the lookup to the --within prefixes, given more than once", async () => {
+    const keys = async (...within: string[]) => {
+      const args = within.flatMap((w) => ["--within", w]);
+      const out = await run(["lookup", "service", "port", "--limit", "20", "--json", ...args]);
+      return (JSON.parse(out.out).facts as Array<{ key: string }>).map((f) => f.key);
+    };
+    const all = await keys();
+    expect(all.some((k) => k.startsWith("services/"))).toBe(true);
+    expect(all.some((k) => !k.startsWith("services/service-a#"))).toBe(true);
+    const one = await keys("services/service-a");
+    expect(one.length).toBeGreaterThan(0);
+    expect(one.every((k) => k.startsWith("services/service-a#"))).toBe(true);
+    const two = await keys("services/service-a", "services/service-b/");
+    expect(two.every((k) => /^services\/service-[ab]#/.test(k))).toBe(true);
+    expect(two.some((k) => k.startsWith("services/service-b#"))).toBe(true);
+    const refused = await run(["lookup", "port", "--within", "/services"]);
+    expect([refused.code, refused.err]).toEqual([
+      EXIT.error,
+      "silica: A 'within' prefix must not start with '/': /services\n",
+    ]);
+  });
+
   it("names an unknown store", async () => {
     const result = await run(["lookup", "x", "--store", "other"]);
     expect([result.code, result.err]).toEqual([EXIT.error, "silica: Unknown store: other.\n"]);

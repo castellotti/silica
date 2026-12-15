@@ -36,8 +36,10 @@ Commands:
   init <dir> [--title <text>]     Create a minimal store in <dir>.
   check-store [<dir>]             Check a store against the OKF and Silica rules.
   lookup <query> [--limit <n>]    Search the store(s) and check each fact found. With several
-                                  stores and no default, every available store is searched.
-                                  Put -- before a query word that starts with -.
+         [--within <prefix>]...   stores and no default, every available store is searched.
+                                  --within (repeatable) confines it to concepts under a path
+                                  prefix, e.g. --within turns/abc/. Put -- before a query word
+                                  that starts with -.
   verify <fact-key>... | --all    Check facts against their sources now. Exit code 1 if any
          [--deadline <ms>]        fact is not verified or validly attested.
   pin <fact-key>... | --all       Compute the pin of facts from their sources and report it with
@@ -140,7 +142,10 @@ const COMMON = {
   help: { type: "boolean", short: "h" },
 } as const;
 
-export type Spec = Record<string, { type: "string" | "boolean"; short?: string }>;
+export type Spec = Record<
+  string,
+  { type: "string" | "boolean"; short?: string; multiple?: boolean }
+>;
 
 export function parse(args: readonly string[], extra: Spec = {}) {
   try {
@@ -154,6 +159,12 @@ export function parse(args: readonly string[], extra: Spec = {}) {
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
+}
+
+/** The values of a repeatable option (`multiple: true`), which {@link Values} does not type. */
+export function repeated(values: Values, name: string): string[] | undefined {
+  const value: unknown = values[name];
+  return Array.isArray(value) ? (value as string[]) : undefined;
 }
 
 /** Prints the help and returns true if `--help` was given. */

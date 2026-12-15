@@ -13,6 +13,7 @@ import {
   parse,
   positiveInt,
   print,
+  repeated,
   storeOf,
   USAGE,
   UsageError,
@@ -149,17 +150,22 @@ async function checkStore(args: readonly string[], io: Io): Promise<number> {
 }
 
 async function lookupCommand(args: readonly string[], io: Io): Promise<number> {
-  const { values, positionals } = parse(args, { limit: { type: "string" } });
+  const { values, positionals } = parse(args, {
+    limit: { type: "string" },
+    within: { type: "string", multiple: true },
+  });
   if (helped(values, io)) return EXIT.ok;
   const query = positionals.join(" ");
   if (query.trim() === "") throw new UsageError("lookup needs a query.");
   const limit = values.limit === undefined ? undefined : positiveInt(values.limit, "--limit");
+  const within = repeated(values, "within");
   const store = storeOf(values);
   const result = await withEngine(values, io, (engine) =>
     engine.lookupAny({
       query,
       ...(store !== undefined ? { store } : {}),
       ...(limit !== undefined ? { limit } : {}),
+      ...(within !== undefined ? { within } : {}),
     }),
   );
   print(io, values, result, () => result.summary);

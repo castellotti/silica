@@ -6,8 +6,10 @@ import {
   type FactKey,
   MAX_QUERY_TERMS,
   normalise,
+  type SearchFilter,
   stripFootnotes,
   searchTerms as terms,
+  withinMatcher,
 } from "@castellotti/core";
 import type { Concept } from "./concept.ts";
 
@@ -31,6 +33,8 @@ const WEIGHTS = { title: 3, aliases: 3, heading: 2, tags: 2, description: 1, val
 
 interface Doc {
   key: FactKey;
+  /** The fact's concept id, for a `within` filter. */
+  concept: string;
   /** Weighted term frequencies. */
   tf: Map<string, number>;
   /** Weighted length. */
@@ -81,7 +85,7 @@ export class SearchIndex {
           [fact.value === undefined ? "" : normalise(stripFootnotes(fact.value)), WEIGHTS.value],
         ]);
         const unverifiable = fact.mode === undefined && fact.state === "present";
-        this.#add(fact.key, shared, own, unverifiable ? UNVERIFIABLE_FACTOR : 1);
+        this.#add(fact.key, concept.id, shared, own, unverifiable ? UNVERIFIABLE_FACTOR : 1);
       }
     }
     const total = this.#docs.reduce((sum, d) => sum + d.length, 0);
@@ -92,11 +96,11 @@ export class SearchIndex {
     return this.#docs.length;
   }
 
-  #add(key: FactKey, shared: Weighted, own: Weighted, factor: number): void {
+  #add(key: FactKey, concept: string, shared: Weighted, own: Weighted, factor: number): void {
     const tf = new Map(shared.tf);
     for (const [t, w] of own.tf) tf.set(t, (tf.get(t) ?? 0) + w);
     for (const t of tf.keys()) this.#df.set(t, (this.#df.get(t) ?? 0) + 1);
-    this.#docs.push({ key, tf, length: shared.length + own.length, factor });
+    this.#docs.push({ key, concept, tf, length: shared.length + own.length, factor });
   }
 
   /** Query terms with their weights: the caller's terms, plus alias expansions at a lower weight. */
@@ -113,12 +117,20 @@ export class SearchIndex {
     return out;
   }
 
-  /** Facts ranked by score, best first; ties broken by key. Only facts that match a term. */
-  search(query: string, limit: number): FactHit[] {
+  /**
+   * Facts ranked by score, best first; ties broken by key. Only facts that match a term, and with
+   * `filter.within`, only facts of concepts within it.
+   */
+  search(query: string, limit: number, filter?: SearchFilter): FactHit[] {
     const n = Math.min(Math.floor(limit), MAX_SEARCH_LIMIT);
     if (!(n > 0)) return [];
     const q = this.#queryTerms(query);
     if (q.size === 0) return [];
+    // The filter only removes candidates. Document frequency and average length stay those of the
+    // whole store, so a fact scores the same with and without a filter and an answer within a scope
+    // ranks as it would in the whole store.
+    const within = filter?.within;
+    const inScope = within !== undefined && within.length > 0 ? withinMatcher(within) : undefined;
     const total = this.#docs.length;
     // A term's weight and inverse document frequency are the same for every doc.
     const scored = [...q].map(([t, weight]) => {
@@ -127,6 +139,7 @@ export class SearchIndex {
     });
     const hits: FactHit[] = [];
     for (const doc of this.#docs) {
+      if (inScope !== undefined && !inScope(doc.concept)) continue;
       const norm = K1 * (1 - B + (B * doc.length) / this.#avgLength);
       let score = 0;
       for (const { t, weight, idf } of scored) {

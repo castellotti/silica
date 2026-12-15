@@ -66,7 +66,7 @@ function refuse(reason: PinRefusal, detail: string): PinResult {
  * - A `derived` fact is pinned only if its value equals the region exactly (it would otherwise
  *   be reported as drifted); the pin then lets a later check skip the fetch while the source has
  *   not moved. When the value equals the region only with the source's own footnotes stripped
- *   (see `derivedMatch`), `sha256` is of that form, the text the value is.
+ *   (see `derivedMatch`), `sha256` is of that form, which is the claimed text.
  * - A `pinned` fact is pinned only if it has at least one checkable term and every term occurs in
  *   the region. That is the strongest statement a prose fact supports, so a pin is never
  *   written for a claim that already fails it.
@@ -107,9 +107,9 @@ export function buildPin(request: PinRequest): PinResult {
   if (print === undefined) {
     return refuse("no-fingerprint", "The fact holds something that is not plain data.");
   }
-  const matched = fact.mode === "derived" ? derivedMatch(claimed, extracted.value, region) : region;
+  const matched = fact.mode === "derived" && derivedMatch(claimed, extracted.value, region);
   const pin: Pin = {
-    sha256: contentHash(matched ?? region),
+    sha256: contentHash(matched ? claimed : region),
     rev: request.rev,
     // OKF timestamps are quoted ISO 8601 with an offset; whole seconds are enough for a pin.
     at: wholeSeconds(request.now),
@@ -117,7 +117,7 @@ export function buildPin(request: PinRequest): PinResult {
   };
 
   if (fact.mode === "derived") {
-    if (matched !== undefined) return { ok: true, pin };
+    if (matched) return { ok: true, pin };
     return {
       ok: false,
       reason: "differs",

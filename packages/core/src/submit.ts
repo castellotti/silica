@@ -139,7 +139,7 @@ export function planFact(input: PlanInput): PlanResult {
         detail: `The extractor could not read the source (${got.code}): ${got.message}.`,
       };
     }
-    if (derivedMatch(claimed, got.value, normalise(got.value)) !== undefined) {
+    if (derivedMatch(claimed, got.value, normalise(got.value))) {
       const built = build("derived", input.extract);
       if (built.ok) return { ok: true, mode: "derived", extract: input.extract, pin: built.pin };
     }
@@ -153,7 +153,7 @@ export function planFact(input: PlanInput): PlanResult {
   const matches: Array<{ spec: Extract; pin: Pin }> = [];
   for (const spec of exactCandidates(text)) {
     const got = extract(spec, text, extractOptions);
-    if (!got.ok || derivedMatch(claimed, got.value, normalise(got.value)) === undefined) continue;
+    if (!got.ok || !derivedMatch(claimed, got.value, normalise(got.value))) continue;
     const built = build("derived", spec);
     if (!built.ok) continue;
     if (spec.kind === "whole") return { ok: true, mode: "derived", extract: spec, pin: built.pin };

@@ -1,34 +1,28 @@
-import {
-  conceptWithin,
-  MAX_WITHIN,
-  MAX_WITHIN_PREFIX,
-  withinMatcher,
-  withinProblem,
-} from "@castellotti/core";
+import { MAX_WITHIN, MAX_WITHIN_PREFIX, withinMatcher, withinProblem } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
 
-describe("conceptWithin", () => {
+describe("withinMatcher", () => {
   it("holds the concept equal to a prefix and its children", () => {
-    expect(conceptWithin("turns/abc", ["turns/abc"])).toBe(true);
-    expect(conceptWithin("turns/abc/x", ["turns/abc"])).toBe(true);
-    expect(conceptWithin("turns/abc/x/y", ["turns"])).toBe(true);
+    expect(withinMatcher(["turns/abc"])("turns/abc")).toBe(true);
+    expect(withinMatcher(["turns/abc"])("turns/abc/x")).toBe(true);
+    expect(withinMatcher(["turns"])("turns/abc/x/y")).toBe(true);
   });
 
   it("matches whole segments only", () => {
-    expect(conceptWithin("a/bc", ["a/b"])).toBe(false);
-    expect(conceptWithin("a/bc/x", ["a/b/"])).toBe(false);
-    expect(conceptWithin("turns/abcd/x", ["turns/abc"])).toBe(false);
-    expect(conceptWithin("a", ["a/b"])).toBe(false);
+    expect(withinMatcher(["a/b"])("a/bc")).toBe(false);
+    expect(withinMatcher(["a/b/"])("a/bc/x")).toBe(false);
+    expect(withinMatcher(["turns/abc"])("turns/abcd/x")).toBe(false);
+    expect(withinMatcher(["a/b"])("a")).toBe(false);
   });
 
   it("removes one trailing slash from a prefix", () => {
-    expect(conceptWithin("turns/abc", ["turns/abc/"])).toBe(true);
-    expect(conceptWithin("turns/abc/x", ["turns/abc/"])).toBe(true);
-    expect(conceptWithin("turns/x", ["turns/"])).toBe(true);
+    expect(withinMatcher(["turns/abc/"])("turns/abc")).toBe(true);
+    expect(withinMatcher(["turns/abc/"])("turns/abc/x")).toBe(true);
+    expect(withinMatcher(["turns/"])("turns/x")).toBe(true);
   });
 
   it("holds nothing with an empty list", () => {
-    expect(conceptWithin("a", [])).toBe(false);
+    expect(withinMatcher([])("a")).toBe(false);
   });
 
   it("holds a concept within any one of several prefixes", () => {

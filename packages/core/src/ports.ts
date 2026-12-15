@@ -32,7 +32,7 @@ export interface FactHit {
 /** What a search is narrowed to. */
 export interface SearchFilter {
   /**
-   * Concept-path prefixes (see `conceptWithin`): only facts of concepts within one of them are
+   * Concept-path prefixes (see `withinMatcher`): only facts of concepts within one of them are
    * candidates. Absent or empty: every fact.
    */
   within?: readonly string[];

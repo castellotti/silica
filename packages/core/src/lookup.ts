@@ -73,11 +73,6 @@ export function withinMatcher(prefixes: readonly string[]): (concept: string) =>
   };
 }
 
-/** Whether `concept` lies within one of `prefixes` (see {@link withinMatcher}). */
-export function conceptWithin(concept: string, prefixes: readonly string[]): boolean {
-  return withinMatcher(prefixes)(concept);
-}
-
 /**
  * What a client is asked to do when Silica cannot answer from its store. Fixed text; no model is
  * involved.
@@ -101,7 +96,7 @@ export interface LookupRequest {
   store?: string;
   limit?: number;
   /**
-   * Concept-path prefixes the lookup is confined to (see {@link conceptWithin}): only facts of
+   * Concept-path prefixes the lookup is confined to (see {@link withinMatcher}): only facts of
    * concepts within one of them are searched, ranked, returned or reported as gaps. Absent or
    * empty: the whole store. Checked by {@link withinProblem}.
    */

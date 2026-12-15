@@ -136,6 +136,42 @@ describe("buildPin", () => {
     }
   });
 
+  it("pins a derived fact whose source has footnotes, and the verifier accepts it as unchanged", async () => {
+    const noted = md(
+      "# service-a",
+      "",
+      "## Running locally",
+      "",
+      `${REGION}[^1]`,
+      "",
+      "[^1]: from the README",
+    );
+    for (const value of [`${REGION}[^1]\n\n[^1]: from the README`, REGION]) {
+      const f = fact({ value });
+      const fetcher = new FakeFetcher("git", noted);
+      const built = buildPin({ ...request(f, noted), rev: fetcher.rev });
+      if (!built.ok) throw new Error(built.detail);
+      const clock = new TestClock();
+      const verdict = await verifyFact(
+        { ...f, pin: built.pin },
+        {
+          store: "main",
+          storeRevision: "s",
+          sources: {
+            allow: [{ kind: "git", host: "github.com", repo: "example-org/*" }],
+            maxAge: { file: 0, git: 0, http: 0 },
+            allowRegexExtractor: false,
+          },
+          fetchers: { git: fetcher },
+          clock,
+        },
+        { expiresAt: clock.ms + 60_000 },
+      );
+      expect(verdict.level).toBe("unchanged");
+      expect(fetcher.fetches).toBe(0);
+    }
+  });
+
   it("makes a pin that stops speaking for the fact when the value is edited afterwards", () => {
     const f = fact({ mode: "pinned", value: "Needs Node.js 22.19.0 and serves on port 8787." });
     const built = buildPin(request(f));

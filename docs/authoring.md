@@ -74,7 +74,8 @@ you trust a `terms-present` result.
 
 Cite the source in the text with a footnote (`[^config]`) and list it under `sources` in the
 frontmatter (`id`, `resource`, `title`). Footnotes are stripped before a fact is compared with
-its source.
+its source; a `derived` copy of a source that has footnotes of its own also matches, with the
+source's footnotes stripped too.
 
 ## The store's policy
 

@@ -65,6 +65,19 @@ export function claimedText(value: string): string {
   return normalise(stripFootnotes(value));
 }
 
+/**
+ * The form of the source region a derived fact's claimed text ({@link claimedText}) equals, or
+ * undefined when it equals neither: the region normalised, or the region with its own footnotes
+ * stripped too. The first is a store that adds provenance footnotes to a copy of a source without
+ * them; the second is a source that has footnotes itself, which a copy of it carries as well.
+ * `region` is `normalise(raw)`, passed in because the caller has it already.
+ */
+export function derivedMatch(claimed: string, raw: string, region: string): string | undefined {
+  if (claimed === region) return region;
+  const stripped = claimedText(raw);
+  return claimed === stripped ? stripped : undefined;
+}
+
 function fingerprintOf(
   fact: Pick<Fact, "source" | "extract" | "mode">,
   claimed: string | null,
@@ -319,7 +332,7 @@ async function check(
   const region = normalise(extracted.value);
 
   if (fact.mode === "derived") {
-    if (claimed === region) {
+    if (derivedMatch(claimed, extracted.value, region) !== undefined) {
       return verdict(
         checkedAt,
         "re-derived",

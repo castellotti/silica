@@ -9,12 +9,14 @@ import {
   lookup,
   repairBranch,
   repairChange,
+  type SearchFilter,
   type StoreAdapter,
   type StoreConfig,
   validateStoreConfig,
   type WriteOutcome,
   type WriteRequest,
   type Writer,
+  withinMatcher,
 } from "@castellotti/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeFetcher, MemoryState, TestClock } from "./helpers.ts";
@@ -53,8 +55,11 @@ class FakeStore implements StoreAdapter {
   facts = new Map<string, Fact>();
   refuse = false;
   appliedBatches: ChangeSet[][] = [];
-  async search(): Promise<FactHit[]> {
-    return [...this.facts.keys()].map((key, i) => ({ key: key as FactKey, score: 10 - i }));
+  async search(_query: string, _limit: number, filter?: SearchFilter): Promise<FactHit[]> {
+    const inScope = filter?.within ? withinMatcher(filter.within) : () => true;
+    return [...this.facts.entries()]
+      .filter(([, fact]) => inScope(fact.concept))
+      .map(([key], i) => ({ key: key as FactKey, score: 10 - i }));
   }
   async getFact(key: FactKey) {
     return this.facts.get(key);

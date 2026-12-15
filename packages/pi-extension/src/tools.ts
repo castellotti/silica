@@ -106,6 +106,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
               query: args.query,
               ...storeOf(settings, args.store),
               ...(args.limit !== undefined ? { limit: args.limit } : {}),
+              ...(args.within !== undefined ? { within: args.within } : {}),
             },
             settings.deadlineMs,
           ),

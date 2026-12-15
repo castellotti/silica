@@ -14,6 +14,17 @@ async function keys(store: OkfStore, query: string): Promise<string[]> {
   return (await store.search(query, 10)).map((h) => h.key);
 }
 
+describe("search within", () => {
+  it("narrows the store's search to concepts within the prefixes", async () => {
+    const root = await tempBundle({ "x/a.md": A, "y/a.md": A });
+    const store = new OkfStore({ id: "s", root });
+    expect(await keys(store, "alpha")).toEqual(["x/a#body", "y/a#body"]);
+    expect((await store.search("alpha", 10, { within: ["y/"] })).map((h) => h.key)).toEqual([
+      "y/a#body",
+    ]);
+  });
+});
+
 describe("snapshot", () => {
   it("answers revision, config, search and facts from one read, even after the files change", async () => {
     const root = await tempBundle({ "a.md": A });
@@ -22,6 +33,7 @@ describe("snapshot", () => {
     await writeFile(join(root, "b.md"), B);
     await rm(join(root, "a.md"));
     expect(snapshot.search("alpha", 5).map((h) => h.key)).toEqual(["a#body"]);
+    expect(snapshot.search("alpha", 5, { within: ["b"] })).toEqual([]);
     expect(snapshot.getFact("a#body")?.value).toContain("Alpha body.");
     expect(snapshot.getFact("b#body")).toBeUndefined();
     expect(snapshot.listFacts().map((f) => f.key)).toEqual(["a#body"]);

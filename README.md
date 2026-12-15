@@ -116,7 +116,8 @@ place in the store holds the placeholder (`_Not found._`), or does not exist, ta
 the next-ranked fact with a value takes it, and the empty ones are listed after the answers, one
 line each, as known gaps (and in `--json` under `gaps`). Facts that name no verification mode rank
 lower than those that do. Answers carry the fact's text without its footnote markers; the source is
-in the line below the answer.
+in the line below the answer. `--within <prefix>` (repeatable) confines the lookup to concepts under
+those paths, before ranking, so a part of a large store is not crowded out by the rest.
 
 ### Pins
 

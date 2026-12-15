@@ -231,6 +231,7 @@ export async function createSilicaServer(
             query: args.query,
             ...(args.store !== undefined ? { store: args.store } : {}),
             ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            ...(args.within !== undefined ? { within: args.within } : {}),
             ...(who !== undefined ? { contributor: who } : {}),
           },
           options.deadlineMs,

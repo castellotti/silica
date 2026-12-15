@@ -92,6 +92,26 @@ describe("what a vault may look like", () => {
     expect(warnings.map((w) => `${w.rule} ${w.file}`)).toEqual(["vault-note Odd.md"]);
   });
 
+  it("narrows a search to the notes within a folder, scoring as the whole vault does", async () => {
+    const store = new VaultStore({
+      id: "v",
+      root: await vaultWith({
+        "Garden/Tomatoes.md": "# Tomatoes\n\nWater tomato plants deeply.\n",
+        "Garden Notes/Tomatoes.md": "# Tomatoes\n\nWater tomato plants daily.\n",
+        "Kitchen/Tomatoes.md": "# Tomato sauce\n\nTomato tomato water.\n",
+      }),
+    });
+    const whole = await store.search("water tomato", 10);
+    expect(whole).toHaveLength(3);
+    const scoped = await store.search("water tomato", 10, { within: ["Garden"] });
+    expect(scoped.map((h) => h.key)).toEqual(["Garden/Tomatoes#body"]);
+    expect(scoped[0]?.score).toBe(whole.find((h) => h.key === "Garden/Tomatoes#body")?.score);
+    const snapshot = await store.snapshot();
+    expect(snapshot.search("water tomato", 10, { within: ["Kitchen/"] }).map((h) => h.key)).toEqual(
+      ["Kitchen/Tomatoes#body"],
+    );
+  });
+
   it("takes the title from the first heading when the frontmatter has none", async () => {
     const store = new VaultStore({
       id: "v",

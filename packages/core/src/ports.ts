@@ -29,10 +29,22 @@ export interface FactHit {
   score: number;
 }
 
+/** What a search is narrowed to. */
+export interface SearchFilter {
+  /**
+   * Concept-path prefixes (see `conceptWithin`): only facts of concepts within one of them are
+   * candidates. Absent or empty: every fact.
+   */
+  within?: readonly string[];
+}
+
 export interface StoreAdapter {
   readonly id: string;
-  /** Ranked and deterministic. */
-  search(query: string, limit: number): Promise<FactHit[]>;
+  /**
+   * Ranked and deterministic. A filter removes candidates and never changes a score: ranking
+   * statistics are those of the whole store.
+   */
+  search(query: string, limit: number, filter?: SearchFilter): Promise<FactHit[]>;
   getFact(key: FactKey): Promise<Fact | undefined>;
   listFacts(filter?: { concept?: string }): AsyncIterable<Fact>;
   /** The store's commit id (or a content hash for non-git directories). */

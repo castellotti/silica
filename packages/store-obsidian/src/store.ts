@@ -9,6 +9,7 @@ import {
   type FactHit,
   type FactKey,
   type FileEdit,
+  type SearchFilter,
   type StoreConfig,
 } from "@castellotti/core";
 import {
@@ -74,8 +75,8 @@ export class VaultStore implements BundleStore {
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits };
   }
 
-  async search(query: string, limit: number): Promise<FactHit[]> {
-    return (await this.#load()).vault.index.search(query, limit);
+  async search(query: string, limit: number, filter?: SearchFilter): Promise<FactHit[]> {
+    return (await this.#load()).vault.index.search(query, limit, filter);
   }
 
   async getFact(key: FactKey): Promise<Fact | undefined> {
@@ -102,7 +103,7 @@ export class VaultStore implements BundleStore {
     return {
       revision,
       config: vault.config,
-      search: (query, limit) => vault.index.search(query, limit),
+      search: (query, limit, filter) => vault.index.search(query, limit, filter),
       getFact: (key) => vault.facts.get(key),
       listFacts: () => [...vault.facts.values()],
       listings: () => [],

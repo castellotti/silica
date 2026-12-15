@@ -78,6 +78,16 @@ export const LookupInput = z.object({
     .describe("What you want to know, in plain words; the question or the key terms."),
   store,
   limit: z.number().int().min(1).max(25).optional().describe("Most facts to return (default 5)."),
+  within: z
+    .array(z.string().min(1).max(400))
+    .max(2000)
+    .optional()
+    .describe(
+      "Concept-path prefixes to confine the lookup to, e.g. ['turns/abc/'] for the concepts in " +
+        "that folder: only their facts are searched, ranked and returned, so an answer inside a " +
+        "part of a large store is not crowded out by the rest. Whole path segments; leave out " +
+        "for the whole store.",
+    ),
 });
 
 export const VerifyInput = z.object({

@@ -10,12 +10,15 @@ import {
   labelOf,
   lookup,
   MAX_LOOKUP_LIMIT,
+  MAX_WITHIN,
   pickStore,
   RESEARCH_DIRECTIVE,
+  type SearchFilter,
   type StoreAdapter,
   type StoreConfig,
   type Verdict,
   validateStoreConfig,
+  withinMatcher,
 } from "@castellotti/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeFetcher, MemoryState, TestClock } from "./helpers.ts";
@@ -50,15 +53,22 @@ function fact(id: string, over: { [K in keyof Fact]?: Fact[K] | undefined } = {}
   return out as unknown as Fact;
 }
 
-/** A store serving fixed facts; `search` returns the keys of `hits`, in order. */
+/**
+ * A store serving fixed facts; `search` returns the keys of `hits`, in order, less those whose
+ * concept is outside the filter's `within`.
+ */
 class FakeStore implements StoreAdapter {
   readonly id = "main";
   facts = new Map<string, Fact>();
   hits: FactKey[] = [];
-  searches: Array<{ query: string; limit: number }> = [];
-  async search(query: string, limit: number): Promise<FactHit[]> {
-    this.searches.push({ query, limit });
-    return this.hits.slice(0, limit).map((key, i) => ({ key, score: 10 - i }));
+  searches: Array<{ query: string; limit: number; filter?: SearchFilter }> = [];
+  async search(query: string, limit: number, filter?: SearchFilter): Promise<FactHit[]> {
+    this.searches.push({ query, limit, ...(filter ? { filter } : {}) });
+    const inScope = filter?.within ? withinMatcher(filter.within) : () => true;
+    return this.hits
+      .filter((key) => inScope(this.facts.get(key)?.concept ?? ""))
+      .slice(0, limit)
+      .map((key, i) => ({ key, score: 10 - i }));
   }
   async getFact(key: FactKey): Promise<Fact | undefined> {
     return this.facts.get(key);
@@ -619,5 +629,67 @@ describe("labelOf", () => {
 
   it("labels an attestation without a known expiry", () => {
     expect(labelOf(v({ level: "attested" }))).toBe("[ATTESTED]");
+  });
+});
+
+describe("lookup within", () => {
+  const at = (concept: string, id: string, over: Parameters<typeof fact>[1] = {}) =>
+    fact(id, { key: `${concept}#${id}` as FactKey, concept, ...over });
+
+  it("passes the prefixes to the search, and nothing without them", async () => {
+    serve(at("turns/s1/p1", "turn"));
+    await lookup({ query: "tomato" }, deps, deadline());
+    await lookup({ query: "tomato", within: [] }, deps, deadline());
+    await lookup({ query: "tomato", within: ["turns/s1/"] }, deps, deadline());
+    expect(store.searches.map((s) => s.filter)).toEqual([
+      undefined,
+      undefined,
+      { within: ["turns/s1/"] },
+    ]);
+  });
+
+  it("answers from inside the scope when a fact outside it would rank first", async () => {
+    serve(at("turns/s2/p1", "turn"), at("turns/s1/p1", "turn"), at("turns/s1/p2", "turn"));
+    const whole = await lookup({ query: "tomato", limit: 1 }, deps, deadline());
+    expect(whole.facts.map((f) => f.key)).toEqual(["turns/s2/p1#turn"]);
+    const scoped = await lookup(
+      { query: "tomato", limit: 2, within: ["turns/s1"] },
+      deps,
+      deadline(),
+    );
+    expect(scoped.facts.map((f) => f.key)).toEqual(["turns/s1/p1#turn", "turns/s1/p2#turn"]);
+  });
+
+  it("does not report a gap outside the scope", async () => {
+    const hole = { state: "placeholder", value: undefined, source: undefined, mode: undefined };
+    serve(at("turns/s2/p1", "owner", hole as never), at("turns/s1/p1", "turn"));
+    const result = await lookup({ query: "tomato", within: ["turns/s1/"] }, deps, deadline());
+    expect(result.gaps).toEqual([]);
+    expect(result.facts.map((f) => f.key)).toEqual(["turns/s1/p1#turn"]);
+    expect(result.coverage).toBe("covered");
+  });
+
+  it("records a gap when nothing within the scope matches", async () => {
+    serve(at("turns/s2/p1", "turn"));
+    const result = await lookup({ query: "tomato", within: ["turns/s1/"] }, deps, deadline());
+    expect(result.facts).toEqual([]);
+    expect(result.coverage).toBe("not-covered");
+    expect([...state.gaps.values()]).toMatchObject([{ terms: ["tomato"], count: 1 }]);
+  });
+
+  it("refuses prefixes outside the limits, naming the limit", async () => {
+    const many = Array.from({ length: MAX_WITHIN + 1 }, (_, i) => `t/${i}`);
+    await expect(lookup({ query: "x", within: many }, deps, deadline())).rejects.toThrow(
+      new LookupError(
+        `'within' holds ${MAX_WITHIN + 1} prefixes; at most ${MAX_WITHIN} are allowed.`,
+      ),
+    );
+    await expect(lookup({ query: "x", within: ["/turns"] }, deps, deadline())).rejects.toThrow(
+      LookupError,
+    );
+    await expect(lookup({ query: "x", within: ["a/../b"] }, deps, deadline())).rejects.toThrow(
+      /'\.\.' segment/,
+    );
+    expect(store.searches).toEqual([]);
   });
 });

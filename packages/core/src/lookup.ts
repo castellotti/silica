@@ -31,6 +31,53 @@ export const MAX_LOOKUP_LIMIT = 20;
  */
 const SEARCH_DEPTH = MAX_LOOKUP_LIMIT * 2;
 
+/** Most prefixes one lookup's `within` may hold. */
+export const MAX_WITHIN = 2000;
+/** Longest prefix in a `within`, in characters. */
+export const MAX_WITHIN_PREFIX = 400;
+
+/**
+ * Why a `within` list cannot be used, or undefined when it can. Outside the limits a lookup is
+ * refused rather than cut short: a scope silently narrowed would answer a different question.
+ */
+export function withinProblem(within: readonly string[]): string | undefined {
+  if (within.length > MAX_WITHIN) {
+    return `'within' holds ${within.length} prefixes; at most ${MAX_WITHIN} are allowed.`;
+  }
+  for (const prefix of within) {
+    if (prefix.length < 1 || prefix.length > MAX_WITHIN_PREFIX) {
+      return `Each 'within' prefix must be 1 to ${MAX_WITHIN_PREFIX} characters long.`;
+    }
+    if (prefix.startsWith("/")) return `A 'within' prefix must not start with '/': ${prefix}`;
+    if (prefix.split("/").includes("..")) {
+      return `A 'within' prefix must not have a '..' segment: ${prefix}`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A test for whether a concept id lies within one of `prefixes`: after removing one trailing `/`
+ * from a prefix, the concept id equals it or starts with it followed by `/`. Whole path segments
+ * only, so `a/b` holds `a/b` and `a/b/c` but not `a/bc`. Built once for many concepts: each test
+ * looks up the concept id and its parent paths, not every prefix.
+ */
+export function withinMatcher(prefixes: readonly string[]): (concept: string) => boolean {
+  const set = new Set(prefixes.map((p) => (p.endsWith("/") ? p.slice(0, -1) : p)));
+  return (concept) => {
+    if (set.has(concept)) return true;
+    for (let i = concept.indexOf("/"); i !== -1; i = concept.indexOf("/", i + 1)) {
+      if (set.has(concept.slice(0, i))) return true;
+    }
+    return false;
+  };
+}
+
+/** Whether `concept` lies within one of `prefixes` (see {@link withinMatcher}). */
+export function conceptWithin(concept: string, prefixes: readonly string[]): boolean {
+  return withinMatcher(prefixes)(concept);
+}
+
 /**
  * What a client is asked to do when Silica cannot answer from its store. Fixed text; no model is
  * involved.
@@ -53,6 +100,12 @@ export interface LookupRequest {
   /** Store id, for the caller to resolve with {@link pickStore}. Default: the first store. */
   store?: string;
   limit?: number;
+  /**
+   * Concept-path prefixes the lookup is confined to (see {@link conceptWithin}): only facts of
+   * concepts within one of them are searched, ranked, returned or reported as gaps. Absent or
+   * empty: the whole store. Checked by {@link withinProblem}.
+   */
+  within?: readonly string[];
   /**
    * The caller's label from the transport (a token label), never from the query. It is written
    * only where the store credits contributors and a bot writes.
@@ -147,6 +200,9 @@ export async function lookup(
   deadline: Deadline,
 ): Promise<LookupResult> {
   if (request.query.trim() === "") throw new LookupError("The query is empty.");
+  const within = request.within ?? [];
+  const problem = withinProblem(within);
+  if (problem !== undefined) throw new LookupError(problem);
   const { store } = deps;
   const storeId = store.adapter.id;
   const limit = Math.min(
@@ -156,7 +212,7 @@ export async function lookup(
 
   const [storeRevision, hits] = await Promise.all([
     store.adapter.revision(),
-    store.adapter.search(request.query, SEARCH_DEPTH),
+    store.adapter.search(request.query, SEARCH_DEPTH, within.length > 0 ? { within } : undefined),
   ]);
   const ranked = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
     (f): f is Fact => f !== undefined,

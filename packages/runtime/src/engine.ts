@@ -359,7 +359,7 @@ class StoreRuntime {
     const store = this.adapter;
     const view: StoreAdapter = {
       id: store.id,
-      search: async (query, limit) => snapshot.search(query, limit),
+      search: async (query, limit, filter) => snapshot.search(query, limit, filter),
       getFact: async (key) => snapshot.getFact(key),
       listFacts: async function* (filter) {
         for (const fact of snapshot.listFacts()) {

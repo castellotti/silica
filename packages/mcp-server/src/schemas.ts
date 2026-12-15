@@ -1,7 +1,7 @@
 // The input and output schemas of the four tools. The SDK checks every result against its output
 // schema, so these are also the contract a client can rely on.
 
-import { LEVELS, PROBLEMS } from "@castellotti/core";
+import { LEVELS, MAX_WITHIN, MAX_WITHIN_PREFIX, PROBLEMS } from "@castellotti/core";
 import * as z from "zod/v4";
 
 const store = z
@@ -79,8 +79,8 @@ export const LookupInput = z.object({
   store,
   limit: z.number().int().min(1).max(25).optional().describe("Most facts to return (default 5)."),
   within: z
-    .array(z.string().min(1).max(400))
-    .max(2000)
+    .array(z.string().min(1).max(MAX_WITHIN_PREFIX))
+    .max(MAX_WITHIN)
     .optional()
     .describe(
       "Concept-path prefixes to confine the lookup to, e.g. ['turns/abc/'] for the concepts in " +

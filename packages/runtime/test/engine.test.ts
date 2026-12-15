@@ -102,6 +102,16 @@ describe("engine lookups over the fixture store", () => {
     expect(b.summary).not.toContain("service-b limits");
   });
 
+  it("refuses a 'within' outside its limits before choosing or reading a store", async () => {
+    const { engine } = await deploy();
+    const within = Array.from({ length: 2001 }, (_, i) => `t/${i}`);
+    const refusal = /at most 2000 are allowed/;
+    await expect(engine.lookup({ query: "port", store: "nope", within })).rejects.toThrow(refusal);
+    await expect(engine.lookupAny({ query: "port", store: "nope", within })).rejects.toThrow(
+      refusal,
+    );
+  });
+
   it("lists a placeholder as a known gap and fills its slot with a fact that has a value", async () => {
     const { engine } = await deploy();
     const result = await engine.lookup({ query: "service-b owner", limit: 1 });

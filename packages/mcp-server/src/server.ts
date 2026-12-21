@@ -80,6 +80,7 @@ export function lookupOutput(result: LookupResult | CrossLookupResult) {
       ...(result.listed ? { listed: result.listed } : {}),
       ...(result.skipped ? { skipped: result.skipped } : {}),
       ...researchOf(result.results),
+      ...(result.queries ? { queries: result.queries } : {}),
       capabilities: result.capabilities,
     };
   }
@@ -98,8 +99,19 @@ export function lookupOutput(result: LookupResult | CrossLookupResult) {
     gaps: result.gaps.map((g) => ({ ...g, store: result.store })),
     ...(result.listed ? { listed: result.listed } : {}),
     ...researchOf([result]),
+    ...(result.queries
+      ? { queries: result.queries.map((q) => ({ store: result.store, ...q })) }
+      : {}),
     capabilities: result.capabilities,
   };
+}
+
+/** The searches of a checked `silica_lookup` input, as a lookup request takes them. */
+export function lookupSearch(args: {
+  query?: string | undefined;
+  queries?: string[] | undefined;
+}): { query: string } | { queries: string[] } {
+  return args.queries !== undefined ? { queries: args.queries } : { query: args.query as string };
 }
 
 function researchOf(results: readonly LookupResult[]): {
@@ -228,7 +240,7 @@ export async function createSilicaServer(
         const who = contributor(ctx);
         const result = await engine.lookupAny(
           {
-            query: args.query,
+            ...lookupSearch(args),
             ...(args.store !== undefined ? { store: args.store } : {}),
             ...(args.limit !== undefined ? { limit: args.limit } : {}),
             ...(args.within !== undefined ? { within: args.within } : {}),

@@ -40,6 +40,7 @@ export {
   createSilicaServer,
   DEADLINE_GRACE_MS,
   lookupOutput,
+  lookupSearch,
   SERVER_VERSION,
   type SilicaServerOptions,
   verifyKeys,

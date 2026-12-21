@@ -157,6 +157,61 @@ describe("the tools", () => {
     expect(one.stores.map((s) => s.id)).toEqual(["second"]);
   });
 
+  it("silica_lookup takes 'queries' (its input schema shows it) and answers them in one call", async () => {
+    const { client } = await connect();
+    const lookup = (await client.listTools()).tools.find((t) => t.name === "silica_lookup");
+    expect(lookup?.inputSchema.properties?.queries).toMatchObject({
+      type: "array",
+      minItems: 1,
+      maxItems: 8,
+      items: { type: "string", minLength: 1, maxLength: 1000 },
+    });
+    const { data, result } = await call(client, "silica_lookup", {
+      queries: ["service-a port", "service-b rate limit", "zebra migration patterns"],
+      limit: 4,
+    });
+    expect(result.isError).toBeFalsy();
+    const parsed = LookupOutput.parse(data);
+    const keys = parsed.facts.map((f) => f.key);
+    expect(keys).toContain(`${A}#port`);
+    expect(keys).toContain("services/service-b#rate-limit");
+    expect(parsed.queries?.map((q) => [q.store, q.query])).toEqual([
+      ["main", "service-a port"],
+      ["main", "service-b rate limit"],
+      ["main", "zebra migration patterns"],
+    ]);
+    // Each search has the gap it has when asked alone.
+    for (const q of parsed.queries ?? []) {
+      const alone = LookupOutput.parse(
+        (await call(client, "silica_lookup", { query: q.query, limit: 4 })).data,
+      );
+      expect(q.gapId).toBe(alone.research?.[0]?.gapId);
+    }
+    const zebra = parsed.queries?.find((q) => q.query === "zebra migration patterns");
+    expect(zebra).toMatchObject({ keys: [], gapId: expect.any(String) });
+    expect(parsed.research?.[0]?.query).toBeDefined();
+  });
+
+  it("silica_lookup answers one search in 'queries' as it answers 'query'", async () => {
+    const { client } = await connect();
+    const one = (await call(client, "silica_lookup", { query: "service-a port" })).data;
+    const many = (await call(client, "silica_lookup", { queries: ["service-a port"] })).data;
+    expect(many).toEqual(one);
+  });
+
+  it("silica_lookup refuses both or neither of 'query' and 'queries'", async () => {
+    const { client } = await connect();
+    for (const args of [{ query: "a", queries: ["b"] }, {}, { queries: [] }]) {
+      const result = await client.callTool({ name: "silica_lookup", arguments: args });
+      expect(result.isError).toBe(true);
+    }
+    const both = await client.callTool({
+      name: "silica_lookup",
+      arguments: { query: "a", queries: ["b"] },
+    });
+    expect(JSON.stringify(both.content)).toContain("Give exactly one of 'query' or 'queries'.");
+  });
+
   it("silica_lookup takes 'within' (its input schema shows it) and confines the lookup to it", async () => {
     const { client } = await connect();
     const lookup = (await client.listTools()).tools.find((t) => t.name === "silica_lookup");

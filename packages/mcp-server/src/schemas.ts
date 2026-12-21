@@ -1,7 +1,13 @@
 // The input and output schemas of the four tools. The SDK checks every result against its output
 // schema, so these are also the contract a client can rely on.
 
-import { LEVELS, MAX_WITHIN, MAX_WITHIN_PREFIX, PROBLEMS } from "@castellotti/core";
+import {
+  LEVELS,
+  MAX_LOOKUP_QUERIES,
+  MAX_WITHIN,
+  MAX_WITHIN_PREFIX,
+  PROBLEMS,
+} from "@castellotti/core";
 import * as z from "zod/v4";
 
 const store = z
@@ -70,25 +76,39 @@ export const ExtractSchema = z
   ])
   .describe("Which part of the source holds the value. Optional: Silica looks for one.");
 
-export const LookupInput = z.object({
-  query: z
-    .string()
-    .min(1)
-    .max(1000)
-    .describe("What you want to know, in plain words; the question or the key terms."),
-  store,
-  limit: z.number().int().min(1).max(25).optional().describe("Most facts to return (default 5)."),
-  within: z
-    .array(z.string().min(1).max(MAX_WITHIN_PREFIX))
-    .max(MAX_WITHIN)
-    .optional()
-    .describe(
-      "Concept-path prefixes to confine the lookup to, e.g. ['turns/abc/'] for the concepts in " +
-        "that folder: only their facts are searched, ranked and returned, so an answer inside a " +
-        "part of a large store is not crowded out by the rest. Whole path segments; leave out " +
-        "for the whole store.",
-    ),
-});
+const search = z.string().min(1).max(1000);
+
+export const LookupInput = z
+  .object({
+    query: search
+      .optional()
+      .describe("What you want to know, in plain words; the question or the key terms."),
+    queries: z
+      .array(search)
+      .min(1)
+      .max(MAX_LOOKUP_QUERIES)
+      .optional()
+      .describe(
+        "Several searches for one question (other phrasings, other key terms), instead of " +
+          "'query': they are answered in one call, their facts merged with each fact once. " +
+          "Give exactly one of 'query' or 'queries'.",
+      ),
+    store,
+    limit: z.number().int().min(1).max(25).optional().describe("Most facts to return (default 5)."),
+    within: z
+      .array(z.string().min(1).max(MAX_WITHIN_PREFIX))
+      .max(MAX_WITHIN)
+      .optional()
+      .describe(
+        "Concept-path prefixes to confine the lookup to, e.g. ['turns/abc/'] for the concepts in " +
+          "that folder: only their facts are searched, ranked and returned, so an answer inside a " +
+          "part of a large store is not crowded out by the rest. Whole path segments; leave out " +
+          "for the whole store. Applies to every search.",
+      ),
+  })
+  .refine((args) => (args.query === undefined) !== (args.queries === undefined), {
+    message: "Give exactly one of 'query' or 'queries'.",
+  });
 
 export const VerifyInput = z.object({
   keys: z
@@ -240,6 +260,17 @@ export const LookupOutput = z.looseObject({
         gapId: z.string(),
         directive: z.string(),
         submitTool: z.literal("silica_submit"),
+        query: z.string().optional(),
+      }),
+    )
+    .optional(),
+  queries: z
+    .array(
+      z.looseObject({
+        store: z.string(),
+        query: z.string(),
+        keys: z.array(z.string()),
+        gapId: z.string().optional(),
       }),
     )
     .optional(),

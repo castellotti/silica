@@ -3,7 +3,7 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { type GapStatus, validateGenerateConfig } from "@castellotti/core";
+import { type GapStatus, MAX_LOOKUP_QUERIES, validateGenerateConfig } from "@castellotti/core";
 import { type Engine, FormatStore } from "@castellotti/runtime";
 import { parseYaml } from "@castellotti/store-okf";
 import {
@@ -153,16 +153,23 @@ async function lookupCommand(args: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args, {
     limit: { type: "string" },
     within: { type: "string", multiple: true },
+    also: { type: "string", multiple: true },
   });
   if (helped(values, io)) return EXIT.ok;
   const query = positionals.join(" ");
   if (query.trim() === "") throw new UsageError("lookup needs a query.");
   const limit = values.limit === undefined ? undefined : positiveInt(values.limit, "--limit");
   const within = repeated(values, "within");
+  // The words are one search, as always; each --also adds another, answered in the same call.
+  const also = repeated(values, "also");
+  if (also?.some((q) => q.trim() === "")) throw new UsageError("--also needs a query.");
+  if (also !== undefined && also.length + 1 > MAX_LOOKUP_QUERIES) {
+    throw new UsageError(`lookup takes at most ${MAX_LOOKUP_QUERIES} searches in all.`);
+  }
   const store = storeOf(values);
   const result = await withEngine(values, io, (engine) =>
     engine.lookupAny({
-      query,
+      ...(also === undefined ? { query } : { queries: [query, ...also] }),
       ...(store !== undefined ? { store } : {}),
       ...(limit !== undefined ? { limit } : {}),
       ...(within !== undefined ? { within } : {}),

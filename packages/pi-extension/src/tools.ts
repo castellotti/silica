@@ -7,6 +7,7 @@ import {
   fit,
   LookupInput,
   lookupOutput,
+  lookupSearch,
   oneLine,
   StatusInput,
   SubmitInput,
@@ -103,7 +104,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
         const result = await abortable(
           engine.lookupAny(
             {
-              query: args.query,
+              ...lookupSearch(args),
               ...storeOf(settings, args.store),
               ...(args.limit !== undefined ? { limit: args.limit } : {}),
               ...(args.within !== undefined ? { within: args.within } : {}),

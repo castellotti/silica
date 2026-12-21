@@ -20,12 +20,12 @@ alone: the server keeps no session state, so any client can call any tool at any
 
 ## The tools
 
-| Tool                                                                                         | When to call it                                                                                                                | Returns                                                                                                                                                                                                                                                                                                                                                                                              |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `silica_lookup { query, store?, limit?, within? }`                                           | Before answering from memory about something the store may hold.                                                               | Facts, each with a verdict (was it just checked against its source, and how); gaps; `coverage`; a `research` directive when the store lacks an answer and wants one; a plain-text `summary`. With several stores and none named, every store is searched and each fact is labelled with its store. `within` (concept-path prefixes, whole segments) confines the search to those parts of the store. |
-| `silica_verify { keys[] }` or `{ fact: { value, source, extract? } }`                        | To re-check facts now, or to check a value you found elsewhere against the source it names, before relying on it.              | Per-fact verdicts; or whether the source supports the value, and the terms it lacks. Nothing is stored.                                                                                                                                                                                                                                                                                              |
-| `silica_submit { value, source, extract?, target?, gapId?, title?, attestExpires?, store? }` | When you found a value the store lacks or has wrong, with the source it came from.                                             | Whether the value was accepted (proposed to the store as a change, per the store's write settings), rejected with what is missing, or refused (for example a source not on the allowlist, which is never fetched).                                                                                                                                                                                   |
-| `silica_status {}`                                                                           | To see which stores exist, whether they are healthy, whether Silica may write to them, and how many questions went unanswered. | Counts and states. No local paths.                                                                                                                                                                                                                                                                                                                                                                   |
+| Tool                                                                                         | When to call it                                                                                                                | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `silica_lookup { query \| queries[], store?, limit?, within? }`                              | Before answering from memory about something the store may hold.                                                               | Facts, each with a verdict (was it just checked against its source, and how); gaps; `coverage`; a `research` directive when the store lacks an answer and wants one; a plain-text `summary`. With several stores and none named, every store is searched and each fact is labelled with its store. `within` (concept-path prefixes, whole segments) confines the search to those parts of the store. `queries` asks several searches in one call (below). |
+| `silica_verify { keys[] }` or `{ fact: { value, source, extract? } }`                        | To re-check facts now, or to check a value you found elsewhere against the source it names, before relying on it.              | Per-fact verdicts; or whether the source supports the value, and the terms it lacks. Nothing is stored.                                                                                                                                                                                                                                                                                                                                                   |
+| `silica_submit { value, source, extract?, target?, gapId?, title?, attestExpires?, store? }` | When you found a value the store lacks or has wrong, with the source it came from.                                             | Whether the value was accepted (proposed to the store as a change, per the store's write settings), rejected with what is missing, or refused (for example a source not on the allowlist, which is never fetched).                                                                                                                                                                                                                                        |
+| `silica_status {}`                                                                           | To see which stores exist, whether they are healthy, whether Silica may write to them, and how many questions went unanswered. | Counts and states. No local paths.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 `source` is where the value is, never its text: `{kind: "http", url}`, `{kind: "file", path}`,
 `{kind: "git", repo, path, ref?}`, or `{kind: "attested"}` for stores that accept a named person's
@@ -34,6 +34,38 @@ word. Silica fetches the source itself, under the store's source allowlist.
 Every tool has an input schema and an output schema, and returns the result both as
 `structuredContent` and as the same JSON in a text block. Tool descriptions say when to call the
 tool, because a client may not pass on the server's instructions.
+
+## Several searches in one call
+
+A client that turns one question into several searches (other phrasings, other key terms) gives
+them as `queries`, 1 to 8 strings of 1 to 1,000 characters, instead of `query`; exactly one of the
+two is given. Asking them one call at a time costs a read of the store and a round trip each; in one
+call they share one read of each store and one deadline, so on a large store the answer comes back
+in about the time of one lookup.
+
+- **Merge.** Each search picks its facts as it would alone (best first, up to `limit` with a value,
+  and the empty ones among its top `limit`). The picks are taken round-robin by rank, one from each
+  search in turn, the first occurrence of a fact key winning, cut at `limit` facts with a value and
+  `limit` without. Rank is not compared across searches, because relevance scores of different
+  searches are not comparable. Each fact is checked once.
+- **Gaps.** Each search that found nothing usable records its gap under its own terms, exactly as a
+  lookup of that search alone would, so gap counts mean the same as before; searches with the same
+  terms are one gap. To decide this, every fact a search picked is checked, even one the merge then
+  left out of the answer.
+- **Research.** Inline research, where a store has it, runs at most once per call, for the first
+  search with a gap. The `research` directive names the search it is about (`query`).
+- **Coverage** is that of the merged facts, by the rule of a single search. `within` applies to
+  every search. With several stores, each store answers all the searches and the stores are merged
+  as usual.
+- **Which search found what.** With more than one search the answer has `queries: [{ store, query,
+  keys, gapId? }]`: the fact keys each search brought into the answer (a fact two searches found
+  counts for the one that brought it first) and the gap it recorded, if any. The text summary tags
+  each fact with its search.
+
+One search in `queries` is the same lookup as `query`: the answer is identical, byte for byte, and
+has no `queries` field. A client detects support from `tools/list`: the `silica_lookup` input
+schema has a `queries` property. On the command line, `silica lookup <query> --also <query>...`
+asks the same way.
 
 ## Annotations
 

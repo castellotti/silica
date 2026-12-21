@@ -755,10 +755,10 @@ describe("lookup with several searches", () => {
       { query: "first", keys: ["service-a#a", "service-a#b", "service-a#c"] },
       { query: "second", keys: ["service-a#d"] },
     ]);
-    // One read of the store's revision, each search once, each fact read and checked once.
+    // Each search once; each fact read and checked once, the one the merge cut (e) included.
     expect(store.searches.map((s) => s.query)).toEqual(["first", "second"]);
     expect(new Set(store.reads).size).toBe(store.reads.length);
-    expect(http.fetches).toBe(4);
+    expect(http.fetches).toBe(5);
     expect(state.counts).toHaveLength(1);
     expect(state.counts[0]?.delta.deployment?.lookups).toBe(1);
   });
@@ -802,6 +802,49 @@ describe("lookup with several searches", () => {
       `Research needed (${rollback}) for the search "rollback steps": ${RESEARCH_DIRECTIVE}`,
     );
     expect(result.summary).toContain('(service-a#port) [search: "service a port"]');
+  });
+
+  it("records the gap of a search whose picks the merge cut, as that search alone would", async () => {
+    serveBy([hole("x"), hole("y")], { alpha: ["x"], beta: ["y"] });
+    const alone = await lookup({ query: "beta", limit: 1 }, fresh(), deadline());
+    const aloneGaps = [...state.gaps.values()];
+    expect(alone.gaps.map((g) => g.key)).toEqual(["service-a#y"]);
+    const both = await lookup({ queries: ["alpha", "beta"], limit: 1 }, fresh(), deadline());
+    expect(both.gaps.map((g) => g.key)).toEqual(["service-a#x"]);
+    expect([...state.gaps.values()]).toEqual([
+      expect.objectContaining({ terms: ["alpha"], key: "service-a#x" }),
+      ...aloneGaps,
+    ]);
+    expect(both.queries?.[1]).toEqual({
+      query: "beta",
+      keys: [],
+      gapId: gapId("main", gapTerms("beta")),
+    });
+  });
+
+  it("gives no directive for a gap research settled, whichever search shares its terms", async () => {
+    serveBy([hole("owner")], { "the owner": ["owner"], "owner?": ["owner"] });
+    const research = async (): Promise<LookupFact[]> => [
+      {
+        key: "service-a#owner" as FactKey,
+        title: "Service A",
+        value: "team-a",
+        verdict: {
+          level: "unchanged",
+          verified: true,
+          checkedAt: "2026-11-12T12:00:00.000Z",
+          cached: false,
+          detail: "checked",
+        },
+      },
+    ];
+    const result = await lookup(
+      { queries: ["the owner", "owner?"] },
+      { ...deps, research },
+      deadline(),
+    );
+    expect(result.research).toBeUndefined();
+    expect(state.counts[0]?.delta.deployment?.researchNeeded).toBe(0);
   });
 
   it("records searches with the same terms as one gap", async () => {

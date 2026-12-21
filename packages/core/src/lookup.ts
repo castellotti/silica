@@ -224,8 +224,9 @@ const WRITES_DISABLED: StoreUpdate = {
  * With several searches (`queries`) every search runs against the same read of the store and
  * under the same deadline. Each search picks its facts as a lookup of that search alone would;
  * the picks are merged round-robin across the searches (the first occurrence of a fact key wins),
- * at most `limit` facts with a value and `limit` without; each kept fact is verified once. A gap
- * is recorded for each search that found nothing usable, as that search alone would record it;
+ * at most `limit` facts with a value and `limit` without. Every picked fact is verified once,
+ * including one the merge cut, so that a gap is recorded for each search that found nothing
+ * usable exactly as that search alone would record it;
  * inline research runs at most once, for the first search with a gap; the research directive
  * names the search whose gap it is about. One search in `queries` is the same lookup as `query`.
  */
@@ -281,7 +282,18 @@ export async function lookup(
     clock: deps.clock,
     ...(deps.parseYaml ? { parseYaml: deps.parseYaml } : {}),
   };
-  const verdicts = await Promise.all(facts.map((fact) => verifyFact(fact, verifyDeps, deadline)));
+  // Every fact a search picked is checked, once, even one the merge cut: a search's gap is decided
+  // from its own picks, as it would be alone. Only the merged facts are reported.
+  const picked = new Map<string, Fact>();
+  for (const own of picks) for (const f of own) if (!picked.has(f.key)) picked.set(f.key, f);
+  const checked = new Map(
+    await Promise.all(
+      [...picked.values()].map(
+        async (f) => [f.key as string, await verifyFact(f, verifyDeps, deadline)] as const,
+      ),
+    ),
+  );
+  const verdicts = facts.map((f) => checked.get(f.key) as Verdict);
 
   const attestExpires = new Map<string, string>();
   const results: LookupFact[] = [];
@@ -322,11 +334,9 @@ export async function lookup(
   const found = coverageOf(facts, verdicts);
   const day = today(deps.clock);
 
-  // Each search's own view of the kept facts: what it picked that was kept, with its verdict.
-  const verdictOf = new Map(facts.map((f, i) => [f.key as string, verdicts[i] as Verdict]));
+  // Each search as it would stand alone: its own picks, with their verdicts.
   const views = picks.map((own, s) => {
-    const kept = own.filter((f) => verdictOf.has(f.key));
-    const gapFact = kept.find((f) => isGap(verdictOf.get(f.key) as Verdict));
+    const gapFact = own.find((f) => isGap(checked.get(f.key) as Verdict));
     const terms = gapTerms(searches[s] as string);
     return {
       query: searches[s] as string,
@@ -337,7 +347,7 @@ export async function lookup(
       gapFact,
       terms,
       id: gapId(storeId, terms),
-      unanswered: kept.filter((f) => f.state !== "present").length,
+      unanswered: own.filter((f) => f.state !== "present").length,
     };
   });
 
@@ -345,6 +355,8 @@ export async function lookup(
   let researched: LookupFact[] = [];
   const writes: Array<Promise<unknown>> = [];
   const recorded = new Set<string>();
+  // A gap research settled is settled for every search with the same terms.
+  const settledGaps = new Set<string>();
   let first = true;
   for (const view of views) {
     if (!view.gap) continue;
@@ -357,7 +369,6 @@ export async function lookup(
     // Searches with the same terms are one gap, recorded once.
     const record = terms.length > 0 && !recorded.has(id);
     recorded.add(id);
-    let resolved = false;
     if (first && record && deps.research && gapFact) {
       // The gate looks the gap up, so it is recorded before research starts.
       await deps.state.recordGap(gap, day).catch(() => undefined);
@@ -365,13 +376,13 @@ export async function lookup(
         { id, terms, concept: gapFact.concept, key: gapFact.key, title: gapFact.title },
         deadline,
       );
-      resolved = researched.length > 0 && view.unanswered <= 1;
+      if (researched.length > 0 && view.unanswered <= 1) settledGaps.add(id);
     } else if (record) {
       writes.push(deps.state.recordGap(gap, day));
     }
     first = false;
     // A query of stop words only has no terms to record, but still gets the directive.
-    if (!resolved && research === undefined) {
+    if (!settledGaps.has(id) && research === undefined) {
       research = {
         needed: true,
         gapId: id,

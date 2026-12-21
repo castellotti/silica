@@ -407,6 +407,35 @@ describe("which stores a call is about", () => {
     expect((result as CrossLookupResult).summary.match(/Research needed/g)).toHaveLength(1);
   });
 
+  it("runs several searches with one read of each store, labelling each store's searches", async () => {
+    const engine = await twoStores();
+    const reads = vi.spyOn(OkfStore.prototype, "snapshot");
+    try {
+      const result = await engine.lookupAny({ queries: ["port", "zebra migration"] });
+      expect(isCross(result)).toBe(true);
+      const cross = result as CrossLookupResult;
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(cross.queries?.map((s) => [s.store, s.query])).toEqual([
+        ["extra", "port"],
+        ["extra", "zebra migration"],
+        ["main", "port"],
+        ["main", "zebra migration"],
+      ]);
+      const zebra = cross.queries?.filter((s) => s.query === "zebra migration");
+      expect(zebra?.every((s) => s.gapId !== undefined && s.keys.length === 0)).toBe(true);
+      expect(cross.facts.some((f) => f.store === "main")).toBe(true);
+      // Each gap a search reported is recorded in its store, once.
+      await engine.settled();
+      const recorded = (await engine.state.listGaps()).map((g) => `${g.store} ${g.id}`).sort();
+      const reported = (cross.queries ?? []).flatMap((s) =>
+        s.gapId === undefined ? [] : [`${s.store} ${s.gapId}`],
+      );
+      expect(recorded).toEqual(reported.sort());
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
   it("skips an unreachable store in a cross-store search, and reports why when named", async () => {
     const engine = await start({
       stores: [

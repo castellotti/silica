@@ -3,7 +3,8 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Confirmer, LookupResult, Shell } from "@castellotti/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { OkfStore } from "@castellotti/store-okf";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ConfigError,
   deploymentFromEnv,
@@ -100,6 +101,45 @@ describe("engine lookups over the fixture store", () => {
     expect(fact(b, "services/service-b#rate-limit").value).not.toContain("[^");
     expect(b.summary).not.toContain("[^");
     expect(b.summary).not.toContain("service-b limits");
+  });
+
+  it("runs several searches over one read of the store and merges their facts", async () => {
+    const { engine } = await deploy();
+    const reads = vi.spyOn(OkfStore.prototype, "snapshot");
+    try {
+      const result = await engine.lookup({
+        queries: ["service-a port", "service-b rate limit"],
+        limit: 2,
+      });
+      expect(reads).toHaveBeenCalledTimes(1);
+      const keys = result.facts.map((f) => f.key);
+      expect(keys).toContain("services/service-a#port");
+      expect(keys).toContain("services/service-b#rate-limit");
+      expect(result.queries?.map((s) => s.query)).toEqual([
+        "service-a port",
+        "service-b rate limit",
+      ]);
+      expect(result.summary).toContain('(services/service-a#port) [search: "service-a port"]');
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it("refuses a malformed 'queries' before choosing or reading a store", async () => {
+    const { engine } = await deploy();
+    const reads = vi.spyOn(OkfStore.prototype, "snapshot");
+    try {
+      const nine = Array.from({ length: 9 }, (_, i) => `q${i}`);
+      await expect(engine.lookup({ queries: nine, store: "nope" })).rejects.toThrow(
+        "'queries' must hold 1 to 8 searches.",
+      );
+      await expect(engine.lookupAny({ queries: [" "], store: "nope" })).rejects.toThrow(
+        "A query is empty.",
+      );
+      expect(reads).not.toHaveBeenCalled();
+    } finally {
+      reads.mockRestore();
+    }
   });
 
   it("refuses a 'within' outside its limits before choosing or reading a store", async () => {

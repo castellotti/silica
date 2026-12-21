@@ -22,7 +22,7 @@ import {
   type LookupResult,
   type LookupStore,
   lookup,
-  matchListed,
+  matchListedAll,
   mergeLookups,
   type Researcher,
   resolvePolicy,
@@ -31,6 +31,7 @@ import {
   type StoreAdapter,
   type StoreConfig,
   type StoreEntry,
+  searchesOf,
   sha256Hex,
   type Verdict,
   verifyFact,
@@ -105,10 +106,11 @@ export interface LookupOptions {
 }
 
 /**
- * Refuses a `within` outside its limits before any store is read, so the refusal is the answer
- * whichever store would have failed first (the core lookup checks it again).
+ * Refuses searches or a `within` outside their limits before any store is read, so the refusal is
+ * the answer whichever store would have failed first (the core lookup checks them again).
  */
-function checkWithin(request: LookupRequest): void {
+function checkRequest(request: LookupRequest): void {
+  searchesOf(request);
   const problem = withinProblem(request.within ?? []);
   if (problem !== undefined) throw new LookupError(problem);
 }
@@ -995,7 +997,7 @@ export class Engine {
     options: LookupOptions = {},
   ): Promise<LookupResult> {
     request = withoutEmptyStore(request);
-    checkWithin(request);
+    checkRequest(request);
     const store = this.#one(request.store);
     const expiresAt = this.#expiresAt(deadlineMs);
     // Without an explicit store, a query nothing answered may point at a listed store.
@@ -1015,7 +1017,7 @@ export class Engine {
     deadlineMs?: number,
     options: LookupOptions = {},
   ): Promise<LookupResult | CrossLookupResult> {
-    checkWithin(request);
+    checkRequest(request);
     const stores = this.#select(request.store);
     if (stores.length === 1) return this.lookup(request, deadlineMs, options);
     const expiresAt = this.#expiresAt(deadlineMs);
@@ -1035,7 +1037,7 @@ export class Engine {
       throw first?.status === "rejected" ? first.reason : new LookupError("No store answered.");
     }
     // An explicit store gives one store (above), so the hints are for an unnamed query.
-    const hints = matchListed(request.query, this.#candidates());
+    const hints = matchListedAll(searchesOf(request), this.#candidates());
     return mergeLookups(results, hints, { llm: false, write: "disabled" }, skipped);
   }
 

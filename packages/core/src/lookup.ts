@@ -16,7 +16,7 @@ import type {
 } from "./model.ts";
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
-import { type ListedCandidate, matchListed } from "./registry.ts";
+import { type ListedCandidate, matchListedAll } from "./registry.ts";
 import { renderLookup } from "./render.ts";
 import { type Drift, type RepairDeps, repairDrifted } from "./repair.ts";
 import { type FetchedKind, isSound, type VerifyDeps, verifyFact } from "./verify.ts";
@@ -90,8 +90,40 @@ export function needsResearch(response: unknown): boolean {
   return text.includes(RESEARCH_DIRECTIVE.slice(0, 60)) || /Research needed \(/.test(text);
 }
 
-export interface LookupRequest {
-  query: string;
+/** Most searches one lookup may run. */
+export const MAX_LOOKUP_QUERIES = 8;
+
+/**
+ * What to search for: one search (`query`), or several (`queries`) answered by one lookup, under
+ * one read of the store and one deadline, their facts merged (see {@link lookup}).
+ */
+export type LookupSearch =
+  | { query: string; queries?: undefined }
+  | { queries: readonly string[]; query?: undefined };
+
+/**
+ * The searches of a request: exactly one of `query` or `queries`, each with something in it.
+ * Throws a {@link LookupError} otherwise, before any store is read.
+ */
+export function searchesOf(request: LookupSearch): string[] {
+  const { query, queries } = request;
+  if ((query === undefined) === (queries === undefined)) {
+    throw new LookupError("Give exactly one of 'query' or 'queries'.");
+  }
+  const searches = queries === undefined ? [query as string] : [...queries];
+  if (searches.length < 1 || searches.length > MAX_LOOKUP_QUERIES) {
+    throw new LookupError(`'queries' must hold 1 to ${MAX_LOOKUP_QUERIES} searches.`);
+  }
+  if (searches.some((q) => typeof q !== "string" || q.trim() === "")) {
+    throw new LookupError(queries === undefined ? "The query is empty." : "A query is empty.");
+  }
+  return searches;
+}
+
+export type LookupRequest = LookupSearch & LookupRequestOptions;
+
+/** Everything about a lookup but what it searches for. */
+export interface LookupRequestOptions {
   /** Store id, for the caller to resolve with {@link pickStore}. Default: the first store. */
   store?: string;
   limit?: number;
@@ -188,13 +220,22 @@ const WRITES_DISABLED: StoreUpdate = {
 /**
  * Runs one lookup. State failures (cache, gaps, counters) never fail the lookup; a fact that cannot
  * be checked is labelled, never dropped.
+ *
+ * With several searches (`queries`) every search runs against the same read of the store and
+ * under the same deadline. Each search picks its facts as a lookup of that search alone would;
+ * the picks are merged round-robin across the searches (the first occurrence of a fact key wins),
+ * at most `limit` facts with a value and `limit` without; each kept fact is verified once. A gap
+ * is recorded for each search that found nothing usable, as that search alone would record it;
+ * inline research runs at most once, for the first search with a gap; the research directive
+ * names the search whose gap it is about. One search in `queries` is the same lookup as `query`.
  */
 export async function lookup(
   request: LookupRequest,
   deps: LookupDeps,
   deadline: Deadline,
 ): Promise<LookupResult> {
-  if (request.query.trim() === "") throw new LookupError("The query is empty.");
+  const searches = searchesOf(request);
+  const several = searches.length > 1;
   const within = request.within ?? [];
   const problem = withinProblem(within);
   if (problem !== undefined) throw new LookupError(problem);
@@ -205,24 +246,31 @@ export async function lookup(
     Math.max(1, Math.trunc(request.limit ?? DEFAULT_LOOKUP_LIMIT) || DEFAULT_LOOKUP_LIMIT),
   );
 
-  const [storeRevision, hits] = await Promise.all([
+  const filter = within.length > 0 ? { within } : undefined;
+  const [storeRevision, ...hitLists] = await Promise.all([
     store.adapter.revision(),
-    store.adapter.search(request.query, SEARCH_DEPTH, within.length > 0 ? { within } : undefined),
+    ...searches.map((q) => store.adapter.search(q, SEARCH_DEPTH, filter)),
   ]);
-  const ranked = (await Promise.all(hits.map((h) => store.adapter.getFact(h.key)))).filter(
-    (f): f is Fact => f !== undefined,
-  );
-  // What is reported, in rank order: up to `limit` facts with a value, and the placeholders and
-  // absent facts among the top `limit` hits.
-  const facts: Fact[] = [];
-  let answered = 0;
-  ranked.forEach((fact, rank) => {
-    if (fact.state === "present") {
-      if (answered++ < limit) facts.push(fact);
-    } else if (rank < limit) {
-      facts.push(fact);
+  // A fact several searches found is read once.
+  const reads = new Map<string, Promise<Fact | undefined>>();
+  const read = (key: FactKey) => {
+    let fact = reads.get(key);
+    if (fact === undefined) {
+      fact = store.adapter.getFact(key);
+      reads.set(key, fact);
     }
-  });
+    return fact;
+  };
+  const rankedLists = await Promise.all(
+    hitLists.map(async (hits) =>
+      (await Promise.all(hits.map((h) => read(h.key)))).filter((f): f is Fact => f !== undefined),
+    ),
+  );
+  // What each search would report alone, in rank order: up to `limit` facts with a value, and the
+  // placeholders and absent facts among its top `limit` hits.
+  const picks = rankedLists.map((ranked) => pick(ranked, limit));
+  const merged = merge(picks, limit);
+  const facts = merged.map((m) => m.fact);
   const verifyDeps: VerifyDeps = {
     store: storeId,
     storeRevision,
@@ -274,36 +322,62 @@ export async function lookup(
   const found = coverageOf(facts, verdicts);
   const day = today(deps.clock);
 
+  // Each search's own view of the kept facts: what it picked that was kept, with its verdict.
+  const verdictOf = new Map(facts.map((f, i) => [f.key as string, verdicts[i] as Verdict]));
+  const views = picks.map((own, s) => {
+    const kept = own.filter((f) => verdictOf.has(f.key));
+    const gapFact = kept.find((f) => isGap(verdictOf.get(f.key) as Verdict));
+    const terms = gapTerms(searches[s] as string);
+    return {
+      query: searches[s] as string,
+      // A search with no fact at all, or whose best-ranked unusable fact points at missing
+      // knowledge, has a gap. A gap id is a hash of store and terms, so it is known before the gap
+      // is recorded.
+      gap: own.length === 0 || gapFact !== undefined,
+      gapFact,
+      terms,
+      id: gapId(storeId, terms),
+      unanswered: kept.filter((f) => f.state !== "present").length,
+    };
+  });
+
   let research: LookupResult["research"];
   let researched: LookupFact[] = [];
   const writes: Array<Promise<unknown>> = [];
-  const gapFact = facts.find((_, i) => isGap(verdicts[i] as Verdict));
-  if (facts.length === 0 || gapFact) {
-    // The gap id is a hash of store and terms, so it is known before the gap is recorded. A query
-    // of stop words only has no terms to record, but still gets the directive.
-    const terms = gapTerms(request.query);
-    const id = gapId(storeId, terms);
+  const recorded = new Set<string>();
+  let first = true;
+  for (const view of views) {
+    if (!view.gap) continue;
+    const { gapFact, terms, id } = view;
     const gap = {
       store: storeId,
       terms,
       ...(gapFact ? { concept: gapFact.concept, key: gapFact.key } : {}),
     };
-    if (terms.length > 0 && deps.research && gapFact) {
+    // Searches with the same terms are one gap, recorded once.
+    const record = terms.length > 0 && !recorded.has(id);
+    recorded.add(id);
+    let resolved = false;
+    if (first && record && deps.research && gapFact) {
       // The gate looks the gap up, so it is recorded before research starts.
       await deps.state.recordGap(gap, day).catch(() => undefined);
       researched = await deps.research(
         { id, terms, concept: gapFact.concept, key: gapFact.key, title: gapFact.title },
         deadline,
       );
-    } else if (terms.length > 0) {
+      resolved = researched.length > 0 && view.unanswered <= 1;
+    } else if (record) {
       writes.push(deps.state.recordGap(gap, day));
     }
-    if (researched.length === 0 || gaps.length > 1) {
+    first = false;
+    // A query of stop words only has no terms to record, but still gets the directive.
+    if (!resolved && research === undefined) {
       research = {
         needed: true,
         gapId: id,
         directive: RESEARCH_DIRECTIVE,
         submitTool: "silica_submit",
+        ...(several ? { query: view.query } : {}),
       };
     }
   }
@@ -319,7 +393,9 @@ export async function lookup(
   if (deps.defer) deps.defer(settled);
   else await settled;
 
-  const listed = ranked.length === 0 && deps.listed ? matchListed(request.query, deps.listed) : [];
+  const nothing = rankedLists.every((ranked) => ranked.length === 0);
+  const listed = nothing && deps.listed ? matchListedAll(searches, deps.listed) : [];
+  const queries = several ? searchSummaries(views, merged) : undefined;
   const body = {
     store: storeId,
     storeRevision,
@@ -328,12 +404,67 @@ export async function lookup(
     coverage,
     ...(listed.length > 0 ? { listed } : {}),
     ...(research ? { research } : {}),
+    ...(queries ? { queries } : {}),
   };
   return {
     ...body,
     summary: renderLookup({ ...body, attestExpires }),
     capabilities: deps.capabilities,
   };
+}
+
+/**
+ * What one search reports alone, in rank order: up to `limit` facts with a value, and the
+ * placeholders and absent facts among its top `limit` hits.
+ */
+function pick(ranked: readonly Fact[], limit: number): Fact[] {
+  const picked: Fact[] = [];
+  let answered = 0;
+  ranked.forEach((fact, rank) => {
+    if (fact.state === "present") {
+      if (answered++ < limit) picked.push(fact);
+    } else if (rank < limit) {
+      picked.push(fact);
+    }
+  });
+  return picked;
+}
+
+/**
+ * The picks of several searches as one list: round-robin by rank across the searches, the first
+ * occurrence of a fact key winning, at most `limit` facts with a value and `limit` without, each
+ * with the search that brought it. One search's pick comes back as it is.
+ */
+function merge(picks: readonly Fact[][], limit: number): Array<{ fact: Fact; from: number }> {
+  const merged: Array<{ fact: Fact; from: number }> = [];
+  const seen = new Set<string>();
+  let answered = 0;
+  let unanswered = 0;
+  const depth = Math.max(0, ...picks.map((p) => p.length));
+  for (let rank = 0; rank < depth; rank++) {
+    for (const [from, own] of picks.entries()) {
+      const fact = own[rank];
+      if (fact === undefined || seen.has(fact.key)) continue;
+      if (fact.state === "present" ? answered >= limit : unanswered >= limit) continue;
+      if (fact.state === "present") answered++;
+      else unanswered++;
+      seen.add(fact.key);
+      merged.push({ fact, from });
+    }
+  }
+  return merged;
+}
+
+/** The facts each search brought (see {@link merge}), and its gap. */
+function searchSummaries(
+  views: ReadonlyArray<{ query: string; gap: boolean; id: string }>,
+  merged: ReadonlyArray<{ fact: Fact; from: number }>,
+): NonNullable<LookupResult["queries"]> {
+  return views.map((v, s) => ({
+    query: v.query,
+    keys: merged.filter((m) => m.from === s).map((m) => m.fact.key),
+    ...(v.gap ? { gapId: v.id } : {}),
+  }));
 }
 
 /** The store with id `id`, or the first store when no id is given. */

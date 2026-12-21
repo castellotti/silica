@@ -55,12 +55,22 @@ export function renderLookup(input: RenderInput): string {
       `${plural(count, "fact")}, ${gaps > 0 ? `${plural(gaps, "known gap")}, ` : ""}` +
       `coverage ${input.coverage}.`,
   );
-  if (count === 0 && gaps === 0) lines.push("", "No facts in this store match the query.");
+  if (count === 0 && gaps === 0) {
+    lines.push("", `No facts in this store match the ${input.queries ? "queries" : "query"}.`);
+  }
+  // With several searches, each fact and gap says which search brought it.
+  const searchOf = new Map(
+    (input.queries ?? []).flatMap((q) => q.keys.map((key) => [key, q.query] as const)),
+  );
+  const from = (key: string) => {
+    const query = searchOf.get(key);
+    return query === undefined ? "" : ` [search: ${quoted(query)}]`;
+  };
   for (const fact of input.facts) {
     const { verdict } = fact;
     lines.push(
       "",
-      `${labelOf(verdict, input.attestExpires?.get(fact.key))} ${oneLine(fact.title)} (${fact.key})`,
+      `${labelOf(verdict, input.attestExpires?.get(fact.key))} ${oneLine(fact.title)} (${fact.key})${from(fact.key)}`,
     );
     if (fact.value.trim() === "") lines.push("  (no value in the store)");
     else lines.push(...indent(fact.value));
@@ -92,14 +102,23 @@ export function renderLookup(input: RenderInput): string {
   if (gaps > 0) {
     lines.push("", "Known gaps (the store has no value for these):");
     for (const gap of input.gaps) {
-      lines.push(`  ${labelOf(gap.verdict)} ${oneLine(gap.title)} (${gap.key})`);
+      lines.push(`  ${labelOf(gap.verdict)} ${oneLine(gap.title)} (${gap.key})${from(gap.key)}`);
     }
   }
-  if (input.research) {
-    lines.push("", `Research needed (${input.research.gapId}): ${input.research.directive}`);
-  }
+  if (input.research) lines.push("", researchLine(input.research));
   if (input.listed) lines.push(...renderListed(input.listed));
   return `${lines.join("\n")}\n`;
+}
+
+/** The research directive of a lookup, naming the search it is about when there were several. */
+export function researchLine(research: NonNullable<LookupResult["research"]>): string {
+  const about = research.query === undefined ? "" : ` for the search ${quoted(research.query)}`;
+  return `Research needed (${research.gapId})${about}: ${research.directive}`;
+}
+
+/** A search as shown in text: on one line, in double quotes. */
+function quoted(query: string): string {
+  return `"${oneLine(query)}"`;
 }
 
 /** Lines naming listed stores that may cover a query but are not available here. */

@@ -714,6 +714,19 @@ describe("lookup with several searches", () => {
       );
     }
   }
+  /** What research finds for the owner placeholder. */
+  const ownerResearched: LookupFact = {
+    key: "service-a#owner" as FactKey,
+    title: "Service A",
+    value: "team-a",
+    verdict: {
+      level: "unchanged",
+      verified: true,
+      checkedAt: "2026-11-12T12:00:00.000Z",
+      cached: false,
+      detail: "checked",
+    },
+  };
   /** A fresh state and fetcher, so two lookups can be compared from the same start. */
   function fresh(): LookupDeps {
     state = new MemoryState();
@@ -824,20 +837,7 @@ describe("lookup with several searches", () => {
 
   it("gives no directive for a gap research settled, whichever search shares its terms", async () => {
     serveBy([hole("owner")], { "the owner": ["owner"], "owner?": ["owner"] });
-    const research = async (): Promise<LookupFact[]> => [
-      {
-        key: "service-a#owner" as FactKey,
-        title: "Service A",
-        value: "team-a",
-        verdict: {
-          level: "unchanged",
-          verified: true,
-          checkedAt: "2026-11-12T12:00:00.000Z",
-          cached: false,
-          detail: "checked",
-        },
-      },
-    ];
+    const research = async (): Promise<LookupFact[]> => [ownerResearched];
     const result = await lookup(
       { queries: ["the owner", "owner?"] },
       { ...deps, research },
@@ -862,20 +862,7 @@ describe("lookup with several searches", () => {
     const asked: string[] = [];
     const research = async (gap: { key?: string }): Promise<LookupFact[]> => {
       asked.push(gap.key ?? "");
-      return [
-        {
-          key: "service-a#owner" as FactKey,
-          title: "Service A",
-          value: "team-a",
-          verdict: {
-            level: "unchanged",
-            verified: true,
-            checkedAt: "2026-11-12T12:00:00.000Z",
-            cached: false,
-            detail: "checked",
-          },
-        },
-      ];
+      return [ownerResearched];
     };
     const result = await lookup(
       { queries: ["port", "owner", "pager"] },

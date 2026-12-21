@@ -267,8 +267,7 @@ export async function lookup(
       (await Promise.all(hits.map((h) => read(h.key)))).filter((f): f is Fact => f !== undefined),
     ),
   );
-  // What each search would report alone, in rank order: up to `limit` facts with a value, and the
-  // placeholders and absent facts among its top `limit` hits.
+  // What each search would report alone (see pick), then what the lookup reports.
   const picks = rankedLists.map((ranked) => pick(ranked, limit));
   const merged = merge(picks, limit);
   const facts = merged.map((m) => m.fact);
@@ -336,10 +335,11 @@ export async function lookup(
 
   // Each search as it would stand alone: its own picks, with their verdicts.
   const views = picks.map((own, s) => {
+    const query = searches[s] as string;
     const gapFact = own.find((f) => isGap(checked.get(f.key) as Verdict));
-    const terms = gapTerms(searches[s] as string);
+    const terms = gapTerms(query);
     return {
-      query: searches[s] as string,
+      query,
       // A search with no fact at all, or whose best-ranked unusable fact points at missing
       // knowledge, has a gap. A gap id is a hash of store and terms, so it is known before the gap
       // is recorded.
@@ -456,8 +456,9 @@ function merge(picks: readonly Fact[][], limit: number): Array<{ fact: Fact; fro
     for (const [from, own] of picks.entries()) {
       const fact = own[rank];
       if (fact === undefined || seen.has(fact.key)) continue;
-      if (fact.state === "present" ? answered >= limit : unanswered >= limit) continue;
-      if (fact.state === "present") answered++;
+      const present = fact.state === "present";
+      if ((present ? answered : unanswered) >= limit) continue;
+      if (present) answered++;
       else unanswered++;
       seen.add(fact.key);
       merged.push({ fact, from });

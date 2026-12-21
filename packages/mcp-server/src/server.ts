@@ -62,10 +62,14 @@ function failure(error: unknown): Failure {
   };
 }
 
+/** A fitted result as data and as the same data in text. */
+function reply<T>(fitted: { output: T; text: string }): Result<T> {
+  return { content: [{ type: "text", text: fitted.text }], structuredContent: fitted.output };
+}
+
 /** The result as data and as the same data in text, within the size limit. */
 function answer<T extends object>(output: T, max: number, lists: readonly string[]): Result<T> {
-  const fitted = fit(output, { max, lists });
-  return { content: [{ type: "text", text: fitted.text }], structuredContent: fitted.output };
+  return reply(fit(output, { max, lists }));
 }
 
 /** One result shape for one store or several. */
@@ -273,11 +277,7 @@ export async function createSilicaServer(
           },
           options.deadlineMs,
         );
-        const fitted = fitLookup(lookupOutput(result), max);
-        return {
-          content: [{ type: "text", text: fitted.text }],
-          structuredContent: fitted.output,
-        };
+        return reply(fitLookup(lookupOutput(result), max));
       }),
   );
 

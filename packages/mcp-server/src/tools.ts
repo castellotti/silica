@@ -17,9 +17,8 @@ export const TOOL_TEXT = {
       "levels say what could not be. A fact whose source has changed is answered with the " +
       "current value. For one question with several phrasings or key terms, give them all as " +
       "'queries' in one call rather than one call each. 'within' confines the lookup to some " +
-      "folders of the store. 'coverage' " +
-      "says whether the store covers the question; when it does not, say so rather than " +
-      "guessing, and follow 'research' if it is given.",
+      "folders of the store. 'coverage' says whether the store covers the question; when it " +
+      "does not, say so rather than guessing, and follow 'research' if it is given.",
   },
   silica_verify: {
     title: "Check facts, or a value, against their sources",

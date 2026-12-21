@@ -53,9 +53,12 @@ function fail(error: unknown): never {
   );
 }
 
-function answer<T extends object>(output: T, max: number, lists: readonly string[]) {
-  const fitted = fit(output, { max, lists });
+function reply<T>(fitted: { output: T; text: string }) {
   return { content: [{ type: "text" as const, text: fitted.text }], details: fitted.output };
+}
+
+function answer<T extends object>(output: T, max: number, lists: readonly string[]) {
+  return reply(fit(output, { max, lists }));
 }
 
 /** Gives up waiting when the person aborts; what the engine was doing finishes on its own. */
@@ -114,8 +117,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
           ),
           signal,
         );
-        const fitted = fitLookup(lookupOutput(result), max);
-        return { content: [{ type: "text" as const, text: fitted.text }], details: fitted.output };
+        return reply(fitLookup(lookupOutput(result), max));
       });
     },
   });

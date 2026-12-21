@@ -202,15 +202,13 @@ describe("the tools", () => {
 
   it("silica_lookup refuses both or neither of 'query' and 'queries'", async () => {
     const { client } = await connect();
-    for (const args of [{ query: "a", queries: ["b"] }, {}, { queries: [] }]) {
+    for (const args of [{ query: "a", queries: ["b"] }, {}]) {
       const result = await client.callTool({ name: "silica_lookup", arguments: args });
       expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("Give exactly one of 'query' or 'queries'.");
     }
-    const both = await client.callTool({
-      name: "silica_lookup",
-      arguments: { query: "a", queries: ["b"] },
-    });
-    expect(JSON.stringify(both.content)).toContain("Give exactly one of 'query' or 'queries'.");
+    const empty = await client.callTool({ name: "silica_lookup", arguments: { queries: [] } });
+    expect(empty.isError).toBe(true);
   });
 
   it("silica_lookup takes 'within' (its input schema shows it) and confines the lookup to it", async () => {

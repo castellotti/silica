@@ -5,6 +5,7 @@
 import {
   DEFAULT_MAX_OUTPUT,
   fit,
+  fitLookup,
   LookupInput,
   lookupOutput,
   lookupSearch,
@@ -113,14 +114,8 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
           ),
           signal,
         );
-        return answer(lookupOutput(result), max, [
-          "facts",
-          "gaps",
-          "listed",
-          "skipped",
-          "research",
-          "stores",
-        ]);
+        const fitted = fitLookup(lookupOutput(result), max);
+        return { content: [{ type: "text" as const, text: fitted.text }], details: fitted.output };
       });
     },
   });

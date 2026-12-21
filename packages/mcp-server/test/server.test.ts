@@ -6,6 +6,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createSilicaServer,
+  fitLookup,
   LookupOutput,
   type SilicaServerOptions,
   StatusOutput,
@@ -438,6 +439,63 @@ describe("result size", () => {
   it("refuses a limit too small to hold its own notes", async () => {
     const { engine } = await connect();
     await expect(createSilicaServer(engine, { maxOutput: 100 })).rejects.toThrow(RangeError);
+  });
+
+  describe("fitLookup", () => {
+    const verdict = {
+      level: "re-derived",
+      verified: true,
+      checkedAt: "x",
+      cached: false,
+      detail: "d",
+    };
+    const answer = (facts: number, queries: Array<{ query: string; keys: string[] }>) => ({
+      coverage: "covered" as const,
+      summary: "s",
+      stores: [{ id: "main", revision: "r", coverage: "covered" as const, facts }],
+      facts: Array.from({ length: facts }, (_, i) => ({
+        store: "main",
+        key: `c#f${i}`,
+        title: "t",
+        value: "v".repeat(300),
+        verdict,
+      })),
+      gaps: [],
+      queries: queries.map((q) => ({ store: "main", ...q })),
+      capabilities: { llm: false, write: "disabled" },
+    });
+
+    it("keeps each search's keys to the facts the cut answer still holds", () => {
+      const keys = (from: number) => Array.from({ length: 5 }, (_, i) => `c#f${from + i}`);
+      const output = answer(10, [
+        { query: "a", keys: keys(0) },
+        { query: "b", keys: keys(5) },
+      ]) as never;
+      const fitted = fitLookup(output, 2_000);
+      expect(fitted.text.length).toBeLessThanOrEqual(2_000);
+      const held = new Set<string>(fitted.output.facts.map((f) => f.key));
+      expect(held.size).toBeLessThan(10);
+      for (const q of fitted.output.queries ?? []) {
+        expect(q.keys.every((k) => held.has(k))).toBe(true);
+      }
+      expect(JSON.parse(fitted.text)).toEqual(fitted.output);
+    });
+
+    it("cuts long searches like any list, so the answer fits", () => {
+      const output = answer(
+        0,
+        Array.from({ length: 8 }, (_, i) => ({ query: `${i}`.repeat(1_000), keys: [] })),
+      ) as never;
+      const fitted = fitLookup(output, 2_000);
+      expect(fitted.text.length).toBeLessThanOrEqual(2_000);
+      const { truncated } = fitted.output as { truncated?: { omitted: Record<string, number> } };
+      expect(truncated?.omitted.queries).toBeGreaterThan(0);
+    });
+
+    it("leaves an answer that fits as it is", () => {
+      const output = answer(1, [{ query: "a", keys: ["c#f0"] }]) as never;
+      expect(fitLookup(output, 32_000).output).toBe(output);
+    });
   });
 
   it("fit drops list entries from the end, then cuts the summary, and always fits", () => {

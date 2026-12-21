@@ -80,7 +80,8 @@ store and are always read-only. Annotations are computed when the server starts.
 
 A result is cut to `--max-output` characters (default 32,000, or `SILICA_MCP_MAX_OUTPUT`; at least
 2,000). The least relevant entries go first (the last facts, gaps and so on), and the result says
-what was left out in `truncated`.
+what was left out in `truncated`. A lookup's `queries` is cut last, and each search's `keys` keeps
+only the facts and gaps the cut answer still holds.
 
 ## Writing from a stdio server
 

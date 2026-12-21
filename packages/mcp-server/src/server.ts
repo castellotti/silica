@@ -4,7 +4,7 @@
 import type { CrossLookupResult, LookupResult } from "@castellotti/core";
 import type { Engine, VerifyReport } from "@castellotti/runtime";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
-import { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT } from "./limit.ts";
+import { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT, serialise } from "./limit.ts";
 import type { Logger } from "./log.ts";
 import { oneLine } from "./redact.ts";
 import {
@@ -104,6 +104,31 @@ export function lookupOutput(result: LookupResult | CrossLookupResult) {
       : {}),
     capabilities: result.capabilities,
   };
+}
+
+/** What a lookup answer may lose when it is too long, least needed last in each list. */
+const LOOKUP_LISTS = ["facts", "gaps", "listed", "skipped", "research", "stores", "queries"];
+
+/**
+ * A lookup answer within `max` characters (see {@link fit}). Each search's `keys` is then cut to
+ * the facts and gaps the answer still holds, so no key points at a fact that was left out.
+ */
+export function fitLookup(
+  output: ReturnType<typeof lookupOutput>,
+  max: number,
+): { output: ReturnType<typeof lookupOutput>; text: string } {
+  const fitted = fit(output, { max, lists: LOOKUP_LISTS });
+  const { queries, facts, gaps } = fitted.output;
+  if (queries === undefined || fitted.output === output) return fitted;
+  const held = new Set([...facts, ...gaps].map((f) => `${f.store}\n${f.key}`));
+  const cut = {
+    ...fitted.output,
+    queries: queries.map((q) => ({
+      ...q,
+      keys: q.keys.filter((key) => held.has(`${q.store}\n${key}`)),
+    })),
+  };
+  return { output: cut, text: serialise(cut) };
 }
 
 /** The searches of a checked `silica_lookup` input, as a lookup request takes them. */
@@ -248,14 +273,11 @@ export async function createSilicaServer(
           },
           options.deadlineMs,
         );
-        return answer(lookupOutput(result), max, [
-          "facts",
-          "gaps",
-          "listed",
-          "skipped",
-          "research",
-          "stores",
-        ]);
+        const fitted = fitLookup(lookupOutput(result), max);
+        return {
+          content: [{ type: "text", text: fitted.text }],
+          structuredContent: fitted.output,
+        };
       }),
   );
 

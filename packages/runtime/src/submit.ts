@@ -17,6 +17,7 @@ import {
   type Fact,
   type FactKey,
   isSourcePermitted,
+  MAX_ATTEST_DAYS,
   MAX_SUBMIT_VALUE,
   PrivacyError,
   planFact,
@@ -54,6 +55,8 @@ export interface SubmitRequest {
   ref?: string;
   /** For an attested value: the person's own words, stored verbatim. */
   said?: string;
+  /** For a new note (an attested value in the store's `teach.folder`): its tags, at most 8. */
+  tags?: string[];
   /** The caller's label, from the transport. */
   contributor?: string;
   deadlineMs?: number;
@@ -74,8 +77,6 @@ export type SubmitReason =
   | "cannot-write";
 
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-/** The longest an attestation may last. */
-const MAX_ATTEST_DAYS = 366;
 
 const sameRecipe = (a: unknown, b: unknown): boolean => canonicalValue(a) === canonicalValue(b);
 
@@ -104,6 +105,8 @@ export interface SubmitContext extends PinContext {
     set(id: string, status: "resolved" | "in-progress"): Promise<void>;
   };
   count(): Promise<void>;
+  /** Whether the store has a concept of this id (a file), with facts or without. */
+  conceptExists(id: string): Promise<boolean>;
 }
 
 const refuse = (
@@ -168,12 +171,23 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     }
     target ??= gap.concept;
   }
+  // A person's word may start a note of its own, where the store says where notes go.
+  const folder = recipe.kind === "attested" ? config.teach?.folder : undefined;
+  const taken = async (id: string) =>
+    snapshot.listFacts().some((f) => f.concept === id) || (await ctx.conceptExists(id));
+  let note: { title: string } | undefined;
+  if (target === undefined && folder !== undefined && request.title !== undefined) {
+    note = { title: request.title.replace(/\s+/g, " ").trim() };
+    target = await freeNoteId(folder, note.title, taken);
+  }
   if (target === undefined) {
     return refuse(
       storeId,
       "rejected",
       "no-target",
-      "Say where the value goes: a fact key to correct (concept#fact), or a concept id to add a fact to.",
+      folder !== undefined
+        ? "Say where the value goes: a fact key to correct (concept#fact), a concept id to add a fact to, or a title for a new note."
+        : "Say where the value goes: a fact key to correct (concept#fact), or a concept id to add a fact to.",
     );
   }
   const hash = target.indexOf("#");
@@ -185,9 +199,19 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   if (isFact && existing === undefined) {
     return refuse(storeId, "rejected", "unknown-target", `The store has no fact ${target}.`);
   }
-  if (!isFact && inConcept.length === 0) {
-    return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
+  if (!isFact && inConcept.length === 0 && note === undefined) {
+    const inFolder = folder !== undefined && concept.startsWith(`${folder}/`);
+    if (!inFolder || (await taken(concept))) {
+      return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
+    }
+    if (request.title === undefined) return invalid("A new note needs a title.");
+    note = { title: request.title.replace(/\s+/g, " ").trim() };
   }
+  if (request.tags !== undefined && note === undefined) {
+    return invalid("Tags go only with a new note.");
+  }
+  const tags = request.tags === undefined ? undefined : tagsOf(request.tags);
+  if (typeof tags === "string") return invalid(tags);
 
   if (existing === undefined) {
     const title = sectionTitle(request, target);
@@ -205,6 +229,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
 
   const sourceId = sourceIdFor(recipe, existing, inConcept);
   const built = factSkeleton(target, concept, request, recipe, existing, inConcept, sourceId);
+  if (note !== undefined) built.fact.title = note.title;
 
   // 3. The source: permitted, and (unless attested) fetched by Silica.
   const now = ctx.clock.now();
@@ -233,7 +258,12 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     if (!LABEL.test(request.contributor)) {
       return invalid("The contributor label is not one an attestation can carry.");
     }
-    const ends = request.attestExpires;
+    const days = config.teach?.expiresDays;
+    const ends =
+      request.attestExpires ??
+      (days === undefined
+        ? undefined
+        : new Date(now.getTime() + days * 86_400_000).toISOString().slice(0, 10));
     const endsAt =
       ends !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(ends)
         ? Date.parse(`${ends}T00:00:00Z`)
@@ -325,9 +355,12 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   const change: ChangeSet = {
     store: storeId,
     concept,
-    op: existing ? "update-fact" : "create-fact",
+    op: existing ? "update-fact" : note ? "create-concept" : "create-fact",
     fact: spec,
     value: request.value,
+    ...(note
+      ? { newConcept: { type: NOTE_TYPE, title: note.title, ...(tags ? { tags } : {}) } }
+      : {}),
     source: {
       id: sourceId,
       // A source id the concept already uses keeps the name its `sources[]` entry gives it.
@@ -395,12 +428,42 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   return {
     store: storeId,
     outcome: "accepted",
-    detail: `The value is supported by the source (${mode}).`,
+    detail:
+      mode === "attested"
+        ? `The value is recorded as a person's word (attested until ${attest?.expires.slice(0, 10)}); it was not checked against a source.`
+        : `The value is supported by the source (${mode}).`,
     key,
     mode,
     level: mode === "derived" ? "re-derived" : mode === "pinned" ? "unchanged" : "attested",
     storeUpdate,
   };
+}
+
+/** The OKF type of a note a person taught. */
+const NOTE_TYPE = "Note";
+const TAG = /^[A-Za-z0-9][A-Za-z0-9_/-]{0,39}$/;
+const MAX_TAGS = 8;
+
+/** The tags of a new note, checked, or why they cannot be taken. */
+function tagsOf(given: readonly string[]): string[] | string {
+  if (given.length > MAX_TAGS) return `A note takes at most ${MAX_TAGS} tags.`;
+  const bad = given.find((t) => !TAG.test(t));
+  if (bad !== undefined) {
+    return `The tag "${sentence(bad, 40)}" is not one word of letters, digits, '-', '_' or '/'.`;
+  }
+  return [...new Set(given)];
+}
+
+/** The id of a new note in `folder`: the slug of its title, with a number when that is taken. */
+async function freeNoteId(
+  folder: string,
+  title: string,
+  taken: (id: string) => Promise<boolean>,
+): Promise<string> {
+  const base = `${folder}/${slugOf(title) || "note"}`;
+  let id = base;
+  for (let n = 2; await taken(id); n++) id = `${base}-${n}`;
+  return id;
 }
 
 /**

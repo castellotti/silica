@@ -21,7 +21,11 @@ function render(r: SubmitResult): string {
     `Silica store "${r.store}": ${r.outcome}${r.reason ? ` (${r.reason})` : ""}.`,
     r.detail,
   ];
-  if (r.key) lines.push(`Fact: ${r.key}${r.mode ? `, checked as ${r.mode}` : ""}.`);
+  if (r.key) {
+    const how =
+      r.mode === "attested" ? ", a person's word" : r.mode ? `, checked as ${r.mode}` : "";
+    lines.push(`Fact: ${r.key}${how}.`);
+  }
   if (r.missingTerms && r.missingTerms.length > 0)
     lines.push(`Missing from the source: ${r.missingTerms.join(", ")}.`);
   if (r.storeUpdate) {

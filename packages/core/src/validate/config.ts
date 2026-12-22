@@ -14,11 +14,13 @@ import {
   type GithubCredentials,
   type GitlabCredentials,
   type HarnessConfig,
+  MAX_ATTEST_DAYS,
   type OAuthConfig,
   type StoreConfig,
   type StoreEntry,
   WRITE_MODES,
 } from "../config.ts";
+import { conceptIdProblem } from "../fact-key.ts";
 import {
   bool,
   branchName,
@@ -151,7 +153,16 @@ function checkExcludePath(ctx: Ctx, v: unknown, path: string): string | undefine
 function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | undefined {
   const o = v === null ? {} : section(ctx, v, path);
   if (!o) return undefined;
-  strictKeys(ctx, o, path, ["format", "role", "title", "sources", "write", "research", "exclude"]);
+  strictKeys(ctx, o, path, [
+    "format",
+    "role",
+    "title",
+    "sources",
+    "write",
+    "research",
+    "teach",
+    "exclude",
+  ]);
   const before = ctx.errors.length;
 
   const format = opt(ctx, o, "format", path, enumOf(["okf", "obsidian"]), "okf");
@@ -208,6 +219,29 @@ function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | und
 
   const exclude = opt(ctx, o, "exclude", path, listOf(checkExcludePath), []);
 
+  const tp = join(path, "teach");
+  let teach: StoreConfig["teach"] | undefined;
+  if (o.teach !== undefined) {
+    const to = section(ctx, o.teach, tp);
+    if (to) {
+      strictKeys(ctx, to, tp, ["folder", "expiresDays"]);
+      const folder = opt(ctx, to, "folder", tp, checkTeachFolder);
+      const days = opt(ctx, to, "expiresDays", tp, intIn({ min: 1, max: MAX_ATTEST_DAYS }));
+      teach = {};
+      if (folder.value !== undefined) teach.folder = folder.value;
+      if (days.value !== undefined) teach.expiresDays = days.value;
+      const excluded = exclude.value.find(
+        (e) => folder.value === e || folder.value?.startsWith(`${e}/`),
+      );
+      if (excluded !== undefined) {
+        ctx.error(
+          join(tp, "folder"),
+          `is excluded (${excluded}), so notes made there would not be read`,
+        );
+      }
+    }
+  }
+
   if (ctx.errors.length > before || !sources || !write || !research) return undefined;
   const out: StoreConfig = {
     format: format.value,
@@ -218,7 +252,24 @@ function checkStoreConfig(ctx: Ctx, v: unknown, path: string): StoreConfig | und
     exclude: exclude.value,
   };
   if (title.value !== undefined) out.title = title.value;
+  if (teach !== undefined) out.teach = teach;
   return out;
+}
+
+/** `teach.folder`: a concept path (whole segments, no trailing `/`), where notes are made. */
+function checkTeachFolder(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const given = str(ctx, v, path);
+  if (given === undefined) return undefined;
+  const folder = given.endsWith("/") ? given.slice(0, -1) : given;
+  const problem = conceptIdProblem(folder);
+  if (problem !== undefined) return ctx.error(path, `is not a concept path: it ${problem}`);
+  if (folder.split("/").some((seg) => seg.startsWith("."))) {
+    return ctx.error(
+      path,
+      "must not contain a segment starting with '.' (such paths are never read)",
+    );
+  }
+  return folder;
 }
 
 /** Validates `.silica/config.yaml`. An empty or missing file yields all defaults. */

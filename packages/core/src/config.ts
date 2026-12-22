@@ -44,11 +44,24 @@ export interface StoreConfig {
   };
   research: { inline: boolean };
   /**
+   * What a person may teach the store (attested submissions). Absent: an attested submission adds
+   * to an existing concept only and must say when it ends.
+   */
+  teach?: {
+    /** The concept-path folder new note concepts are created in. Absent: no new notes. */
+    folder?: string;
+    /** How many days an attestation lasts when the caller gives no end (1-366). */
+    expiresDays?: number;
+  };
+  /**
    * Bundle-relative paths Silica never reads: markdown files at or under them are not concepts,
    * are not checked, and do not count when the bundle is compared with its git commit.
    */
   exclude: string[];
 }
+
+/** The longest an attestation may last, in days. */
+export const MAX_ATTEST_DAYS = 366;
 
 export interface StoreEntry {
   id: string;

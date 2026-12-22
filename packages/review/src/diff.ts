@@ -11,6 +11,7 @@ import {
   PLACEHOLDER,
   type StoreConfig,
   scanMarkdown,
+  stripFootnotes,
 } from "@castellotti/core";
 import { applyChangeToConcept, parseYaml } from "@castellotti/store-okf";
 
@@ -166,6 +167,9 @@ export function diffStores(base: Side, head: Side): Diff {
       changed.push({ fact, ...(old ? { before: old } : {}) });
     }
     if (before === null) {
+      // A note a person taught (only attested facts) is read whole: if it is exactly the note
+      // Silica's writer makes from its facts, nothing in it is outside them.
+      if (attestedNote(inHead, after, head.config)) continue;
       outside.push({
         path,
         reason: "a new concept; its facts are checked, but a person reads the rest",
@@ -197,17 +201,81 @@ export function diffStores(base: Side, head: Side): Diff {
       outside.push({ path, reason: `the change could not be replayed: ${(e as Error).message}` });
       continue;
     }
-    const a = partsOf(replayed);
-    const b = partsOf(after);
-    if (a === undefined || b === undefined) {
-      outside.push({ path, reason: "the frontmatter could not be read" });
-    } else if (a.body !== b.body) {
-      outside.push({ path, reason: "text outside the facts was changed" });
-    } else if (recipesChanged(partsOf(before)?.frontmatter, b.frontmatter)) {
-      outside.push({ path, reason: "a source recipe that was already there was changed" });
-    } else if (others(a.frontmatter) !== others(b.frontmatter)) {
-      outside.push({ path, reason: "frontmatter other than the facts' own keys was changed" });
-    }
+    const reason = replayDiffers(replayed, after, before);
+    if (reason !== undefined) outside.push({ path, reason });
   }
   return { changed, outside };
+}
+
+/** Why the head's file is not the replayed one apart from Silica's own keys, if it is not. */
+function replayDiffers(replayed: string, after: string, before: string | null): string | undefined {
+  const a = partsOf(replayed);
+  const b = partsOf(after);
+  if (a === undefined || b === undefined) return "the frontmatter could not be read";
+  if (a.body !== b.body) return "text outside the facts was changed";
+  if (before !== null && recipesChanged(partsOf(before)?.frontmatter, b.frontmatter)) {
+    return "a source recipe that was already there was changed";
+  }
+  if (others(a.frontmatter) !== others(b.frontmatter)) {
+    return "frontmatter other than the facts' own keys was changed";
+  }
+  return undefined;
+}
+
+/**
+ * Whether a new concept is a note of attested facts and nothing else: every fact attested, and the
+ * file what the writer makes from them, with the concept's type, title, description and tags.
+ */
+function attestedNote(facts: readonly Fact[], after: string, config: StoreConfig): boolean {
+  if (facts.length === 0 || facts.some((f) => f.mode !== "attested" || f.state !== "present")) {
+    return false;
+  }
+  const fm = partsOf(after)?.frontmatter;
+  const { type, title, description, tags } = fm ?? {};
+  if (typeof type !== "string" || typeof title !== "string") return false;
+  if (description !== undefined && typeof description !== "string") return false;
+  if (tags !== undefined && !(Array.isArray(tags) && tags.every((t) => typeof t === "string"))) {
+    return false;
+  }
+  let replayed: string | null = null;
+  try {
+    for (const fact of facts) {
+      // The note was made with its source, so its footnote is replayed too: from the value
+      // without the reference the writer adds (anything else that is stripped shows as a change).
+      const change: ChangeSet = {
+        ...changeFor(fact, false),
+        value: stripFootnotes(fact.value ?? ""),
+        ...(fact.sourceId !== undefined && fact.source !== undefined
+          ? {
+              source: {
+                id: fact.sourceId,
+                resource: fact.sourceRef?.resource ?? fact.sourceId,
+                ...(fact.sourceRef?.title !== undefined ? { title: fact.sourceRef.title } : {}),
+                recipe: fact.source,
+              },
+            }
+          : {}),
+      };
+      const next = applyChangeToConcept(
+        replayed === null
+          ? {
+              ...change,
+              op: "create-concept",
+              newConcept: {
+                type,
+                title,
+                ...(description !== undefined ? { description } : {}),
+                ...(tags !== undefined ? { tags: tags as string[] } : {}),
+              },
+            }
+          : change,
+        replayed,
+        config,
+      );
+      if (next !== undefined) replayed = next;
+    }
+  } catch {
+    return false;
+  }
+  return replayed !== null && replayDiffers(replayed, after, null) === undefined;
 }

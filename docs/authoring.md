@@ -74,10 +74,21 @@ An attestation may also say where and how the person said it, so a reader can go
   the fact checked. While the attestation holds, a lookup's verdict names it ("said at …").
 - `said`: the person's own words, as given, at most 2,000 characters. Useful when the fact's value is
   a tidied version of what they said; leave it out when the value already is their words. It is
-  stored **verbatim** in the concept, and so in the change a pull request proposes.
+  stored **verbatim** in the concept, and the pull request quotes it.
 
 Both are optional, and an attestation without them is as valid as before. A submission with either
 must have an attested source.
+
+**Notes.** In a store with `teach.folder`, an attested submission may make a new concept instead of
+adding to one: give no target and a `title`, and the note is `<folder>/<slug of the title>` (with
+`-2`, `-3`, … when that is taken); or name a concept inside the folder that does not exist yet. The
+note has `type: Note`, the title as given, optional `tags` (at most 8), and the value under its
+title as its one fact, attested. Only an attested submission makes a note, and only inside the
+folder; anything else must exist, as before. A submission that answers a gap may make the note too.
+`silica verify-pr` takes a new note whose only facts are valid attestations, and that is exactly
+what Silica writes from them, as a change inside its facts (never as one that may merge itself: a
+person's word is always read by a person). This holds for OKF stores; in an Obsidian vault the facts
+live in the sidecar, which `verify-pr` always leaves to a person.
 
 What each level shows, and what it cannot, is in [limitations.md](limitations.md): read it before
 you trust a `terms-present` result.
@@ -114,6 +125,9 @@ write:
   gate: manual # manual | reviewer | ci
   log: false # also add an entry to log.md for each change
 research: { inline: false }
+teach: # optional: what a person may teach the store
+  folder: notes # where new notes are made
+  expiresDays: 180 # how long a person's word lasts when no end is given (1-366)
 exclude: [drafts/] # paths Silica never reads
 ```
 
@@ -131,6 +145,12 @@ exclude: [drafts/] # paths Silica never reads
 - **`write.automerge`** and **`write.gate`**: whether a change that passes the check may merge
   itself, and where the check runs ([review.md](review.md)). Who may merge is always the forge's
   decision, never Silica's.
+- **`teach`**: what a person may teach the store through an attested submission (it adds no
+  permission of its own: the store must still set `sources.allowAttestedSubmissions` and
+  `write.attribution: credit`, and the caller must be labelled). With `teach.folder`, a person's
+  word may start a **note**, a new concept of its own (below). With `teach.expiresDays`, an
+  attestation that names no end lasts that many days (whole days, UTC); the longest is still 366.
+  Left out, an attested submission adds to an existing concept only and must say when it ends.
 - **`research.inline`**: whether a lookup that finds a gap may ask the configured research adapter
   for a value ([research.md](research.md)). A proposed value is checked against its source like any
   other contribution.

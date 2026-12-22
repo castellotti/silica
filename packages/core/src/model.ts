@@ -296,7 +296,7 @@ export interface ChangeSet {
   /** Source to add to `sources[]` and `x-silica.sources` (merge-only). */
   source?: SourceRef & { recipe: SourceRecipe };
   /** Frontmatter for a new concept (`op: create-concept`). */
-  newConcept?: { type: string; title: string; description?: string };
+  newConcept?: { type: string; title: string; description?: string; tags?: string[] };
   gapId?: string;
   /** Contributor label. Allowed only under `attribution: credit`. */
   contributor?: string;

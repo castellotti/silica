@@ -152,6 +152,68 @@ describe("verify-pr", () => {
     expect(report.outside.map((o) => o.path)).toContain("services/service-c.md");
   });
 
+  describe("a new note a person taught", () => {
+    async function writeNote(
+      attest: { expires: string; at?: string; ref?: string },
+      extra = "",
+    ): Promise<void> {
+      const { applyChangeToConcept } = await import("@castellotti/store-okf");
+      const { validateStoreConfig } = await import("@castellotti/core");
+      const config = validateStoreConfig({});
+      if (!config.ok) throw new Error("bad config");
+      const text = applyChangeToConcept(
+        {
+          store: "main",
+          concept: "notes/build-server",
+          op: "create-concept",
+          newConcept: { type: "Note", title: "Build server", tags: ["infra", "ops/racks"] },
+          fact: {
+            id: "build-server",
+            at: { section: "Build server" },
+            source: "attestation",
+            mode: "attested",
+            attest: { by: "human:alex", at: "2026-11-12T12:00:00Z", ...attest },
+          },
+          value: "The build server is in the second rack.",
+          source: { id: "attestation", resource: "attestation", recipe: { kind: "attested" } },
+          stamp: {
+            by: "process:silica",
+            at: "2026-11-12T12:00:00Z",
+            generated: true,
+            verified: true,
+          },
+        },
+        null,
+        config.value,
+      );
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(join(repo, "notes"), { recursive: true });
+      await writeFile(join(repo, "notes/build-server.md"), `${text}${extra}`);
+      commit("Add notes/build-server#build-server from a submission");
+    }
+
+    it("accepts a note whose only fact is a valid attestation, and never as auto-mergeable", async () => {
+      await writeNote({ expires: "2027-05-01T00:00:00Z", ref: "chat://team-notes/42" });
+      const report = await check();
+      expect(report.facts).toMatchObject([
+        { key: "notes/build-server#build-server", result: "attested" },
+      ]);
+      expect(report.outside).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(report.automergeEligible).toBe(false);
+    });
+
+    it("flags a note with text beyond its facts, and fails an expired attestation", async () => {
+      await writeNote({ expires: "2027-05-01T00:00:00Z" }, "\nMore text a person added.\n");
+      expect((await check()).outside.map((o) => o.path)).toEqual(["notes/build-server.md"]);
+      git("reset", "-q", "--hard", "main");
+      await writeNote({ at: "2026-01-01T00:00:00Z", expires: "2026-11-12T00:00:00Z" });
+      const report = await check();
+      expect(report.facts[0]?.result).toBe("fail");
+      expect(report.ok).toBe(false);
+    });
+  });
+
   it("fails the check when a commit message names a person", async () => {
     await edit(A, "port: 8787", "port: 8787 ");
     commit("Tidy\n\nSigned-off-by: Someone <someone@example.com>");

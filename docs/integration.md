@@ -144,9 +144,10 @@ How to show what Silica said:
 A person's correction or addition ("treat X as Y", "Z was retired in March") becomes an
 **attested** submission: `silica_submit` with the source `{ kind: "attested" }`, the value in the
 person's words as the client confirmed them, `attestExpires` (the date until which the attestation
-holds), and a `target`: the fact key it corrects, or an existing concept it adds a fact to (or the
-`gapId` of a gap that names one). A submission cannot create a new concept. It goes through the
-same submit gate as any other submission and is proposed by the store's writer like any change.
+holds, unless the store sets a default), and where it goes: the fact key it corrects, an existing
+concept it adds a fact to, the `gapId` of a gap, or, in a store with a notes folder (`teach.folder`,
+[authoring.md](authoring.md)), a `title` for a new note. It goes through the same submit gate as
+any other submission and is proposed by the store's writer like any change.
 
 A store takes it only when it allows it (`sources.allowAttestedSubmissions`) and credits
 contributors (`write.attribution: credit`), and only from a caller the transport labels (a static

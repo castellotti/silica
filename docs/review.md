@@ -14,7 +14,9 @@ It reads the store at both revisions from git and:
 
 1. finds the facts the change adds or alters. A change to a concept's text, to frontmatter other than
    Silica's own keys, to a file that is not a concept, or a new or removed concept is **outside a fact**
-   and needs a person;
+   and needs a person. A new note whose only facts are attested, and that is exactly what Silica
+   writes from them, is not outside its facts; an attested fact never makes a change eligible to
+   merge itself;
 2. derives each changed fact again from its source, with no cache, and gives it one result:
    `pass-rederived`, `pass-pinned`, `attested`, `fail`, or `outside-fact`;
 3. checks every commit message of the change for names, addresses and identity trailers (the privacy

@@ -181,6 +181,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
           ...(args.attestExpires !== undefined ? { attestExpires: args.attestExpires } : {}),
           ...(args.ref !== undefined ? { ref: args.ref } : {}),
           ...(args.said !== undefined ? { said: args.said } : {}),
+          ...(args.tags !== undefined ? { tags: args.tags } : {}),
           ...deadlineOf(settings),
         });
         return answer(result, max, ["missingTerms"]);

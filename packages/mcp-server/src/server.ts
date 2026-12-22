@@ -351,6 +351,7 @@ export async function createSilicaServer(
           ...(args.attestExpires !== undefined ? { attestExpires: args.attestExpires } : {}),
           ...(args.ref !== undefined ? { ref: args.ref } : {}),
           ...(args.said !== undefined ? { said: args.said } : {}),
+          ...(args.tags !== undefined ? { tags: args.tags } : {}),
           ...(who !== undefined ? { contributor: who } : {}),
           ...deadline,
         });

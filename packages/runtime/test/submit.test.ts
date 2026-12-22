@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -302,6 +302,117 @@ describe("submit gate", () => {
       const r = await engine.submit({ ...base, ...extra });
       expect(r).toMatchObject({ outcome: "rejected", reason: "invalid" });
       expect(r.detail).toContain(message);
+    });
+  });
+
+  describe("a new note a person teaches", () => {
+    const teaching = (teach = "teach: { folder: notes, expiresDays: 180 }\n") =>
+      deploy(async (store) => {
+        const file = join(store, ".silica/config.yaml");
+        await replace(file, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+        await replace(file, "attribution: none", "attribution: credit");
+        await writeFile(file, `${await readFile(file, "utf8")}${teach}`);
+      });
+    const note = {
+      title: "Build server",
+      value: "The build server is in the second rack.",
+      source: { kind: "attested" },
+      contributor: "alex",
+    };
+    const fileOf = (r: SubmitResult) => {
+      const op = r.storeUpdate?.recipe?.find((o) => o.op === "create_or_update_file");
+      return op && "content" in op ? op : undefined;
+    };
+
+    it("makes a note in the folder, titled as given, its one fact attested for the default time", async () => {
+      const { engine } = await teaching();
+      const r = await engine.submit({ ...note, tags: ["infra", "ops/racks"], ref: "chat://x/1" });
+      expect(r).toMatchObject({
+        outcome: "accepted",
+        mode: "attested",
+        key: "notes/build-server#build-server",
+      });
+      const file = fileOf(r);
+      expect(file?.path).toBe("notes/build-server.md");
+      expect(file?.content).toMatch(/^---\ntype: Note\ntitle: Build server\ntags:/);
+      expect(file?.content).toContain("  - ops/racks");
+      expect(file?.content).toContain("# Build server\n\nThe build server is in the second rack.");
+      expect(r.detail).toBe(
+        "The value is recorded as a person's word (attested until 2027-05-11); it was not checked against a source.",
+      );
+      // 180 days after 2026-11-12.
+      expect(file?.content).toContain('expires: "2027-05-11T00:00:00Z"');
+      const pr = r.storeUpdate?.recipe?.find((o) => o.op === "create_pull_request");
+      expect(pr && "body" in pr ? pr.body : "").toContain("as a new note");
+    });
+
+    it("numbers a note whose id is taken, and takes a named concept in the folder", async () => {
+      const { engine, store } = await teaching();
+      await mkdir(join(store, "notes"), { recursive: true });
+      await writeFile(join(store, "notes/build-server.md"), "---\ntype: Note\ntitle: x\n---\n");
+      const numbered = await engine.submit(note);
+      expect(numbered.key).toBe("notes/build-server-2#build-server");
+      const named = await engine.submit({ ...note, target: "notes/racks/build" });
+      expect(named.key).toBe("notes/racks/build#build-server");
+      expect(fileOf(named)?.path).toBe("notes/racks/build.md");
+    });
+
+    it("refuses a new concept outside the folder, a note without a title, and bad tags", async () => {
+      const { engine } = await teaching();
+      expect(await engine.submit({ ...note, target: "ops/build" })).toMatchObject({
+        reason: "unknown-target",
+      });
+      const { title: _t, ...untitled } = note;
+      expect((await engine.submit({ ...untitled, target: "notes/x" })).detail).toContain(
+        "needs a title",
+      );
+      expect((await engine.submit(untitled)).reason).toBe("no-target");
+      for (const tags of [["a b"], Array.from({ length: 9 }, (_, i) => `t${i}`)]) {
+        expect((await engine.submit({ ...note, tags })).reason).toBe("invalid");
+      }
+      expect((await engine.submit({ ...note, title: "# Big" })).reason).toBe("invalid");
+      expect((await engine.submit({ ...note, target: A, tags: ["x"] })).detail).toContain(
+        "only with a new note",
+      );
+    });
+
+    it("makes no note for a source that is not attested, or in a store with no notes folder", async () => {
+      const { engine } = await teaching();
+      const checked = await engine.submit({ ...note, source: README });
+      expect(checked.reason).toBe("no-target");
+      const { engine: plain } = await teaching("teach: { expiresDays: 30 }\n");
+      expect((await plain.submit(note)).reason).toBe("no-target");
+      // The default length still applies to an existing concept.
+      const added = await plain.submit({ ...note, target: A });
+      expect(fileOf(added)?.content).toContain('expires: "2026-12-12T00:00:00Z"');
+    });
+
+    it("keeps the 366-day cap over a given date, and a given date over the default", async () => {
+      const { engine } = await teaching();
+      expect((await engine.submit({ ...note, attestExpires: "2027-11-14" })).reason).toBe(
+        "invalid",
+      );
+      const given = await engine.submit({ ...note, attestExpires: "2027-01-01" });
+      expect(fileOf(given)?.content).toContain('expires: "2027-01-01T00:00:00Z"');
+    });
+
+    it("answers a gap with a new note and records the gap in progress", async () => {
+      const { engine } = await teaching();
+      await engine.lookup({ query: "zebra migration patterns" });
+      await engine.settled();
+      const gap = (await engine.state.listGaps()).find((g) => g.concept === undefined);
+      expect(gap).toBeDefined();
+      const r = await engine.submit({
+        ...note,
+        title: "Zebra migration",
+        gapId: gap?.id as string,
+      });
+      expect(r).toMatchObject({
+        outcome: "accepted",
+        key: "notes/zebra-migration#zebra-migration",
+      });
+      const after = (await engine.state.listGaps()).find((g) => g.id === gap?.id);
+      expect(after?.status).toBe("in-progress");
     });
   });
 

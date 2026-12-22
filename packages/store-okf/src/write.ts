@@ -90,6 +90,7 @@ function template(change: ChangeSet): string {
       type: c.type,
       title: c.title,
       ...(c.description !== undefined ? { description: c.description } : {}),
+      ...(c.tags !== undefined && c.tags.length > 0 ? { tags: c.tags } : {}),
     },
     [],
   );

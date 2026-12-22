@@ -1147,6 +1147,11 @@ export class Engine {
           set: (id, status) => this.state.setGapStatus(id, status),
         },
         count: () => this.#track(this.state.count({ deployment: { submits: 1 } }, day)),
+        conceptExists: (id) =>
+          stat(join(context.okf.root, `${id}.md`)).then(
+            () => true,
+            () => false,
+          ),
       },
       request,
     );

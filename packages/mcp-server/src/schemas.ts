@@ -139,7 +139,9 @@ export const SubmitInput = z.object({
     .min(1)
     .max(400)
     .optional()
-    .describe("A fact key (concept#fact) to correct, or a concept id to add a fact to."),
+    .describe(
+      "A fact key (concept#fact) to correct, or a concept id to add a fact to. For a person's word in a store with a notes folder, leave it out (or name a new concept in that folder) and give a title: a new note is made.",
+    ),
   gapId: z
     .string()
     .min(1)
@@ -151,12 +153,14 @@ export const SubmitInput = z.object({
     .min(1)
     .max(80)
     .optional()
-    .describe("Name of the new section, when adding a fact to a concept."),
+    .describe("Name of the new section, when adding a fact to a concept; the title of a new note."),
   attestExpires: z
     .string()
     .max(10)
     .optional()
-    .describe("For an 'attested' source only: the date (YYYY-MM-DD) the attestation ends."),
+    .describe(
+      "For an 'attested' source only: the date (YYYY-MM-DD) the attestation ends. May be left out where the store sets a default length.",
+    ),
   ref: z
     .string()
     .min(1)
@@ -173,6 +177,11 @@ export const SubmitInput = z.object({
     .describe(
       "For an 'attested' source only: the person's own words, as given. Stored verbatim in the store and the pull request.",
     ),
+  tags: z
+    .array(z.string().min(1).max(40))
+    .max(8)
+    .optional()
+    .describe("For a new note only: its tags (words of letters, digits, '-', '_' or '/')."),
   store,
 });
 

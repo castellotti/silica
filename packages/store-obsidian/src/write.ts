@@ -118,6 +118,7 @@ function template(change: ChangeSet): string {
       title: c.title,
       type: c.type,
       ...(c.description !== undefined ? { description: c.description } : {}),
+      ...(c.tags !== undefined && c.tags.length > 0 ? { tags: c.tags } : {}),
     },
     [],
   );

@@ -213,6 +213,66 @@ describe("submit gate", () => {
     expect(recipeText(r)).toContain("human:team-x");
   });
 
+  describe("an attestation's provenance", () => {
+    const attesting = () =>
+      deploy(async (store) => {
+        const file = join(store, ".silica/config.yaml");
+        await replace(file, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+        await replace(file, "attribution: none", "attribution: credit");
+      });
+    const base = {
+      target: A,
+      title: "Build server",
+      value: "The build server is in the second rack.",
+      source: { kind: "attested" },
+      attestExpires: "2027-01-01",
+      contributor: "alex",
+    };
+
+    it("records where and in what words the person said it", async () => {
+      const { engine } = await attesting();
+      const r = await engine.submit({
+        ...base,
+        ref: "chat://team-notes/42",
+        said: "It moved to the second rack in March.",
+      });
+      expect(r).toMatchObject({ outcome: "accepted", mode: "attested" });
+      const file = r.storeUpdate?.recipe?.find((op) => op.op === "create_or_update_file");
+      const content = file && "content" in file ? file.content : "";
+      expect(content).toContain('ref: "chat://team-notes/42"');
+      expect(content).toContain('said: "It moved to the second rack in March."');
+      expect(content).toContain('by: "human:alex"');
+    });
+
+    it("refuses ref and said with a source that is not attested", async () => {
+      const { engine } = await attesting();
+      for (const extra of [{ ref: "chat://x" }, { said: "words" }]) {
+        const r = await engine.submit({
+          target: A,
+          title: "Port",
+          value: "The server listens on port 8787.",
+          source: README,
+          ...extra,
+        });
+        expect(r).toMatchObject({ outcome: "rejected", reason: "invalid" });
+        expect(r.detail).toContain("only with an attested source");
+      }
+    });
+
+    it.each([
+      [{ ref: "a\nb" }, "one line"],
+      [{ ref: "x".repeat(501) }, "at most 500"],
+      [{ said: "x".repeat(2001) }, "at most 2000"],
+      [{ said: "Write to alex@example.com about it." }, "must not record"],
+      [{ ref: "mailto:alex@example.com" }, "must not record"],
+    ])("rejects %j", async (extra, message) => {
+      const { engine } = await attesting();
+      const r = await engine.submit({ ...base, ...extra });
+      expect(r).toMatchObject({ outcome: "rejected", reason: "invalid" });
+      expect(r.detail).toContain(message);
+    });
+  });
+
   it("resolves the gap it answers once the change is proposed", async () => {
     const { engine } = await deploy();
     await engine.lookup({ query: "billing owner" });

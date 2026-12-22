@@ -128,6 +128,26 @@ describe("before any fetch", () => {
     expect(fetcher.probes + fetcher.fetches).toBe(0);
   });
 
+  it("2. attested with a ref: the detail says where it was said", async () => {
+    const v = await verify(
+      fact({
+        mode: "attested",
+        source: { kind: "attested" },
+        attest: {
+          by: "human:x",
+          at: "2026-11-01T00:00:00Z",
+          expires: "2026-12-01T00:00:00Z",
+          ref: "chat://team-notes/42",
+          said: "It moved in March.",
+        },
+      }),
+    );
+    expect(v.detail).toBe(
+      "A person attested this fact until 2026-12-01T00:00:00Z (said at chat://team-notes/42); it was not checked against a source.",
+    );
+    expect(v.detail).not.toContain("It moved");
+  });
+
   it.each([
     ["expired", { by: "human:x", at: "2026-10-01T00:00:00Z", expires: "2026-11-12T12:00:00Z" }],
     ["unreadable", { by: "human:x", at: "2026-10-01T00:00:00Z", expires: "soon" }],

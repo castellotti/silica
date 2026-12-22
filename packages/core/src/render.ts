@@ -35,10 +35,8 @@ export function labelOf(verdict: Verdict, attestExpires?: string): string {
   }
 }
 
-/** A lookup result before rendering, with the attestation expiry of each attested fact. */
-export type RenderInput = Omit<LookupResult, "summary" | "capabilities"> & {
-  attestExpires?: ReadonlyMap<string, string>;
-};
+/** A lookup result before rendering. */
+export type RenderInput = Omit<LookupResult, "summary" | "capabilities">;
 
 /** `1 fact`, `2 facts`. */
 export function plural(n: number, noun: string): string {
@@ -70,7 +68,7 @@ export function renderLookup(input: RenderInput): string {
     const { verdict } = fact;
     lines.push(
       "",
-      `${labelOf(verdict, input.attestExpires?.get(fact.key))} ${oneLine(fact.title)} (${fact.key})${from(fact.key)}`,
+      `${labelOf(verdict, fact.attestExpires)} ${oneLine(fact.title)} (${fact.key})${from(fact.key)}`,
     );
     if (fact.value.trim() === "") lines.push("  (no value in the store)");
     else lines.push(...indent(fact.value));

@@ -294,7 +294,6 @@ export async function lookup(
   );
   const verdicts = facts.map((f) => checked.get(f.key) as Verdict);
 
-  const attestExpires = new Map<string, string>();
   const results: LookupFact[] = [];
   const gaps: LookupGap[] = [];
   // A drifted derived fact is answered with its live value (step 3 of the pipeline) and repaired.
@@ -327,7 +326,10 @@ export async function lookup(
     }
     const out: LookupFact = { key: fact.key, title: fact.title, value, verdict };
     if (storeUpdate) out.storeUpdate = storeUpdate;
-    if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
+    if (fact.attest) {
+      out.attestExpires = fact.attest.expires;
+      if (fact.attest.ref !== undefined) out.attestRef = fact.attest.ref;
+    }
     results.push(out);
   });
   const found = coverageOf(facts, verdicts);
@@ -419,7 +421,7 @@ export async function lookup(
   };
   return {
     ...body,
-    summary: renderLookup({ ...body, attestExpires }),
+    summary: renderLookup(body),
     capabilities: deps.capabilities,
   };
 }

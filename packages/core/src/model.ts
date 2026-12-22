@@ -62,7 +62,19 @@ export interface Attest {
   by: string;
   at: string;
   expires: string;
+  /**
+   * Where the person said it, as the client names it: a URL or an opaque reference, one line. It
+   * is never fetched: it is provenance, not a source.
+   */
+  ref?: string;
+  /** The person's own words, verbatim, when the fact's value is not already them. */
+  said?: string;
 }
+
+/** Longest `Attest.ref`. */
+export const MAX_ATTEST_REF = 500;
+/** Longest `Attest.said`. */
+export const MAX_ATTEST_SAID = 2000;
 
 /** One entry of `x-silica.facts`. */
 export interface FactSpec {
@@ -184,6 +196,10 @@ export interface LookupFact {
   value: string;
   verdict: Verdict;
   storeUpdate?: StoreUpdate;
+  /** For an attested fact: when its attestation expires. */
+  attestExpires?: string;
+  /** For an attested fact: where the person said it, when the attestation records it. */
+  attestRef?: string;
 }
 
 /**

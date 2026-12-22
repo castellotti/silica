@@ -82,6 +82,31 @@ async function replace(path: string, from: string, to: string): Promise<void> {
 }
 
 describe("engine lookups over the fixture store", () => {
+  it("carries an attestation's expiry and reference in lookup and verify output", async () => {
+    const { engine } = await deploy({
+      edit: (store) =>
+        replace(
+          join(store, "services/service-b.md"),
+          'expires: "2027-11-01T10:00:00Z" }',
+          'expires: "2027-11-01T10:00:00Z", ref: "chat://team-notes/42", said: "Keep it a year." }',
+        ),
+    });
+    const b = await engine.lookup({ query: "service-b retention", limit: 2 });
+    const retention = fact(b, "services/service-b#retention");
+    expect(retention).toMatchObject({
+      attestExpires: "2027-11-01T10:00:00Z",
+      attestRef: "chat://team-notes/42",
+    });
+    expect(retention.verdict.detail).toContain("(said at chat://team-notes/42)");
+    expect(b.summary).toContain("(said at chat://team-notes/42)");
+    expect(fact(b, "services/service-b#rate-limit")).not.toHaveProperty("attestExpires");
+    const report = await engine.verify({ facts: ["services/service-b#retention"] });
+    expect(report.facts[0]).toMatchObject({
+      attestExpires: "2027-11-01T10:00:00Z",
+      attestRef: "chat://team-notes/42",
+    });
+  });
+
   it("re-derives, confirms pins and shows attestations", async () => {
     const { engine } = await deploy();
     const a = await engine.lookup({ query: "service-a port", limit: 3 });

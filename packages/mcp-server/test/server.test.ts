@@ -387,6 +387,38 @@ describe("the tools", () => {
     expect(labels.length).toBeGreaterThan(0);
   });
 
+  it("silica_submit passes an attestation's ref and said to the gate", async () => {
+    const { client, engine } = await connect("recipe", { contributor: () => "alex" });
+    const seen: unknown[] = [];
+    const submit = engine.submit.bind(engine);
+    engine.submit = async (request) => {
+      seen.push({ ref: request.ref, said: request.said });
+      return submit(request);
+    };
+    const tools = await client.listTools();
+    const schema = tools.tools.find((t) => t.name === "silica_submit")?.inputSchema;
+    expect(Object.keys(schema?.properties ?? {})).toEqual(expect.arrayContaining(["ref", "said"]));
+    const r = await call(client, "silica_submit", {
+      target: A,
+      title: "Build server",
+      value: "The build server is in the second rack.",
+      source: { kind: "attested" },
+      attestExpires: "2027-01-01",
+      ref: "chat://team-notes/42",
+      said: "It moved in March.",
+    });
+    expect(seen).toEqual([{ ref: "chat://team-notes/42", said: "It moved in March." }]);
+    // The fixture store does not take attested submissions.
+    expect(SubmitOutput.parse(r.data)).toMatchObject({ reason: "attested-not-permitted" });
+    const long = await call(client, "silica_submit", {
+      target: A,
+      value: "x",
+      source: { kind: "attested" },
+      ref: "x".repeat(501),
+    });
+    expect(long.result.isError).toBe(true);
+  });
+
   it("silica_status describes the stores without local paths", async () => {
     const { client, engine, store } = await connect("recipe");
     await call(client, "silica_lookup", { query: "zebra migration patterns" });

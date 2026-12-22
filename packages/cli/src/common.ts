@@ -72,12 +72,16 @@ Commands:
                                   per head commit, publish the report, merge what is fit if asked.
   submit --target <fact-key|concept> (--value <text> | --value-file <file>)
          (--url <url> | --file <path> | --git <repo> --path <p> [--ref <r>]
-          | --attested --expires <YYYY-MM-DD>)
+          | --attested --expires <YYYY-MM-DD> --as <label>
+            [--attest-ref <ref>] [--said <words>])
          [--extract <json>] [--title <t>] [--gap <id>] [--deadline <ms>]
                                   Offer a value and the source it was found in. Silica fetches the
                                   source itself; a value the source supports (exactly, or by its
                                   terms) becomes a fact and is proposed to the store, otherwise it
                                   is rejected with what is missing. Exit code 1 if not accepted.
+                                  --attested records a person's word instead (stores that allow
+                                  it): --as names them (human:<label>), --attest-ref where they
+                                  said it (never fetched), --said their words, stored verbatim.
   mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
                                   Serve the tools silica_lookup, silica_verify, silica_submit and
                                   silica_status to an MCP client on stdin/stdout. Results longer than

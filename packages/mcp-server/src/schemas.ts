@@ -155,6 +155,22 @@ export const SubmitInput = z.object({
     .max(10)
     .optional()
     .describe("For an 'attested' source only: the date (YYYY-MM-DD) the attestation ends."),
+  ref: z
+    .string()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe(
+      "For an 'attested' source only: where the person said it (a URL or a reference the client understands, one line). Never fetched.",
+    ),
+  said: z
+    .string()
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe(
+      "For an 'attested' source only: the person's own words, as given. Stored verbatim in the store and the pull request.",
+    ),
   store,
 });
 
@@ -228,6 +244,8 @@ export const LookupOutput = z.looseObject({
       value: z.string(),
       verdict: Verdict,
       storeUpdate: StoreUpdate.optional(),
+      attestExpires: z.string().optional(),
+      attestRef: z.string().optional(),
     }),
   ),
   gaps: z.array(
@@ -292,6 +310,7 @@ export const VerifyOutput = z.looseObject({
         verdict: Verdict,
         ok: z.boolean(),
         attestExpires: z.string().optional(),
+        attestRef: z.string().optional(),
         retried: z.boolean().optional(),
       }),
     )

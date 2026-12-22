@@ -3,9 +3,12 @@
 // only if the source supports it, and the change goes out through the store's writer like a repair.
 
 import {
+  type Attest,
+  type Attribution,
   assertRecordPrivate,
   type ChangeSet,
   canonicalValue,
+  checkTextPrivacy,
   claimedText,
   conceptIdProblem,
   type Extract,
@@ -24,6 +27,8 @@ import {
   slugOf,
   sourceResource,
   type Verdict,
+  validateAttestRef,
+  validateAttestSaid,
   validateExtract,
   validateSourceRecipe,
   wholeSeconds,
@@ -44,6 +49,10 @@ export interface SubmitRequest {
   extract?: unknown;
   /** For an attested value: when the attestation ends (a date). Needs `attribution: credit`. */
   attestExpires?: string;
+  /** For an attested value: where the person said it (a URL or an opaque reference; never fetched). */
+  ref?: string;
+  /** For an attested value: the person's own words, stored verbatim. */
+  said?: string;
   /** The caller's label, from the transport. */
   contributor?: string;
   deadlineMs?: number;
@@ -132,6 +141,8 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     given = e.value;
   }
   const config = ctx.store.config;
+  const provenance = provenanceOf(request, recipe, config.write.attribution);
+  if (typeof provenance === "string") return invalid(provenance);
   try {
     assertRecordPrivate(
       { value: request.value, source: recipe, target: request.target },
@@ -241,6 +252,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
       by: `human:${request.contributor}`,
       at: wholeSeconds(now),
       expires: `${ends}T00:00:00Z`,
+      ...provenance,
     };
   } else {
     if (!isSourcePermitted(recipe, config.sources.allow, ctx.egress)) {
@@ -380,6 +392,38 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     level: mode === "derived" ? "re-derived" : mode === "pinned" ? "unchanged" : "attested",
     storeUpdate,
   };
+}
+
+/**
+ * The `ref` and `said` of an attested submission, checked, or why they cannot be taken. They are
+ * written into the store and the pull request, so they pass the same privacy check as its text.
+ */
+function provenanceOf(
+  request: SubmitRequest,
+  recipe: SourceRecipe,
+  attribution: Attribution,
+): Pick<Attest, "ref" | "said"> | string {
+  if (request.ref === undefined && request.said === undefined) return {};
+  if (recipe.kind !== "attested") {
+    return "ref and said record where and how a person said something; they go only with an attested source.";
+  }
+  const out: Pick<Attest, "ref" | "said"> = {};
+  if (request.ref !== undefined) {
+    const ref = validateAttestRef(request.ref);
+    if (!ref.ok) return `The ref ${ref.errors[0]?.message ?? "is not valid"}.`;
+    out.ref = ref.value;
+  }
+  if (request.said !== undefined) {
+    const said = validateAttestSaid(request.said);
+    if (!said.ok) return `The said text ${said.errors[0]?.message ?? "is not valid"}.`;
+    out.said = said.value;
+  }
+  for (const text of [out.ref, out.said]) {
+    if (text !== undefined && checkTextPrivacy(text, "pr-body", { attribution }).length > 0) {
+      return "The ref or the said text holds something the store must not record (an address, or a label such as 'email:').";
+    }
+  }
+  return out;
 }
 
 /** The id the source goes under: the one an existing fact already uses for this recipe. */

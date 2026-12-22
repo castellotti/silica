@@ -56,11 +56,14 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
     extract: { type: "string" },
     attested: { type: "boolean" },
     expires: { type: "string" },
+    "attest-ref": { type: "string" },
+    said: { type: "string" },
+    as: { type: "string" },
     deadline: { type: "string" },
   });
   if (helped(values, io)) return EXIT.ok;
   const usage =
-    "Usage: silica submit --target <fact-key|concept> (--value <text> | --value-file <file>) (--url <url> | --file <path> | --git <repo> --path <path> [--ref <ref>] | --attested --expires <date>) [--extract <json>] [--title <text>] [--gap <id>].";
+    "Usage: silica submit --target <fact-key|concept> (--value <text> | --value-file <file>) (--url <url> | --file <path> | --git <repo> --path <path> [--ref <ref>] | --attested --expires <date> --as <label> [--attest-ref <ref>] [--said <words>]) [--extract <json>] [--title <text>] [--gap <id>].";
   let value = typeof values.value === "string" ? values.value : undefined;
   if (typeof values["value-file"] === "string") {
     if (value !== undefined) throw new UsageError("Give --value or --value-file, not both.");
@@ -102,6 +105,9 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
       ...(typeof values.title === "string" ? { title: values.title } : {}),
       ...(typeof values.extract === "string" ? { extract: json(values.extract, "--extract") } : {}),
       ...(typeof values.expires === "string" ? { attestExpires: values.expires } : {}),
+      ...(typeof values["attest-ref"] === "string" ? { ref: values["attest-ref"] } : {}),
+      ...(typeof values.said === "string" ? { said: values.said } : {}),
+      ...(typeof values.as === "string" ? { contributor: values.as } : {}),
       ...(typeof values.deadline === "string"
         ? { deadlineMs: positiveInt(values.deadline, "--deadline") }
         : {}),

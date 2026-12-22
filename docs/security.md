@@ -47,6 +47,15 @@ commit messages carry one. With `credit`, the caller's label (a static token's l
 identity provider's `sub`, reduced to letters, digits, `.`, `_` and `-`) is credited. Logs never
 carry a contributor.
 
+An attested fact records its person as `human:<label>`, where the label is the caller's label
+(from the transport, or `--as` on the command line), never an address. An attestation is only
+accepted under `credit`. Its optional `ref` (where it was said) and `said` (the person's words) are
+written into the concept and quoted in the pull request **as given**: whatever a person said is
+stored verbatim and becomes part of the store's history. Silica refuses a `ref` or `said` that holds
+an e-mail or IP address, or a label such as `email:`, as it does for its own pull request text,
+but it cannot tell what else is private: a client should show the person exactly what will be
+recorded before it submits.
+
 ## Credentials
 
 Silica holds credentials only as the _names_ of environment variables in configuration

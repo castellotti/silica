@@ -241,6 +241,8 @@ export interface CheckedFact {
   ok: boolean;
   /** For an attested fact: when its attestation expires. */
   attestExpires?: string;
+  /** For an attested fact: where the person said it, when the attestation records it. */
+  attestRef?: string;
   /**
    * The source could not be reached the first time, so the fact was checked once more after a
    * short wait; `verdict` and `ok` are those of the second attempt.
@@ -1085,7 +1087,10 @@ export class Engine {
     const check = async (fact: Fact, deadline: { expiresAt: number }): Promise<CheckedFact> => {
       const verdict = await verifyFact(fact, deps, deadline);
       const out: CheckedFact = { key: fact.key, title: fact.title, verdict, ok: isSound(verdict) };
-      if (fact.attest) out.attestExpires = fact.attest.expires;
+      if (fact.attest) {
+        out.attestExpires = fact.attest.expires;
+        if (fact.attest.ref !== undefined) out.attestRef = fact.attest.ref;
+      }
       return out;
     };
     const attempts = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {

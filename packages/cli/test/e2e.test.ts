@@ -264,6 +264,42 @@ describe("the bundled CLI", () => {
     expect((await silica(["submit", "--target", "x"])).code).toBe(2);
   });
 
+  it("submits a person's word with --attested, naming them with --as", async () => {
+    const config = join(store, ".silica/config.yaml");
+    await replace(config, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+    await replace(config, "attribution: none", "attribution: credit");
+    await replace(config, "mode: disabled", "mode: recipe");
+    const expires = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const args = [
+      "submit",
+      "--target",
+      "services/service-a",
+      "--title",
+      "Build server",
+      "--value",
+      "The build server is in the second rack.",
+      "--attested",
+      "--expires",
+      expires,
+      "--attest-ref",
+      "chat://team-notes/42",
+      "--said",
+      "It moved in March.",
+      "--json",
+    ];
+    const anonymous = await silica(args);
+    expect(anonymous.code).toBe(1);
+    expect(JSON.parse(anonymous.out)).toMatchObject({ reason: "attested-not-permitted" });
+    const named = await silica([...args, "--as", "alex"]);
+    expect(named.code).toBe(0);
+    const result = JSON.parse(named.out);
+    expect(result).toMatchObject({ outcome: "accepted", mode: "attested" });
+    const file = JSON.stringify(result.storeUpdate.recipe);
+    expect(file).toContain("human:alex");
+    expect(file).toContain("chat://team-notes/42");
+    expect(file).toContain("It moved in March.");
+  });
+
   it("serves the tools over stdio to an MCP client, and exits when the client leaves", async () => {
     expect((await silica(["mcp"])).code).toBe(2);
     const transport = new StdioClientTransport({

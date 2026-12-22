@@ -14,7 +14,14 @@ import type {
   Verdict,
   XSilica,
 } from "../model.ts";
-import { FACT_MODES, LEVELS, PROBLEMS, VERIFIED_LEVELS } from "../model.ts";
+import {
+  FACT_MODES,
+  LEVELS,
+  MAX_ATTEST_REF,
+  MAX_ATTEST_SAID,
+  PROBLEMS,
+  VERIFIED_LEVELS,
+} from "../model.ts";
 import {
   bool,
   branchName,
@@ -331,15 +338,40 @@ export function checkPin(ctx: Ctx, v: unknown, path: string): Pin | undefined {
 export function checkAttest(ctx: Ctx, v: unknown, path: string): Attest | undefined {
   const o = obj(ctx, v, path);
   if (!o) return undefined;
-  knownKeys(ctx, o, path, ["by", "at", "expires"]);
+  knownKeys(ctx, o, path, ["by", "at", "expires", "ref", "said"]);
   const by = req(ctx, o, "by", path, matching(/^human:\S+$/, "human:<id>"));
   const at = req(ctx, o, "at", path, datetime);
   const expires = req(ctx, o, "expires", path, datetime);
-  if (by === undefined || at === undefined || expires === undefined) return undefined;
+  const ref = opt(ctx, o, "ref", path, attestRef);
+  const said = opt(ctx, o, "said", path, attestSaid);
+  if (by === undefined || at === undefined || expires === undefined || !ref.ok || !said.ok) {
+    return undefined;
+  }
   if (Date.parse(expires) <= Date.parse(at)) {
     return ctx.error(join(path, "expires"), "must be later than 'at'");
   }
-  return { by, at, expires };
+  const out: Attest = { by, at, expires };
+  if (ref.value !== undefined) out.ref = ref.value;
+  if (said.value !== undefined) out.said = said.value;
+  return out;
+}
+
+/** Where an attestation was made: one line, never fetched. */
+function attestRef(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = str(ctx, v, path, { maxLength: MAX_ATTEST_REF });
+  if (s === undefined) return undefined;
+  if (hasControlChar(s, true)) return ctx.error(path, "must be one line");
+  return s;
+}
+
+/** A person's own words: any text but control characters other than line breaks and tabs. */
+function attestSaid(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const s = str(ctx, v, path, { maxLength: MAX_ATTEST_SAID });
+  if (s === undefined) return undefined;
+  if (hasControlChar(s.replace(/[\t\r\n]/g, " "), true)) {
+    return ctx.error(path, "must not hold control characters");
+  }
+  return s;
 }
 
 export function checkFactSpec(ctx: Ctx, v: unknown, path: string): FactSpec | undefined {
@@ -642,6 +674,14 @@ export function validateSourceRecipe(value: unknown, path = "source"): Validatio
 
 export function validateExtract(value: unknown, path = "extract"): Validation<Extract> {
   return run(value, path, checkExtract);
+}
+
+export function validateAttestRef(value: unknown, path = "ref"): Validation<string> {
+  return run(value, path, attestRef);
+}
+
+export function validateAttestSaid(value: unknown, path = "said"): Validation<string> {
+  return run(value, path, attestSaid);
 }
 
 export function validateLocus(value: unknown, path = "at"): Validation<Locus> {

@@ -133,7 +133,8 @@ How to show what Silica said:
   against the source on this call (or come from the verification cache, which the verdict says);
   `terms-present` and `unverified` are not verified: the check found the source changed or could not
   confirm the value, or no check could run (the verdict's `problem` says which); `attested` means
-  someone vouched for it until a date, and it was never checked against a source. Never present an attested fact as verified.
+  someone vouched for it until a date, and it was never checked against a source. Never present an
+  attested fact as verified.
 - When `coverage` is `not-covered`, say that the store does not cover the question, and follow the
   `research` directive if one is given, rather than answering from the model alone without saying
   so.
@@ -142,10 +143,10 @@ How to show what Silica said:
 
 A person's correction or addition ("treat X as Y", "Z was retired in March") becomes an
 **attested** submission: `silica_submit` with the source `{ kind: "attested" }`, the value in the
-person's words as the client confirmed them, `attestExpires`, the date until which the attestation
-holds, and a `target`: the fact key it corrects, or an existing concept it adds a fact to (or the
+person's words as the client confirmed them, `attestExpires` (the date until which the attestation
+holds), and a `target`: the fact key it corrects, or an existing concept it adds a fact to (or the
 `gapId` of a gap that names one). A submission cannot create a new concept. It goes through the
-same gate as any other submission and is proposed by the store's writer like any change.
+same submit gate as any other submission and is proposed by the store's writer like any change.
 
 A store takes it only when it allows it (`sources.allowAttestedSubmissions`) and credits
 contributors (`write.attribution: credit`), and only from a caller the transport labels (a static
@@ -155,9 +156,8 @@ with one shared token, every attestation is credited to that token. Once the cha
 (merged, or applied by the client under `recipe`), a lookup shows the fact as `attested` until the
 date passes, and as unverified (`expired`) after it.
 
-A client whose store is **regenerated from its own records** (the store is a rendering of the
-client's data, rebuilt from it) must keep what people taught in those records, and render it into
-the store as attested facts, or the next rebuild loses it. With `write.mode: recipe` Silica does
+A client that **rebuilds its store from its own records** must keep what people taught in those
+records, and render it into the store as attested facts, or the next rebuild loses it. With `write.mode: recipe` Silica does
 not change the store itself: it returns the change it would make, and the client can persist it in
 its own records and render it from there.
 

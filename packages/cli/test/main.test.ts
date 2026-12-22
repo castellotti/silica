@@ -221,6 +221,41 @@ describe("lookup", () => {
     ]);
   });
 
+  it("adds a search with each --also, answered in one call, each fact naming its search", async () => {
+    const out = await run([
+      "lookup",
+      "service-a",
+      "port",
+      "--also",
+      "service-b rate limit",
+      "--limit",
+      "4",
+    ]);
+    expect(out.code).toBe(EXIT.ok);
+    expect(out.out).toContain('(services/service-a#port) [search: "service-a port"]');
+    expect(out.out).toContain('[search: "service-b rate limit"]');
+    const json = JSON.parse(
+      (await run(["lookup", "service-a port", "--also", "service-b rate limit", "--json"])).out,
+    );
+    expect(json.queries.map((q: { query: string }) => q.query)).toEqual([
+      "service-a port",
+      "service-b rate limit",
+    ]);
+    // Without --also the words are one search, as before.
+    expect(JSON.parse((await run(["lookup", "service-a", "port", "--json"])).out).queries).toBe(
+      undefined,
+    );
+    const many = [
+      "lookup",
+      "a",
+      ...Array.from({ length: 8 }, (_, i) => ["--also", `q${i}`]).flat(),
+    ];
+    expect((await run(many)).err).toContain("silica: lookup takes at most 8 searches in all.\n");
+    expect((await run(["lookup", "a", "--also", " "])).err).toContain(
+      "silica: --also needs a query.\n",
+    );
+  });
+
   it("names an unknown store", async () => {
     const result = await run(["lookup", "x", "--store", "other"]);
     expect([result.code, result.err]).toEqual([EXIT.error, "silica: Unknown store: other.\n"]);

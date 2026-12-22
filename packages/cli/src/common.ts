@@ -37,9 +37,12 @@ Commands:
   check-store [<dir>]             Check a store against the OKF and Silica rules.
   lookup <query> [--limit <n>]    Search the store(s) and check each fact found. With several
          [--within <prefix>]...   stores and no default, every available store is searched.
+         [--also <query>]...
                                   --within (repeatable) confines it to concepts under a path
-                                  prefix, e.g. --within turns/abc/. Put -- before a query word
-                                  that starts with -.
+                                  prefix, e.g. --within turns/abc/. --also <query>
+                                  (repeatable) adds a search answered in the same call; each
+                                  fact then says which search found it. Put -- before a query
+                                  word that starts with -.
   verify <fact-key>... | --all    Check facts against their sources now. Exit code 1 if any
          [--deadline <ms>]        fact is not verified or validly attested.
   pin <fact-key>... | --all       Compute the pin of facts from their sources and report it with

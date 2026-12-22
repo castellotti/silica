@@ -98,6 +98,69 @@ with the allowlist, size limits and address checks the service relies on. The
 [benchmark code](../bench/run.ts) is a complete small example that scores the verifier with an
 in-memory fetcher.
 
+## Clients that hold a conversation
+
+An application may put a conversation in front of Silica: a person asks, the application plans
+searches, looks them up, writes an answer with its own model, and the person replies, corrects or
+adds something. Silica stays out of the conversation. It calls no model, so everything that needs
+one belongs to the client:
+
+- the history of the conversation, and which model answers;
+- planning searches from a question (other phrasings, the key terms, the parts of the store to look
+  in);
+- writing the answer from the facts Silica returns;
+- deciding what a person meant, and asking them to confirm it before anything is stored.
+
+What to ask Silica for:
+
+- **One lookup per question.** Give every search a question needs as `queries` in one
+  `silica_lookup` call, rather than one call per search: they share one read of the store and one
+  deadline, and each fact comes back once, labelled with the search that found it (see "Several
+  searches in one call" in [mcp.md](mcp.md)). Add `within` to keep the lookup inside the parts of the
+  store the conversation is about.
+- **Re-check, do not search again, on a follow-up.** Facts carried from an earlier turn into a
+  follow-up can be re-checked against their sources with `silica_verify { keys, store }`, using the
+  keys and store labels the lookup gave (one call per store). A new search is for a new question.
+- **The same facts for every answer.** To answer again with another model, or to compare models,
+  hand each the same checked facts from the one lookup instead of looking up again, so the answers
+  differ only in how they were written.
+
+How to show what Silica said:
+
+- Cite each fact by its key (`concept#fact`, with its store when there are several), so a reader or
+  a later turn can find and re-check it.
+- Show each fact's level, not a single "verified" mark. `re-derived` and `unchanged` were checked
+  against the source on this call (or come from the verification cache, which the verdict says);
+  `terms-present` and `unverified` are not verified: the check found the source changed or could not
+  confirm the value, or no check could run (the verdict's `problem` says which); `attested` means
+  someone vouched for it until a date, and it was never checked against a source. Never present an
+  attested fact as verified.
+- When `coverage` is `not-covered`, say that the store does not cover the question, and follow the
+  `research` directive if one is given, rather than answering from the model alone without saying
+  so.
+
+### Teaching
+
+A person's correction or addition ("treat X as Y", "Z was retired in March") becomes an
+**attested** submission: `silica_submit` with the source `{ kind: "attested" }`, the value in the
+person's words as the client confirmed them, `attestExpires` (the date until which the attestation
+holds), and a `target`: the fact key it corrects, or an existing concept it adds a fact to (or the
+`gapId` of a gap that names one). A submission cannot create a new concept. It goes through the
+same submit gate as any other submission and is proposed by the store's writer like any change.
+
+A store takes it only when it allows it (`sources.allowAttestedSubmissions`) and credits
+contributors (`write.attribution: credit`), and only from a caller the transport labels (a static
+token's label or the OAuth subject on the network service): the attestation is recorded under that
+label, as `human:<label>`. To credit each person, have each call with their own token or identity;
+with one shared token, every attestation is credited to that token. Once the change is in the store
+(merged, or applied by the client under `recipe`), a lookup shows the fact as `attested` until the
+date passes, and as unverified (`expired`) after it.
+
+A client that **rebuilds its store from its own records** must keep what people taught in those
+records, and render it into the store as attested facts, or the next rebuild loses it. With `write.mode: recipe` Silica does
+not change the store itself: it returns the change it would make, and the client can persist it in
+its own records and render it from there.
+
 ## What to keep in mind
 
 - Silica never returns a fact as verified unless a check ran on that call; a cached verdict is

@@ -2,6 +2,7 @@ import {
   type Fact,
   type FactHit,
   type FactKey,
+  type Fetcher,
   gapId,
   gapTerms,
   type LookupDeps,
@@ -10,6 +11,7 @@ import {
   labelOf,
   lookup,
   MAX_LOOKUP_LIMIT,
+  MAX_LOOKUP_QUERIES,
   MAX_WITHIN,
   pickStore,
   RESEARCH_DIRECTIVE,
@@ -61,16 +63,20 @@ class FakeStore implements StoreAdapter {
   readonly id = "main";
   facts = new Map<string, Fact>();
   hits: FactKey[] = [];
+  /** Hits of particular queries; any other query gets `hits`. */
+  hitsFor = new Map<string, FactKey[]>();
   searches: Array<{ query: string; limit: number; filter?: SearchFilter }> = [];
+  reads: FactKey[] = [];
   async search(query: string, limit: number, filter?: SearchFilter): Promise<FactHit[]> {
     this.searches.push({ query, limit, ...(filter ? { filter } : {}) });
     const inScope = filter?.within ? withinMatcher(filter.within) : () => true;
-    return this.hits
+    return (this.hitsFor.get(query) ?? this.hits)
       .filter((key) => inScope(this.facts.get(key)?.concept ?? ""))
       .slice(0, limit)
       .map((key, i) => ({ key, score: 10 - i }));
   }
   async getFact(key: FactKey): Promise<Fact | undefined> {
+    this.reads.push(key);
     return this.facts.get(key);
   }
   async *listFacts(): AsyncIterable<Fact> {
@@ -690,6 +696,229 @@ describe("lookup within", () => {
     await expect(lookup({ query: "x", within: ["a/../b"] }, deps, deadline())).rejects.toThrow(
       /'\.\.' segment/,
     );
+    expect(store.searches).toEqual([]);
+  });
+});
+
+describe("lookup with several searches", () => {
+  const hole = (id: string) =>
+    fact(id, { state: "placeholder", value: undefined, source: undefined, mode: undefined });
+  /** Serves `facts`, with the hits of each query given by fact id. */
+  function serveBy(facts: Fact[], byQuery: Record<string, string[]>) {
+    for (const f of facts) store.facts.set(f.key, f);
+    store.hits = [];
+    for (const [query, ids] of Object.entries(byQuery)) {
+      store.hitsFor.set(
+        query,
+        ids.map((id) => `service-a#${id}` as FactKey),
+      );
+    }
+  }
+  /** What research finds for the owner placeholder. */
+  const ownerResearched: LookupFact = {
+    key: "service-a#owner" as FactKey,
+    title: "Service A",
+    value: "team-a",
+    verdict: {
+      level: "unchanged",
+      verified: true,
+      checkedAt: "2026-11-12T12:00:00.000Z",
+      cached: false,
+      detail: "checked",
+    },
+  };
+  /** A fresh state and fetcher, so two lookups can be compared from the same start. */
+  function fresh(): LookupDeps {
+    state = new MemoryState();
+    http = new FakeFetcher("http", "8080");
+    return { ...deps, state, store: { ...deps.store, fetchers: { http } } };
+  }
+
+  it("answers one search in 'queries' exactly as the same 'query'", async () => {
+    const scenarios: Array<() => void> = [
+      () => serve(fact("port"), fact("host", { value: "nowhere" })),
+      () => serve(hole("owner"), fact("a"), fact("b")),
+      () => serve(),
+    ];
+    for (const setUp of scenarios) {
+      setUp();
+      const one = await lookup({ query: "service a port", limit: 2 }, fresh(), deadline());
+      const stateOne = { gaps: [...state.gaps.values()], counts: state.counts };
+      const many = await lookup({ queries: ["service a port"], limit: 2 }, fresh(), deadline());
+      const stateMany = { gaps: [...state.gaps.values()], counts: state.counts };
+      expect(JSON.stringify(many)).toBe(JSON.stringify(one));
+      expect(stateMany).toEqual(stateOne);
+      expect(many.queries).toBeUndefined();
+    }
+  });
+
+  it("merges round-robin by rank, the first occurrence of a fact winning, cut at the limit", async () => {
+    serveBy([fact("a"), fact("b"), fact("c"), fact("d"), fact("e")], {
+      first: ["a", "b", "c"],
+      second: ["d", "a", "e"],
+    });
+    const result = await lookup({ queries: ["first", "second"], limit: 4 }, deps, deadline());
+    expect(result.facts.map((f) => f.key)).toEqual([
+      "service-a#a",
+      "service-a#d",
+      "service-a#b",
+      "service-a#c",
+    ]);
+    expect(result.queries).toEqual([
+      { query: "first", keys: ["service-a#a", "service-a#b", "service-a#c"] },
+      { query: "second", keys: ["service-a#d"] },
+    ]);
+    // Each search once; each fact read and checked once, the one the merge cut (e) included.
+    expect(store.searches.map((s) => s.query)).toEqual(["first", "second"]);
+    expect(new Set(store.reads).size).toBe(store.reads.length);
+    expect(http.fetches).toBe(5);
+    expect(state.counts).toHaveLength(1);
+    expect(state.counts[0]?.delta.deployment?.lookups).toBe(1);
+  });
+
+  it("defaults the cut to the usual limit, and keeps a duplicate once", async () => {
+    serveBy([fact("a"), fact("b")], { one: ["a", "b"], two: ["b", "a"] });
+    const result = await lookup({ queries: ["one", "two"] }, deps, deadline());
+    expect(result.facts.map((f) => f.key)).toEqual(["service-a#a", "service-a#b"]);
+    expect(result.queries).toEqual([
+      { query: "one", keys: ["service-a#a"] },
+      { query: "two", keys: ["service-a#b"] },
+    ]);
+  });
+
+  it("records a gap per search that found nothing, under its own terms", async () => {
+    serveBy([fact("port")], { "service a port": ["port"], "rollback steps": [], "on call": [] });
+    const result = await lookup(
+      { queries: ["service a port", "rollback steps", "on call"] },
+      deps,
+      deadline(),
+    );
+    expect(result.coverage).toBe("covered");
+    expect(result.facts.map((f) => f.key)).toEqual(["service-a#port"]);
+    const recorded = [...state.gaps.values()].map((g) => g.terms);
+    expect(recorded).toEqual([gapTerms("rollback steps"), gapTerms("on call")]);
+    const rollback = gapId("main", gapTerms("rollback steps"));
+    expect(result.queries).toEqual([
+      { query: "service a port", keys: ["service-a#port"] },
+      { query: "rollback steps", keys: [], gapId: rollback },
+      { query: "on call", keys: [], gapId: gapId("main", gapTerms("on call")) },
+    ]);
+    // The directive is about the first search with a gap, and says which one.
+    expect(result.research).toEqual({
+      needed: true,
+      gapId: rollback,
+      directive: RESEARCH_DIRECTIVE,
+      submitTool: "silica_submit",
+      query: "rollback steps",
+    });
+    expect(result.summary).toContain(
+      `Research needed (${rollback}) for the search "rollback steps": ${RESEARCH_DIRECTIVE}`,
+    );
+    expect(result.summary).toContain('(service-a#port) [search: "service a port"]');
+  });
+
+  it("records the gap of a search whose picks the merge cut, as that search alone would", async () => {
+    serveBy([hole("x"), hole("y")], { alpha: ["x"], beta: ["y"] });
+    const alone = await lookup({ query: "beta", limit: 1 }, fresh(), deadline());
+    const aloneGaps = [...state.gaps.values()];
+    expect(alone.gaps.map((g) => g.key)).toEqual(["service-a#y"]);
+    const both = await lookup({ queries: ["alpha", "beta"], limit: 1 }, fresh(), deadline());
+    expect(both.gaps.map((g) => g.key)).toEqual(["service-a#x"]);
+    expect([...state.gaps.values()]).toEqual([
+      expect.objectContaining({ terms: ["alpha"], key: "service-a#x" }),
+      ...aloneGaps,
+    ]);
+    expect(both.queries?.[1]).toEqual({
+      query: "beta",
+      keys: [],
+      gapId: gapId("main", gapTerms("beta")),
+    });
+  });
+
+  it("gives no directive for a gap research settled, whichever search shares its terms", async () => {
+    serveBy([hole("owner")], { "the owner": ["owner"], "owner?": ["owner"] });
+    const research = async (): Promise<LookupFact[]> => [ownerResearched];
+    const result = await lookup(
+      { queries: ["the owner", "owner?"] },
+      { ...deps, research },
+      deadline(),
+    );
+    expect(result.research).toBeUndefined();
+    expect(state.counts[0]?.delta.deployment?.researchNeeded).toBe(0);
+  });
+
+  it("records searches with the same terms as one gap", async () => {
+    serveBy([], { "the rollback": [], "rollback?": [] });
+    await lookup({ queries: ["the rollback", "rollback?"] }, deps, deadline());
+    expect([...state.gaps.values()]).toMatchObject([{ terms: ["rollback"], count: 1 }]);
+  });
+
+  it("researches inline once, for the first search with a gap", async () => {
+    serveBy([hole("owner"), hole("pager"), fact("port")], {
+      owner: ["owner"],
+      pager: ["pager"],
+      port: ["port"],
+    });
+    const asked: string[] = [];
+    const research = async (gap: { key?: string }): Promise<LookupFact[]> => {
+      asked.push(gap.key ?? "");
+      return [ownerResearched];
+    };
+    const result = await lookup(
+      { queries: ["port", "owner", "pager"] },
+      { ...deps, research },
+      deadline(),
+    );
+    expect(asked).toEqual(["service-a#owner"]);
+    expect(result.facts.map((f) => f.key)).toEqual(["service-a#port", "service-a#owner"]);
+    // The researched search is settled; the directive is about the next one.
+    expect(result.research).toMatchObject({
+      gapId: gapId("main", gapTerms("pager")),
+      query: "pager",
+    });
+    expect(state.gaps.size).toBe(2);
+  });
+
+  it("applies 'within' to every search", async () => {
+    serveBy([fact("a")], { one: ["a"], two: ["a"] });
+    await lookup({ queries: ["one", "two"], within: ["service-a"] }, deps, deadline());
+    expect(store.searches.map((s) => s.filter)).toEqual([
+      { within: ["service-a"] },
+      { within: ["service-a"] },
+    ]);
+  });
+
+  it("checks every fact of every search under the one deadline of the call", async () => {
+    serveBy([fact("a"), fact("b", { source: { kind: "http", url: `${URL_A}/b` } })], {
+      one: ["a"],
+      two: ["b"],
+    });
+    const seen: number[] = [];
+    const watched: Fetcher = {
+      kind: "http",
+      probe: () => http.probe(),
+      fetch: (_src, ctx) => {
+        seen.push(ctx.deadline.expiresAt);
+        return http.fetch();
+      },
+    };
+    const end = deadline();
+    const store = { ...deps.store, fetchers: { http: watched } };
+    await lookup({ queries: ["one", "two"] }, { ...deps, store }, end);
+    expect(seen).toEqual([end.expiresAt, end.expiresAt]);
+  });
+
+  it("refuses both or neither of 'query' and 'queries', too many, or an empty one", async () => {
+    const bad = [
+      { query: "a", queries: ["b"] },
+      {},
+      { queries: [] },
+      { queries: Array.from({ length: MAX_LOOKUP_QUERIES + 1 }, (_, i) => `q${i}`) },
+      { queries: ["a", " "] },
+    ];
+    for (const request of bad) {
+      await expect(lookup(request as never, deps, deadline())).rejects.toThrow(LookupError);
+    }
     expect(store.searches).toEqual([]);
   });
 });

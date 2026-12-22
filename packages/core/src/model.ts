@@ -225,10 +225,30 @@ export interface LookupResult {
   coverage: Coverage;
   /** Listed stores that match the query, when no available store had a fact for it. */
   listed?: ListedHint[];
-  research?: { needed: true; gapId: string; directive: string; submitTool: "silica_submit" };
+  research?: {
+    needed: true;
+    gapId: string;
+    directive: string;
+    submitTool: "silica_submit";
+    /** The search whose gap this is, when the lookup ran several. */
+    query?: string;
+  };
+  /**
+   * Each search of a lookup that ran several, in the order given: the keys of the facts and gaps
+   * it brought (a fact two searches found counts for the one that brought it first in the
+   * merge), and the gap it recorded, if it found nothing usable. Absent for one search.
+   */
+  queries?: LookupSearchSummary[];
   /** Plain-text rendering of everything above. */
   summary: string;
   capabilities: { llm: boolean; write: string };
+}
+
+/** One search of a lookup that ran several (see {@link LookupResult.queries}). */
+export interface LookupSearchSummary {
+  query: string;
+  keys: string[];
+  gapId?: string;
 }
 
 /** A proposed change to one fact, computed in code and turned into file edits by the store. */

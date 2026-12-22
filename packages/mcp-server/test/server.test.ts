@@ -6,6 +6,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createSilicaServer,
+  fitLookup,
   LookupOutput,
   type SilicaServerOptions,
   StatusOutput,
@@ -155,6 +156,59 @@ describe("the tools", () => {
       (await call(client, "silica_lookup", { query: "service-a port", store: "second" })).data,
     );
     expect(one.stores.map((s) => s.id)).toEqual(["second"]);
+  });
+
+  it("silica_lookup takes 'queries' (its input schema shows it) and answers them in one call", async () => {
+    const { client } = await connect();
+    const lookup = (await client.listTools()).tools.find((t) => t.name === "silica_lookup");
+    expect(lookup?.inputSchema.properties?.queries).toMatchObject({
+      type: "array",
+      minItems: 1,
+      maxItems: 8,
+      items: { type: "string", minLength: 1, maxLength: 1000 },
+    });
+    const { data, result } = await call(client, "silica_lookup", {
+      queries: ["service-a port", "service-b rate limit", "zebra migration patterns"],
+      limit: 4,
+    });
+    expect(result.isError).toBeFalsy();
+    const parsed = LookupOutput.parse(data);
+    const keys = parsed.facts.map((f) => f.key);
+    expect(keys).toContain(`${A}#port`);
+    expect(keys).toContain("services/service-b#rate-limit");
+    expect(parsed.queries?.map((q) => [q.store, q.query])).toEqual([
+      ["main", "service-a port"],
+      ["main", "service-b rate limit"],
+      ["main", "zebra migration patterns"],
+    ]);
+    // Each search has the gap it has when asked alone.
+    for (const q of parsed.queries ?? []) {
+      const alone = LookupOutput.parse(
+        (await call(client, "silica_lookup", { query: q.query, limit: 4 })).data,
+      );
+      expect(q.gapId).toBe(alone.research?.[0]?.gapId);
+    }
+    const zebra = parsed.queries?.find((q) => q.query === "zebra migration patterns");
+    expect(zebra).toMatchObject({ keys: [], gapId: expect.any(String) });
+    expect(parsed.research?.[0]?.query).toBeDefined();
+  });
+
+  it("silica_lookup answers one search in 'queries' as it answers 'query'", async () => {
+    const { client } = await connect();
+    const one = (await call(client, "silica_lookup", { query: "service-a port" })).data;
+    const many = (await call(client, "silica_lookup", { queries: ["service-a port"] })).data;
+    expect(many).toEqual(one);
+  });
+
+  it("silica_lookup refuses both or neither of 'query' and 'queries'", async () => {
+    const { client } = await connect();
+    for (const args of [{ query: "a", queries: ["b"] }, {}]) {
+      const result = await client.callTool({ name: "silica_lookup", arguments: args });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("Give exactly one of 'query' or 'queries'.");
+    }
+    const empty = await client.callTool({ name: "silica_lookup", arguments: { queries: [] } });
+    expect(empty.isError).toBe(true);
   });
 
   it("silica_lookup takes 'within' (its input schema shows it) and confines the lookup to it", async () => {
@@ -383,6 +437,63 @@ describe("result size", () => {
   it("refuses a limit too small to hold its own notes", async () => {
     const { engine } = await connect();
     await expect(createSilicaServer(engine, { maxOutput: 100 })).rejects.toThrow(RangeError);
+  });
+
+  describe("fitLookup", () => {
+    const verdict = {
+      level: "re-derived",
+      verified: true,
+      checkedAt: "x",
+      cached: false,
+      detail: "d",
+    };
+    const answer = (facts: number, queries: Array<{ query: string; keys: string[] }>) => ({
+      coverage: "covered" as const,
+      summary: "s",
+      stores: [{ id: "main", revision: "r", coverage: "covered" as const, facts }],
+      facts: Array.from({ length: facts }, (_, i) => ({
+        store: "main",
+        key: `c#f${i}`,
+        title: "t",
+        value: "v".repeat(300),
+        verdict,
+      })),
+      gaps: [],
+      queries: queries.map((q) => ({ store: "main", ...q })),
+      capabilities: { llm: false, write: "disabled" },
+    });
+
+    it("keeps each search's keys to the facts the cut answer still holds", () => {
+      const keys = (from: number) => Array.from({ length: 5 }, (_, i) => `c#f${from + i}`);
+      const output = answer(10, [
+        { query: "a", keys: keys(0) },
+        { query: "b", keys: keys(5) },
+      ]) as never;
+      const fitted = fitLookup(output, 2_000);
+      expect(fitted.text.length).toBeLessThanOrEqual(2_000);
+      const held = new Set<string>(fitted.output.facts.map((f) => f.key));
+      expect(held.size).toBeLessThan(10);
+      for (const q of fitted.output.queries ?? []) {
+        expect(q.keys.every((k) => held.has(k))).toBe(true);
+      }
+      expect(JSON.parse(fitted.text)).toEqual(fitted.output);
+    });
+
+    it("cuts long searches like any list, so the answer fits", () => {
+      const output = answer(
+        0,
+        Array.from({ length: 8 }, (_, i) => ({ query: `${i}`.repeat(1_000), keys: [] })),
+      ) as never;
+      const fitted = fitLookup(output, 2_000);
+      expect(fitted.text.length).toBeLessThanOrEqual(2_000);
+      const { truncated } = fitted.output as { truncated?: { omitted: Record<string, number> } };
+      expect(truncated?.omitted.queries).toBeGreaterThan(0);
+    });
+
+    it("leaves an answer that fits as it is", () => {
+      const output = answer(1, [{ query: "a", keys: ["c#f0"] }]) as never;
+      expect(fitLookup(output, 32_000).output).toBe(output);
+    });
   });
 
   it("fit drops list entries from the end, then cuts the summary, and always fits", () => {

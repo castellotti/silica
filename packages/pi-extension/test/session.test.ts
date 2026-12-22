@@ -28,6 +28,20 @@ describe("the extension in a Pi session", () => {
     expect(h.session.getLastAssistantText()).toBe("Done.");
   });
 
+  it("answers several searches in one silica_lookup", async () => {
+    const h = await start([
+      ["silica_lookup", { queries: ["service-a port", "service-b rate limit"], limit: 4 }],
+    ]);
+    await h.session.prompt("What port does service-a use, and service-b's rate limit?");
+    const [lookup] = h.results();
+    expect(lookup).toMatchObject({ tool: "silica_lookup", isError: false });
+    const data = JSON.parse(lookup?.text ?? "{}");
+    expect(data.queries.map((q: { query: string }) => q.query)).toEqual([
+      "service-a port",
+      "service-b rate limit",
+    ]);
+  });
+
   it("confines silica_lookup to 'within'", async () => {
     const h = await start([
       ["silica_lookup", { query: "service port", limit: 20, within: ["services/service-a/"] }],

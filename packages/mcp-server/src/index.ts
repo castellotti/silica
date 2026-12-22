@@ -39,7 +39,9 @@ export {
 export {
   createSilicaServer,
   DEADLINE_GRACE_MS,
+  fitLookup,
   lookupOutput,
+  lookupSearch,
   SERVER_VERSION,
   type SilicaServerOptions,
   verifyKeys,

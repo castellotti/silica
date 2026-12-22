@@ -5,8 +5,10 @@
 import {
   DEFAULT_MAX_OUTPUT,
   fit,
+  fitLookup,
   LookupInput,
   lookupOutput,
+  lookupSearch,
   oneLine,
   StatusInput,
   SubmitInput,
@@ -51,9 +53,12 @@ function fail(error: unknown): never {
   );
 }
 
-function answer<T extends object>(output: T, max: number, lists: readonly string[]) {
-  const fitted = fit(output, { max, lists });
+function reply<T>(fitted: { output: T; text: string }) {
   return { content: [{ type: "text" as const, text: fitted.text }], details: fitted.output };
+}
+
+function answer<T extends object>(output: T, max: number, lists: readonly string[]) {
+  return reply(fit(output, { max, lists }));
 }
 
 /** Gives up waiting when the person aborts; what the engine was doing finishes on its own. */
@@ -103,7 +108,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
         const result = await abortable(
           engine.lookupAny(
             {
-              query: args.query,
+              ...lookupSearch(args),
               ...storeOf(settings, args.store),
               ...(args.limit !== undefined ? { limit: args.limit } : {}),
               ...(args.within !== undefined ? { within: args.within } : {}),
@@ -112,14 +117,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
           ),
           signal,
         );
-        return answer(lookupOutput(result), max, [
-          "facts",
-          "gaps",
-          "listed",
-          "skipped",
-          "research",
-          "stores",
-        ]);
+        return reply(fitLookup(lookupOutput(result), max));
       });
     },
   });

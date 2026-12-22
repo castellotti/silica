@@ -1,9 +1,16 @@
 // Knowing which stores exist (C.14), the parts that need no I/O: which stores a call is about,
 // which listed stores a query may point at, and how the answers of several stores are combined.
 
-import type { Coverage, ListedHint, LookupFact, LookupGap, LookupResult } from "./model.ts";
+import type {
+  Coverage,
+  ListedHint,
+  LookupFact,
+  LookupGap,
+  LookupResult,
+  LookupSearchSummary,
+} from "./model.ts";
 import { searchTerms } from "./query.ts";
-import { oneLine, plural, renderListed } from "./render.ts";
+import { oneLine, plural, renderListed, researchLine } from "./render.ts";
 
 /** Where the stores a call is about came from, strongest first. */
 export type ScopeSource = "argument" | "SILICA_STORE" | "project" | "registry" | "only-store";
@@ -75,6 +82,24 @@ export function matchListed(
   return scored.slice(0, limit).map((s) => s.hint);
 }
 
+/**
+ * The listed stores that match any of several searches: those of the first search first, each
+ * store once, at most `limit`. One search gives what {@link matchListed} gives.
+ */
+export function matchListedAll(
+  queries: readonly string[],
+  candidates: readonly ListedCandidate[],
+  limit = MAX_LISTED_HINTS,
+): ListedHint[] {
+  const hints = new Map<string, ListedHint>();
+  for (const query of queries) {
+    for (const hint of matchListed(query, candidates, limit)) {
+      if (!hints.has(hint.id)) hints.set(hint.id, hint);
+    }
+  }
+  return [...hints.values()].slice(0, limit);
+}
+
 /** What a search across several stores returns. */
 export interface CrossLookupResult {
   /** Each store searched, in id order. */
@@ -90,6 +115,8 @@ export interface CrossLookupResult {
   skipped?: Array<{ id: string; error: string }>;
   /** The full result of each store that had facts, or that needs research. */
   results: LookupResult[];
+  /** Each store's searches, when the lookup ran several (see {@link LookupResult.queries}). */
+  queries?: Array<LookupSearchSummary & { store: string }>;
   /** Plain-text rendering of everything above. */
   summary: string;
   capabilities: LookupResult["capabilities"];
@@ -137,7 +164,7 @@ export function mergeLookups(
     // Every store recorded its own gap; one directive is enough to act on.
     const first = sorted.find((r) => r.research);
     if (first?.research) {
-      lines.push("", `Research needed (${first.research.gapId}): ${first.research.directive}`);
+      lines.push("", researchLine(first.research));
     }
   }
   lines.push(...renderListed(hints));
@@ -159,6 +186,8 @@ export function mergeLookups(
     capabilities,
   };
   if (hints.length > 0) out.listed = hints;
+  const queries = sorted.flatMap((r) => (r.queries ?? []).map((q) => ({ store: r.store, ...q })));
+  if (queries.length > 0) out.queries = queries;
   if (skipped.length > 0) out.skipped = skipped.map((s) => ({ ...s }));
   return out;
 }

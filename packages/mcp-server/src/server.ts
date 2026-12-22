@@ -4,7 +4,7 @@
 import type { CrossLookupResult, LookupResult } from "@castellotti/core";
 import type { Engine, VerifyReport } from "@castellotti/runtime";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
-import { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT } from "./limit.ts";
+import { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT, serialise } from "./limit.ts";
 import type { Logger } from "./log.ts";
 import { oneLine } from "./redact.ts";
 import {
@@ -62,10 +62,14 @@ function failure(error: unknown): Failure {
   };
 }
 
+/** A fitted result as data and as the same data in text. */
+function reply<T>(fitted: { output: T; text: string }): Result<T> {
+  return { content: [{ type: "text", text: fitted.text }], structuredContent: fitted.output };
+}
+
 /** The result as data and as the same data in text, within the size limit. */
 function answer<T extends object>(output: T, max: number, lists: readonly string[]): Result<T> {
-  const fitted = fit(output, { max, lists });
-  return { content: [{ type: "text", text: fitted.text }], structuredContent: fitted.output };
+  return reply(fit(output, { max, lists }));
 }
 
 /** One result shape for one store or several. */
@@ -80,6 +84,7 @@ export function lookupOutput(result: LookupResult | CrossLookupResult) {
       ...(result.listed ? { listed: result.listed } : {}),
       ...(result.skipped ? { skipped: result.skipped } : {}),
       ...researchOf(result.results),
+      ...(result.queries ? { queries: result.queries } : {}),
       capabilities: result.capabilities,
     };
   }
@@ -98,8 +103,44 @@ export function lookupOutput(result: LookupResult | CrossLookupResult) {
     gaps: result.gaps.map((g) => ({ ...g, store: result.store })),
     ...(result.listed ? { listed: result.listed } : {}),
     ...researchOf([result]),
+    ...(result.queries
+      ? { queries: result.queries.map((q) => ({ store: result.store, ...q })) }
+      : {}),
     capabilities: result.capabilities,
   };
+}
+
+/** What a lookup answer may lose when it is too long, least needed last in each list. */
+const LOOKUP_LISTS = ["facts", "gaps", "listed", "skipped", "research", "stores", "queries"];
+
+/**
+ * A lookup answer within `max` characters (see {@link fit}). Each search's `keys` is then cut to
+ * the facts and gaps the answer still holds, so no key points at a fact that was left out.
+ */
+export function fitLookup(
+  output: ReturnType<typeof lookupOutput>,
+  max: number,
+): { output: ReturnType<typeof lookupOutput>; text: string } {
+  const fitted = fit(output, { max, lists: LOOKUP_LISTS });
+  const { queries, facts, gaps } = fitted.output;
+  if (queries === undefined || fitted.output === output) return fitted;
+  const held = new Set([...facts, ...gaps].map((f) => `${f.store}\n${f.key}`));
+  const cut = {
+    ...fitted.output,
+    queries: queries.map((q) => ({
+      ...q,
+      keys: q.keys.filter((key) => held.has(`${q.store}\n${key}`)),
+    })),
+  };
+  return { output: cut, text: serialise(cut) };
+}
+
+/** The searches of a checked `silica_lookup` input, as a lookup request takes them. */
+export function lookupSearch(args: {
+  query?: string | undefined;
+  queries?: string[] | undefined;
+}): { query: string } | { queries: string[] } {
+  return args.queries !== undefined ? { queries: args.queries } : { query: args.query as string };
 }
 
 function researchOf(results: readonly LookupResult[]): {
@@ -228,7 +269,7 @@ export async function createSilicaServer(
         const who = contributor(ctx);
         const result = await engine.lookupAny(
           {
-            query: args.query,
+            ...lookupSearch(args),
             ...(args.store !== undefined ? { store: args.store } : {}),
             ...(args.limit !== undefined ? { limit: args.limit } : {}),
             ...(args.within !== undefined ? { within: args.within } : {}),
@@ -236,14 +277,7 @@ export async function createSilicaServer(
           },
           options.deadlineMs,
         );
-        return answer(lookupOutput(result), max, [
-          "facts",
-          "gaps",
-          "listed",
-          "skipped",
-          "research",
-          "stores",
-        ]);
+        return reply(fitLookup(lookupOutput(result), max));
       }),
   );
 

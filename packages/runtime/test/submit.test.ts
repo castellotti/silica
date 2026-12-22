@@ -396,6 +396,41 @@ describe("submit gate", () => {
       expect(fileOf(given)?.content).toContain('expires: "2027-01-01T00:00:00Z"');
     });
 
+    it("never makes a note where the store would not read it", async () => {
+      const { engine } = await teaching(
+        "teach: { folder: notes, expiresDays: 180 }\nexclude: [notes/private]\n",
+      );
+      // A reserved name is numbered into an ordinary note.
+      expect((await engine.submit({ ...note, title: "Index" })).key).toBe("notes/index-2#index");
+      expect((await engine.submit({ ...note, title: "Log" })).key).toBe("notes/log-2#log");
+      for (const target of ["notes/index", "notes/.hidden/x", "notes/private/x"]) {
+        const r = await engine.submit({ ...note, target });
+        expect(r, target).toMatchObject({ outcome: "rejected", reason: "invalid" });
+        expect(r.detail).toContain("A note cannot be made at");
+      }
+    });
+
+    it("refuses a caller the store does not take a person's word from before looking at the store", async () => {
+      const { engine: closed } = await deploy(async (s) => {
+        const file = join(s, ".silica/config.yaml");
+        await writeFile(file, `${await readFile(file, "utf8")}teach: { folder: notes }\n`);
+      });
+      for (const target of ["notes/x", "notes/private/secret"]) {
+        const { title: _t, ...untitled } = note;
+        expect(await closed.submit({ ...untitled, target })).toMatchObject({
+          reason: "attested-not-permitted",
+        });
+      }
+    });
+
+    it("takes an empty tag list as no tags, and refuses a title or tag the store must not record", async () => {
+      const { engine } = await teaching();
+      expect((await engine.submit({ ...note, target: A, tags: [] })).outcome).toBe("accepted");
+      const titled = await engine.submit({ ...note, title: "Mail alex@example.com" });
+      expect(titled).toMatchObject({ reason: "invalid" });
+      expect(titled.detail).toContain("title or tags");
+    });
+
     it("answers a gap with a new note and records the gap in progress", async () => {
       const { engine } = await teaching();
       await engine.lookup({ query: "zebra migration patterns" });

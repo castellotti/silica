@@ -19,6 +19,8 @@ import {
   isSourcePermitted,
   MAX_ATTEST_DAYS,
   MAX_SUBMIT_VALUE,
+  NOTE_TYPE,
+  noteTagsProblem,
   PrivacyError,
   planFact,
   proposeSubmission,
@@ -35,6 +37,7 @@ import {
   validateSourceRecipe,
   wholeSeconds,
 } from "@castellotti/core";
+import { conceptPlaceProblem, RESERVED_FILES } from "@castellotti/store-okf";
 import { fetchSource, type PinContext } from "./pin.ts";
 
 export interface SubmitRequest {
@@ -159,6 +162,30 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     throw e;
   }
 
+  // A person's word: the store must take it, and know whose it is, before anything about the store
+  // is looked at for it (so a caller it is refused to learns nothing of what the store holds).
+  if (recipe.kind === "attested") {
+    if (!config.sources.allowAttestedSubmissions) {
+      return refuse(
+        storeId,
+        "refused",
+        "attested-not-permitted",
+        "This store does not take attested submissions.",
+      );
+    }
+    if (config.write.attribution !== "credit" || request.contributor === undefined) {
+      return refuse(
+        storeId,
+        "refused",
+        "attested-not-permitted",
+        "An attestation names who made it, so it needs a store that credits contributors and a labelled caller.",
+      );
+    }
+    if (!LABEL.test(request.contributor)) {
+      return invalid("The contributor label is not one an attestation can carry.");
+    }
+  }
+
   // 2. The target: an existing fact to correct, or a concept to add one to.
   const snapshot = await ctx.okf.snapshot();
   let target = request.target;
@@ -207,11 +234,23 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     if (request.title === undefined) return invalid("A new note needs a title.");
     note = { title: request.title.replace(/\s+/g, " ").trim() };
   }
-  if (request.tags !== undefined && note === undefined) {
+  const givenTags =
+    request.tags !== undefined && request.tags.length > 0 ? request.tags : undefined;
+  if (givenTags !== undefined && note === undefined) {
     return invalid("Tags go only with a new note.");
   }
-  const tags = request.tags === undefined ? undefined : tagsOf(request.tags);
+  const tags = givenTags === undefined ? undefined : tagsOf(givenTags);
   if (typeof tags === "string") return invalid(tags);
+  if (note !== undefined) {
+    const unwritable = conceptPlaceProblem(concept, config.exclude);
+    if (unwritable !== undefined)
+      return invalid(`A note cannot be made at ${concept}: it ${unwritable}.`);
+    // The title and tags are written into the note and the pull request, like the words.
+    const leaks = [note.title, ...(tags ?? [])].some(
+      (t) => checkTextPrivacy(t, "pr-body", { attribution: config.write.attribution }).length > 0,
+    );
+    if (leaks) return invalid("The note's title or tags hold text the store must not record.");
+  }
 
   if (existing === undefined) {
     const title = sectionTitle(request, target);
@@ -239,25 +278,6 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   let rev: string | undefined;
   let attest: Fact["attest"];
   if (recipe.kind === "attested") {
-    if (!config.sources.allowAttestedSubmissions) {
-      return refuse(
-        storeId,
-        "refused",
-        "attested-not-permitted",
-        "This store does not take attested submissions.",
-      );
-    }
-    if (config.write.attribution !== "credit" || request.contributor === undefined) {
-      return refuse(
-        storeId,
-        "refused",
-        "attested-not-permitted",
-        "An attestation names who made it, so it needs a store that credits contributors and a labelled caller.",
-      );
-    }
-    if (!LABEL.test(request.contributor)) {
-      return invalid("The contributor label is not one an attestation can carry.");
-    }
     const days = config.teach?.expiresDays;
     const ends =
       request.attestExpires ??
@@ -415,7 +435,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
       storeId,
       "rejected",
       "cannot-write",
-      `The value is supported by the source, but the store could not take the change: ${sentence(storeUpdate.detail ?? "unknown")}`,
+      `${mode === "attested" ? "The person's word was not recorded" : "The value is supported by the source, but the store could not take the change"}: ${sentence(storeUpdate.detail ?? "unknown")}`,
       { key, mode },
     );
   }
@@ -439,19 +459,9 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   };
 }
 
-/** The OKF type of a note a person taught. */
-const NOTE_TYPE = "Note";
-const TAG = /^[A-Za-z0-9][A-Za-z0-9_/-]{0,39}$/;
-const MAX_TAGS = 8;
-
-/** The tags of a new note, checked, or why they cannot be taken. */
+/** The tags of a new note, checked (duplicates dropped), or why they cannot be taken. */
 function tagsOf(given: readonly string[]): string[] | string {
-  if (given.length > MAX_TAGS) return `A note takes at most ${MAX_TAGS} tags.`;
-  const bad = given.find((t) => !TAG.test(t));
-  if (bad !== undefined) {
-    return `The tag "${sentence(bad, 40)}" is not one word of letters, digits, '-', '_' or '/'.`;
-  }
-  return [...new Set(given)];
+  return noteTagsProblem(given) ?? [...new Set(given)];
 }
 
 /** The id of a new note in `folder`: the slug of its title, with a number when that is taken. */
@@ -462,7 +472,10 @@ async function freeNoteId(
 ): Promise<string> {
   const base = `${folder}/${slugOf(title) || "note"}`;
   let id = base;
-  for (let n = 2; await taken(id); n++) id = `${base}-${n}`;
+  // A reserved name (index, log) is never free: the number makes it an ordinary note.
+  for (let n = 2; RESERVED_FILES.has(`${id.split("/").at(-1)}.md`) || (await taken(id)); n++) {
+    id = `${base}-${n}`;
+  }
   return id;
 }
 

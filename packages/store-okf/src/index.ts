@@ -6,6 +6,7 @@ export {
   type Bundle,
   type BundleLimits,
   compare,
+  conceptPlaceProblem,
   DEFAULT_LIMITS,
   type DirectoryListing,
   decode,

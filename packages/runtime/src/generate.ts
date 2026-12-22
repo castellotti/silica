@@ -38,7 +38,7 @@ import {
   packageJsonScanner,
   type Skipped,
 } from "@castellotti/scanners";
-import { ChangeError, isBundlePath, RESERVED_FILES } from "@castellotti/store-okf";
+import { ChangeError, conceptPlaceProblem } from "@castellotti/store-okf";
 import { mapLimited } from "./map-limited.ts";
 import { fetchSource, type PinContext, writeChecked } from "./pin.ts";
 
@@ -303,13 +303,7 @@ async function expand(
 function conceptProblem(ctx: PinContext, concept: string): string | undefined {
   const invalid = conceptIdProblem(concept);
   if (invalid !== undefined) return invalid;
-  if (RESERVED_FILES.has(`${concept.split("/").at(-1)}.md`)) {
-    return "is a reserved file name (index, log)";
-  }
-  if (!isBundlePath(`${concept}.md`, ctx.store.config.exclude)) {
-    return "would not be part of the store (a hidden directory, or excluded)";
-  }
-  return undefined;
+  return conceptPlaceProblem(concept, ctx.store.config.exclude);
 }
 
 async function list(

@@ -85,10 +85,18 @@ adding to one: give no target and a `title`, and the note is `<folder>/<slug of 
 note has `type: Note`, the title as given, optional `tags` (at most 8), and the value under its
 title as its one fact, attested. Only an attested submission makes a note, and only inside the
 folder; anything else must exist, as before. A submission that answers a gap may make the note too.
-`silica verify-pr` takes a new note whose only facts are valid attestations, and that is exactly
-what Silica writes from them, as a change inside its facts (never as one that may merge itself: a
-person's word is always read by a person). This holds for OKF stores; in an Obsidian vault the facts
-live in the sidecar, which `verify-pr` always leaves to a person.
+A note is never made where the store would not read it: a reserved name (`index`, `log`) is
+numbered (`index-2`), and a hidden or excluded place is refused. In an Obsidian vault the folder must
+be inside the part of the vault Silica serves. The free name is chosen from what the store holds now:
+two notes with the same title proposed before either is merged both take the same name, and the
+second pull request conflicts; give it another title.
+
+`silica verify-pr` takes a new note as a change inside its facts only where the base revision's
+policy makes notes there (`teach.folder`, attested submissions allowed, `attribution: credit`), every
+fact is a valid attestation, and the file is exactly what Silica writes from them (type `Note`, the
+title, valid tags, no description, no other source); anything else in a new concept is left to a
+person. A person's word never makes a change eligible to merge itself. This holds for OKF stores; in
+an Obsidian vault the facts live in the sidecar, which `verify-pr` always leaves to a person.
 
 What each level shows, and what it cannot, is in [limitations.md](limitations.md): read it before
 you trust a `terms-present` result.

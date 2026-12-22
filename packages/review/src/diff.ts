@@ -8,12 +8,15 @@ import {
   type ChangeSet,
   canonicalValue,
   type Fact,
+  NOTE_TYPE,
+  noteTagsProblem,
   PLACEHOLDER,
   type StoreConfig,
   scanMarkdown,
+  sourceResource,
   stripFootnotes,
 } from "@castellotti/core";
-import { applyChangeToConcept, parseYaml } from "@castellotti/store-okf";
+import { applyChangeToConcept, conceptPlaceProblem, parseYaml } from "@castellotti/store-okf";
 
 /** One revision of a store: all its facts, and the files that differ between the two revisions. */
 export interface Side {
@@ -169,7 +172,7 @@ export function diffStores(base: Side, head: Side): Diff {
     if (before === null) {
       // A note a person taught (only attested facts) is read whole: if it is exactly the note
       // Silica's writer makes from its facts, nothing in it is outside them.
-      if (attestedNote(inHead, after, head.config)) continue;
+      if (attestedNote(concept, inHead, after, head.config)) continue;
       outside.push({
         path,
         reason: "a new concept; its facts are checked, but a person reads the rest",
@@ -223,38 +226,57 @@ function replayDiffers(replayed: string, after: string, before: string | null): 
 }
 
 /**
- * Whether a new concept is a note of attested facts and nothing else: every fact attested, and the
- * file what the writer makes from them, with the concept's type, title, description and tags.
+ * Whether a new concept is a note a person taught, and nothing else: in the folder the store's
+ * (base) policy makes notes in, where the store takes attested submissions; every fact attested;
+ * and the file exactly what the submit gate writes from those facts (type `Note`, the title, valid
+ * tags, no description, the one attestation source), every frontmatter key included.
  */
-function attestedNote(facts: readonly Fact[], after: string, config: StoreConfig): boolean {
-  if (facts.length === 0 || facts.some((f) => f.mode !== "attested" || f.state !== "present")) {
+function attestedNote(
+  concept: string,
+  facts: readonly Fact[],
+  after: string,
+  config: StoreConfig,
+): boolean {
+  const folder = config.teach?.folder;
+  if (
+    folder === undefined ||
+    !concept.startsWith(`${folder}/`) ||
+    conceptPlaceProblem(concept, config.exclude) !== undefined ||
+    !config.sources.allowAttestedSubmissions ||
+    config.write.attribution !== "credit"
+  ) {
     return false;
   }
-  const fm = partsOf(after)?.frontmatter;
-  const { type, title, description, tags } = fm ?? {};
-  if (typeof type !== "string" || typeof title !== "string") return false;
-  if (description !== undefined && typeof description !== "string") return false;
-  if (tags !== undefined && !(Array.isArray(tags) && tags.every((t) => typeof t === "string"))) {
+  if (
+    facts.length === 0 ||
+    facts.some(
+      (f) => f.mode !== "attested" || f.state !== "present" || f.source?.kind !== "attested",
+    )
+  ) {
+    return false;
+  }
+  const head = partsOf(after);
+  const { type, title, description, tags } = head?.frontmatter ?? {};
+  if (type !== NOTE_TYPE || typeof title !== "string" || description !== undefined) return false;
+  if (
+    tags !== undefined &&
+    (!Array.isArray(tags) || tags.length === 0 || noteTagsProblem(tags) !== undefined)
+  ) {
     return false;
   }
   let replayed: string | null = null;
   try {
     for (const fact of facts) {
-      // The note was made with its source, so its footnote is replayed too: from the value
-      // without the reference the writer adds (anything else that is stripped shows as a change).
+      // The gate writes the value with its source's footnote; the value read back carries the
+      // reference, so it is replayed without it (anything else stripped shows as a change).
       const change: ChangeSet = {
         ...changeFor(fact, false),
         value: stripFootnotes(fact.value ?? ""),
-        ...(fact.sourceId !== undefined && fact.source !== undefined
-          ? {
-              source: {
-                id: fact.sourceId,
-                resource: fact.sourceRef?.resource ?? fact.sourceId,
-                ...(fact.sourceRef?.title !== undefined ? { title: fact.sourceRef.title } : {}),
-                recipe: fact.source,
-              },
-            }
-          : {}),
+        source: {
+          id: fact.sourceId ?? "",
+          resource: sourceResource({ kind: "attested" }),
+          recipe: { kind: "attested" },
+        },
       };
       const next = applyChangeToConcept(
         replayed === null
@@ -264,7 +286,6 @@ function attestedNote(facts: readonly Fact[], after: string, config: StoreConfig
               newConcept: {
                 type,
                 title,
-                ...(description !== undefined ? { description } : {}),
                 ...(tags !== undefined ? { tags: tags as string[] } : {}),
               },
             }
@@ -277,5 +298,10 @@ function attestedNote(facts: readonly Fact[], after: string, config: StoreConfig
   } catch {
     return false;
   }
-  return replayed !== null && replayDiffers(replayed, after, null) === undefined;
+  const made = replayed === null ? undefined : partsOf(replayed);
+  if (made === undefined || head === undefined || made.body !== head.body) return false;
+  // Only the timestamps Silica stamps may differ; `sources[]` and every recipe must be the gate's.
+  const stamped = ({ verified: _v, generated: _g, ...rest }: Record<string, unknown>) =>
+    canonicalValue(rest);
+  return stamped(made.frontmatter) === stamped(head.frontmatter);
 }

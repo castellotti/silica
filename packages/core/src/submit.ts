@@ -17,6 +17,20 @@ import { claimedText, derivedMatch } from "./verify.ts";
 
 /** Largest value a submission may carry. */
 export const MAX_SUBMIT_VALUE = 64 * 1024;
+/** The type of a note a person taught (a concept made by an attested submission). */
+export const NOTE_TYPE = "Note";
+/** Most tags a note takes. */
+export const MAX_NOTE_TAGS = 8;
+const NOTE_TAG = /^[A-Za-z0-9][A-Za-z0-9_/-]{0,39}$/;
+
+/** Why these cannot be a note's tags, or undefined when they can. */
+export function noteTagsProblem(tags: readonly unknown[]): string | undefined {
+  if (tags.length > MAX_NOTE_TAGS) return `A note takes at most ${MAX_NOTE_TAGS} tags.`;
+  const bad = tags.find((t) => typeof t !== "string" || !NOTE_TAG.test(t));
+  if (bad === undefined) return undefined;
+  return `The tag "${String(bad).slice(0, 40)}" is not one word of letters, digits, '-', '_' or '/'.`;
+}
+
 /** Most extractor candidates tried for one source. */
 const MAX_CANDIDATES = 2000;
 

@@ -71,10 +71,10 @@ An attestation may also say where and how the person said it, so a reader can go
 
 - `ref`: where it was said, as the client names it: a URL or an opaque reference, one line, at most
   500 characters. Silica **never fetches it**: it is provenance, not a source, and it does not make
-  the fact checked. A lookup's verdict names it ("said at …").
+  the fact checked. While the attestation holds, a lookup's verdict names it ("said at …").
 - `said`: the person's own words, as given, at most 2,000 characters. Useful when the fact's value is
   a tidied version of what they said; leave it out when the value already is their words. It is
-  stored **verbatim**, in the concept and in the pull request.
+  stored **verbatim** in the concept, and so in the change a pull request proposes.
 
 Both are optional, and an attestation without them is as valid as before. A submission with either
 must have an attested source.

@@ -287,6 +287,19 @@ describe("the bundled CLI", () => {
       "It moved in March.",
       "--json",
     ];
+    const stray = await silica([
+      "submit",
+      "--target",
+      "services/service-a",
+      "--value",
+      "npm run build",
+      "--file",
+      "snapshots/service-a/README.markdown",
+      "--as",
+      "alex",
+    ]);
+    expect(stray.code).toBe(2);
+    expect(stray.err).toContain("--as goes with --attested.");
     const anonymous = await silica(args);
     expect(anonymous.code).toBe(1);
     expect(JSON.parse(anonymous.out)).toMatchObject({ reason: "attested-not-permitted" });

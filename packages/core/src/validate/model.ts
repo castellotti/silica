@@ -356,11 +356,18 @@ export function checkAttest(ctx: Ctx, v: unknown, path: string): Attest | undefi
   return out;
 }
 
+/** Any control character, C0 or C1 (C1 includes NEL, which some readers take as a line break). */
+const CONTROL = /\p{Cc}/u;
+/** Line and paragraph separators, and the bidirectional controls that can make text read wrongly. */
+const NOT_ONE_LINE = /[\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+
 /** Where an attestation was made: one line, never fetched. */
 function attestRef(ctx: Ctx, v: unknown, path: string): string | undefined {
   const s = str(ctx, v, path, { maxLength: MAX_ATTEST_REF });
   if (s === undefined) return undefined;
-  if (hasControlChar(s, true)) return ctx.error(path, "must be one line");
+  if (CONTROL.test(s) || NOT_ONE_LINE.test(s)) {
+    return ctx.error(path, "must be one line without control characters");
+  }
   return s;
 }
 
@@ -368,7 +375,7 @@ function attestRef(ctx: Ctx, v: unknown, path: string): string | undefined {
 function attestSaid(ctx: Ctx, v: unknown, path: string): string | undefined {
   const s = str(ctx, v, path, { maxLength: MAX_ATTEST_SAID });
   if (s === undefined) return undefined;
-  if (hasControlChar(s.replace(/[\t\r\n]/g, " "), true)) {
+  if (CONTROL.test(s.replace(/[\t\r\n]/g, " "))) {
     return ctx.error(path, "must not hold control characters");
   }
   return s;

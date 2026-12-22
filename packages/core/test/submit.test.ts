@@ -1,4 +1,5 @@
 import {
+  type Attest,
   type ChangeSet,
   type Fact,
   type FactKey,
@@ -6,6 +7,7 @@ import {
   planFact,
   proposeSubmission,
   type StoreConfig,
+  type SubmittedChange,
   sourceResource,
   submitBranch,
   validateStoreConfig,
@@ -223,6 +225,26 @@ describe("proposeSubmission", () => {
     await proposeSubmission(sub, d, { expiresAt: Date.now() + 60_000 });
     const other = { ...sub, source: { ...sub.source, resource: "https://other.example.com/x" } };
     await proposeSubmission(other, d, { expiresAt: Date.now() + 60_000 });
+    expect(w.requests).toHaveLength(2);
+    expect(w.requests[0]?.branch).not.toBe(w.requests[1]?.branch);
+  });
+
+  it("takes a changed attestation as a new change, but not a later time of the same one", async () => {
+    const w = new W();
+    const state = new MemoryState();
+    const d = deps(w, state);
+    const attested = (attest: Attest): SubmittedChange => ({
+      ...sub,
+      mode: "attested",
+      source: { resource: "attestation" },
+      change: { ...change, fact: { id: "x", at: { section: "X" }, mode: "attested", attest } },
+    });
+    const base = { by: "human:alex", at: "2026-11-12T00:00:00Z", expires: "2027-01-01T00:00:00Z" };
+    const deadline = { expiresAt: Date.now() + 60_000 };
+    await proposeSubmission(attested(base), d, deadline);
+    await proposeSubmission(attested({ ...base, at: "2026-11-12T00:05:00Z" }), d, deadline);
+    expect(w.requests).toHaveLength(1);
+    await proposeSubmission(attested({ ...base, said: "It is in rack 2." }), d, deadline);
     expect(w.requests).toHaveLength(2);
     expect(w.requests[0]?.branch).not.toBe(w.requests[1]?.branch);
   });

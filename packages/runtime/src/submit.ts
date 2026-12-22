@@ -306,7 +306,10 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     existing.state === "present" &&
     claimedText(existing.value ?? "") === claimedText(request.value) &&
     existing.mode === mode &&
-    sameRecipe(existing.source, recipe)
+    sameRecipe(existing.source, recipe) &&
+    // Every attested recipe is the same, so an attestation is the same only if its person, its end
+    // and its provenance are: a renewed or corrected attestation is a change.
+    (attest === undefined || sameRecipe(attestation(existing.attest), attestation(attest)))
   ) {
     return {
       store: storeId,
@@ -324,7 +327,10 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     value: request.value,
     source: {
       id: sourceId,
-      resource: sourceResource(recipe),
+      // A source id the concept already uses keeps the name its `sources[]` entry gives it.
+      resource:
+        [existing, ...inConcept].find((f) => f?.sourceId === sourceId)?.sourceRef?.resource ??
+        sourceResource(recipe),
       recipe,
     },
     stamp: {
@@ -394,17 +400,31 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   };
 }
 
+/** An attestation without its time, which differs on every submission. */
+function attestation(attest: Attest | undefined): Omit<Attest, "at"> | undefined {
+  if (attest === undefined) return undefined;
+  const { at: _at, ...rest } = attest;
+  return rest;
+}
+
 /**
  * The `ref` and `said` of an attested submission, checked, or why they cannot be taken. They are
- * written into the store and the pull request, so they pass the same privacy check as its text.
+ * written into the store and the pull request's change, so they pass the same privacy check as its
+ * text; so does an attested value.
  */
 function provenanceOf(
   request: SubmitRequest,
   recipe: SourceRecipe,
   attribution: Attribution,
 ): Pick<Attest, "ref" | "said"> | string {
+  const attested = recipe.kind === "attested";
+  // An attested value has no source text that could excuse an address in it, so it is checked
+  // like the pull request's own text; a value read from a source is the source's business.
+  if (attested && checkTextPrivacy(request.value, "pr-body", { attribution }).length > 0) {
+    return "The value holds something the store must not record as a person's word (an address, or a label such as 'email:').";
+  }
   if (request.ref === undefined && request.said === undefined) return {};
-  if (recipe.kind !== "attested") {
+  if (!attested) {
     return "ref and said record where and how a person said something; they go only with an attested source.";
   }
   const out: Pick<Attest, "ref" | "said"> = {};

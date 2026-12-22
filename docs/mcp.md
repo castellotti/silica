@@ -33,7 +33,8 @@ word. Silica fetches the source itself, under the store's source allowlist. With
 source, `attestExpires` is when the person's word lapses, `ref` where they said it (a URL or a
 reference the client understands; never fetched) and `said` their own words, stored verbatim (see
 [authoring.md](authoring.md)). An attested fact in a `silica_lookup` or `silica_verify` answer
-carries `attestExpires` and, when recorded, `attestRef`; its verdict is `attested`, never verified.
+carries `attestExpires` and, when recorded, `attestRef`; its verdict is `attested` while the
+attestation holds and `unverified` (`expired`) after, never verified.
 
 Every tool has an input schema and an output schema, and returns the result both as
 `structuredContent` and as the same JSON in a text block. Tool descriptions say when to call the

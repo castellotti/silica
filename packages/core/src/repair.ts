@@ -5,6 +5,7 @@
 // no-op and keeps a failed write from being retried at once.
 
 import type { StoreConfig } from "./config.ts";
+import { canonicalValue } from "./extract.ts";
 import { sha256Hex } from "./hash.ts";
 import type { ChangeSet, Fact, FactKey, FileEdit, StoreUpdate } from "./model.ts";
 import { wholeSeconds } from "./pin.ts";
@@ -356,8 +357,14 @@ export async function proposeSubmission(
 ): Promise<StoreUpdate & { failed?: boolean }> {
   const now = deps.clock.now();
   // The ledger and the branch are keyed by the value and where it came from, so a repair or a
-  // submission from another source of the same value is a different change.
-  const via = `${sub.mode}\n${sub.source.resource}`;
+  // submission from another source of the same value is a different change. An attestation counts
+  // as where it came from (without its time, which differs on every call): a corrected `said` or a
+  // renewed date is a new change, not one already proposed.
+  const given = sub.change.fact?.attest;
+  const { at: _at, ...attest } = given ?? { at: "" };
+  const vouched =
+    given === undefined ? "" : `\n${sha256Hex(canonicalValue(attest) ?? "").slice(0, 16)}`;
+  const via = `${sub.mode}\n${sub.source.resource}${vouched}`;
   const claim = `${sub.value}\n${via}`;
   const known = await remembered(deps, sub.key, claim, now);
   if (known) return updateOf({ ...known, detail: REMEMBERED[known.status] });

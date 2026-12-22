@@ -91,6 +91,13 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
     values.attested === true && { kind: "attested" },
   ].filter(Boolean);
   if (sources.length !== 1) throw new UsageError(usage);
+  for (const flag of ["as", "attest-ref", "said"] as const) {
+    // A label typed here is only ever the name of the person vouching: it is never credited on a
+    // change checked against a source.
+    if (values[flag] !== undefined && values.attested !== true) {
+      throw new UsageError(`--${flag} goes with --attested.`);
+    }
+  }
   if ((values.path !== undefined || values.ref !== undefined) && values.git === undefined) {
     throw new UsageError("--path and --ref go with --git.");
   }

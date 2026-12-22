@@ -244,6 +244,39 @@ describe("submit gate", () => {
       expect(content).toContain('by: "human:alex"');
     });
 
+    it("takes a renewed or corrected attestation of the same value as a change", async () => {
+      const { engine } = await deploy(async (store) => {
+        const file = join(store, ".silica/config.yaml");
+        await replace(file, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+        await replace(file, "attribution: none", "attribution: credit");
+        await replace(
+          join(store, "services/service-b.md"),
+          'expires: "2027-11-01T10:00:00Z"',
+          'expires: "2027-11-01T00:00:00Z"',
+        );
+      });
+      const key = "services/service-b#retention";
+      const same = {
+        target: key,
+        value: "Request logs are kept for 30 days.",
+        source: { kind: "attested" },
+        contributor: "team-x",
+      };
+      // The store's attestation of this value, by team-x, runs until 2027-11-01.
+      expect((await engine.submit({ ...same, attestExpires: "2027-11-01" })).outcome).toBe(
+        "no-change",
+      );
+      const renewed = await engine.submit({ ...same, attestExpires: "2027-06-01" });
+      expect(renewed).toMatchObject({ outcome: "accepted", mode: "attested" });
+      const cited = await engine.submit({
+        ...same,
+        attestExpires: "2027-11-01",
+        ref: "chat://team-notes/99",
+      });
+      expect(cited).toMatchObject({ outcome: "accepted" });
+      expect(cited.storeUpdate?.recipe?.[0]).not.toEqual(renewed.storeUpdate?.recipe?.[0]);
+    });
+
     it("refuses ref and said with a source that is not attested", async () => {
       const { engine } = await attesting();
       for (const extra of [{ ref: "chat://x" }, { said: "words" }]) {
@@ -265,6 +298,7 @@ describe("submit gate", () => {
       [{ said: "x".repeat(2001) }, "at most 2000"],
       [{ said: "Write to alex@example.com about it." }, "must not record"],
       [{ ref: "mailto:alex@example.com" }, "must not record"],
+      [{ value: "Write to alex@example.com about the rack." }, "must not record"],
     ])("rejects %j", async (extra, message) => {
       const { engine } = await attesting();
       const r = await engine.submit({ ...base, ...extra });

@@ -119,8 +119,8 @@ What to ask Silica for:
   searches in one call" in [mcp.md](mcp.md)). Add `within` to keep the lookup inside the parts of the
   store the conversation is about.
 - **Re-check, do not search again, on a follow-up.** Facts carried from an earlier turn into a
-  follow-up can be re-checked against their sources with `silica_verify { keys }`, using the keys
-  and store labels the lookup gave. A new search is for a new question.
+  follow-up can be re-checked against their sources with `silica_verify { keys, store }`, using the
+  keys and store labels the lookup gave (one call per store). A new search is for a new question.
 - **The same facts for every answer.** To answer again with another model, or to compare models,
   hand each the same checked facts from the one lookup instead of looking up again, so the answers
   differ only in how they were written.
@@ -131,8 +131,9 @@ How to show what Silica said:
   a later turn can find and re-check it.
 - Show each fact's level, not a single "verified" mark. `re-derived` and `unchanged` were checked
   against the source on this call (or come from the verification cache, which the verdict says);
-  `terms-present` and `unverified` were not; `attested` means a named person vouched for it until a
-  date, and was never checked against a source. Never present an attested fact as verified.
+  `terms-present` and `unverified` are not verified: the check found the source changed or could not
+  confirm the value, or no check could run (the verdict's `problem` says which); `attested` means
+  someone vouched for it until a date, and it was never checked against a source. Never present an attested fact as verified.
 - When `coverage` is `not-covered`, say that the store does not cover the question, and follow the
   `research` directive if one is given, rather than answering from the model alone without saying
   so.
@@ -141,12 +142,18 @@ How to show what Silica said:
 
 A person's correction or addition ("treat X as Y", "Z was retired in March") becomes an
 **attested** submission: `silica_submit` with the source `{ kind: "attested" }`, the value in the
-person's words as the client confirmed them, and `attestExpires`, the date until which the
-attestation holds. It goes through the same gate as any other submission and is written by the
-store's writer like any change. A store takes it only when it allows it
-(`sources.allowAttestedSubmissions`) and credits contributors (`write.attribution: credit`), and
-only from a caller the transport labels (a token label on the network service), because an
-attestation names who made it. A lookup then shows the fact as `attested` until the date passes.
+person's words as the client confirmed them, `attestExpires`, the date until which the attestation
+holds, and a `target`: the fact key it corrects, or an existing concept it adds a fact to (or the
+`gapId` of a gap that names one). A submission cannot create a new concept. It goes through the
+same gate as any other submission and is proposed by the store's writer like any change.
+
+A store takes it only when it allows it (`sources.allowAttestedSubmissions`) and credits
+contributors (`write.attribution: credit`), and only from a caller the transport labels (a static
+token's label or the OAuth subject on the network service): the attestation is recorded under that
+label, as `human:<label>`. To credit each person, have each call with their own token or identity;
+with one shared token, every attestation is credited to that token. Once the change is in the store
+(merged, or applied by the client under `recipe`), a lookup shows the fact as `attested` until the
+date passes, and as unverified (`expired`) after it.
 
 A client whose store is **regenerated from its own records** (the store is a rendering of the
 client's data, rebuilt from it) must keep what people taught in those records, and render it into

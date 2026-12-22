@@ -71,6 +71,24 @@ export interface Attest {
   said?: string;
 }
 
+/**
+ * An attestation without its time, which differs on every submission: two attestations with the
+ * same person, end and provenance are the same, and a renewed or corrected one is not.
+ */
+export function attestWithoutTime(attest: Attest): Omit<Attest, "at"> {
+  const { at: _at, ...rest } = attest;
+  return rest;
+}
+
+/** What a lookup or verify result says of a fact's attestation: nothing for a fact not attested. */
+export function attestFields(fact: Fact): Pick<LookupFact, "attestExpires" | "attestRef"> {
+  if (fact.attest === undefined) return {};
+  const { expires, ref } = fact.attest;
+  return ref === undefined
+    ? { attestExpires: expires }
+    : { attestExpires: expires, attestRef: ref };
+}
+
 /** Longest `Attest.ref`. */
 export const MAX_ATTEST_REF = 500;
 /** Longest `Attest.said`. */

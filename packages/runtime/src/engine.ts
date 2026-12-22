@@ -5,6 +5,7 @@ import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type AllowRule,
+  attestFields,
   type Clock,
   type Confirmer,
   type CrossLookupResult,
@@ -1086,12 +1087,13 @@ export class Engine {
     const limit = request.deadlineMs ?? this.config.deadlineMs;
     const check = async (fact: Fact, deadline: { expiresAt: number }): Promise<CheckedFact> => {
       const verdict = await verifyFact(fact, deps, deadline);
-      const out: CheckedFact = { key: fact.key, title: fact.title, verdict, ok: isSound(verdict) };
-      if (fact.attest) {
-        out.attestExpires = fact.attest.expires;
-        if (fact.attest.ref !== undefined) out.attestRef = fact.attest.ref;
-      }
-      return out;
+      return {
+        key: fact.key,
+        title: fact.title,
+        verdict,
+        ok: isSound(verdict),
+        ...attestFields(fact),
+      };
     };
     const attempts = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
       const deadline = { expiresAt: this.#clock.now().getTime() + limit };

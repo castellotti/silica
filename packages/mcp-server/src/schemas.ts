@@ -3,6 +3,8 @@
 
 import {
   LEVELS,
+  MAX_ATTEST_REF,
+  MAX_ATTEST_SAID,
   MAX_LOOKUP_QUERIES,
   MAX_WITHIN,
   MAX_WITHIN_PREFIX,
@@ -158,7 +160,7 @@ export const SubmitInput = z.object({
   ref: z
     .string()
     .min(1)
-    .max(500)
+    .max(MAX_ATTEST_REF)
     .optional()
     .describe(
       "For an 'attested' source only: where the person said it (a URL or a reference the client understands, one line). Never fetched.",
@@ -166,7 +168,7 @@ export const SubmitInput = z.object({
   said: z
     .string()
     .min(1)
-    .max(2000)
+    .max(MAX_ATTEST_SAID)
     .optional()
     .describe(
       "For an 'attested' source only: the person's own words, as given. Stored verbatim in the store and the pull request.",

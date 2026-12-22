@@ -7,7 +7,14 @@
 import type { StoreConfig } from "./config.ts";
 import { canonicalValue } from "./extract.ts";
 import { sha256Hex } from "./hash.ts";
-import type { ChangeSet, Fact, FactKey, FileEdit, StoreUpdate } from "./model.ts";
+import {
+  attestWithoutTime,
+  type ChangeSet,
+  type Fact,
+  type FactKey,
+  type FileEdit,
+  type StoreUpdate,
+} from "./model.ts";
 import { wholeSeconds } from "./pin.ts";
 import type {
   Clock,
@@ -361,9 +368,10 @@ export async function proposeSubmission(
   // as where it came from (without its time, which differs on every call): a corrected `said` or a
   // renewed date is a new change, not one already proposed.
   const given = sub.change.fact?.attest;
-  const { at: _at, ...attest } = given ?? { at: "" };
   const vouched =
-    given === undefined ? "" : `\n${sha256Hex(canonicalValue(attest) ?? "").slice(0, 16)}`;
+    given === undefined
+      ? ""
+      : `\n${sha256Hex(canonicalValue(attestWithoutTime(given)) ?? "").slice(0, 16)}`;
   const via = `${sub.mode}\n${sub.source.resource}${vouched}`;
   const claim = `${sub.value}\n${via}`;
   const known = await remembered(deps, sub.key, claim, now);

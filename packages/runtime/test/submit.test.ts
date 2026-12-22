@@ -214,11 +214,12 @@ describe("submit gate", () => {
   });
 
   describe("an attestation's provenance", () => {
-    const attesting = () =>
+    const attesting = (more?: (store: string) => Promise<void>) =>
       deploy(async (store) => {
         const file = join(store, ".silica/config.yaml");
         await replace(file, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
         await replace(file, "attribution: none", "attribution: credit");
+        await more?.(store);
       });
     const base = {
       target: A,
@@ -245,16 +246,13 @@ describe("submit gate", () => {
     });
 
     it("takes a renewed or corrected attestation of the same value as a change", async () => {
-      const { engine } = await deploy(async (store) => {
-        const file = join(store, ".silica/config.yaml");
-        await replace(file, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
-        await replace(file, "attribution: none", "attribution: credit");
-        await replace(
+      const { engine } = await attesting((store) =>
+        replace(
           join(store, "services/service-b.md"),
           'expires: "2027-11-01T10:00:00Z"',
           'expires: "2027-11-01T00:00:00Z"',
-        );
-      });
+        ),
+      );
       const key = "services/service-b#retention";
       const same = {
         target: key,

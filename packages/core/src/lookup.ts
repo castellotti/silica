@@ -4,15 +4,16 @@
 
 import type { AllowRule, StoreConfig } from "./config.ts";
 import { stripFootnotes } from "./markdown.ts";
-import type {
-  Fact,
-  FactKey,
-  LookupFact,
-  LookupGap,
-  LookupResult,
-  Problem,
-  StoreUpdate,
-  Verdict,
+import {
+  attestFields,
+  type Fact,
+  type FactKey,
+  type LookupFact,
+  type LookupGap,
+  type LookupResult,
+  type Problem,
+  type StoreUpdate,
+  type Verdict,
 } from "./model.ts";
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
@@ -326,10 +327,7 @@ export async function lookup(
     }
     const out: LookupFact = { key: fact.key, title: fact.title, value, verdict };
     if (storeUpdate) out.storeUpdate = storeUpdate;
-    if (fact.attest) {
-      out.attestExpires = fact.attest.expires;
-      if (fact.attest.ref !== undefined) out.attestRef = fact.attest.ref;
-    }
+    Object.assign(out, attestFields(fact));
     results.push(out);
   });
   const found = coverageOf(facts, verdicts);

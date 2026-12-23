@@ -87,8 +87,8 @@ reader of the file could take for a check.)
 served as unverified (`expired`) and a lookup that finds it records a gap. Nothing is deleted, and a
 lookup does not renew it: a person renews it by submitting it again with a later date (a renewed
 attestation is a change, proposed like any other). So that this does not come as a surprise, a
-lookup marks an attestation that lapses within 30 days (`[ATTESTED until 2027-01-10, lapses in 9
-days]`, and `attestLapsesInDays` in JSON), and `silica status` and `silica_status` count each
+lookup marks an attestation that lapses within 30 days (`[ATTESTED until 2027-01-10T00:00:00Z, lapses
+in 9 days]`, and `attestLapsesInDays` in JSON), and `silica status` and `silica_status` count each
 store's attested facts, how many lapse within 30 days, and how many have lapsed. What a person
 says that a source could confirm is better submitted with that source: it is then checked on every
 lookup and never lapses.

@@ -36,6 +36,7 @@ import {
   type StoreEntry,
   searchesOf,
   sha256Hex,
+  timeOf,
   type Verdict,
   verifyFact,
   type WritePolicy,
@@ -1096,7 +1097,7 @@ export class Engine {
         title: fact.title,
         verdict,
         ok: isSound(verdict),
-        ...attestFields(fact, this.#clock.now()),
+        ...attestFields(fact, timeOf(this.#clock)),
       };
     };
     const attempts = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
@@ -1277,10 +1278,9 @@ export class Engine {
 
   /** How the attested facts of one store stand (default: see {@link Engine.lookup}). */
   async attestations(store?: string): Promise<AttestationCounts> {
-    const { adapter } = await this.#one(store).lookupStore();
     const facts: Fact[] = [];
-    for await (const fact of adapter.listFacts()) facts.push(fact);
-    return attestationCounts(facts, this.#clock.now());
+    for await (const fact of this.#one(store).adapter.listFacts()) facts.push(fact);
+    return attestationCounts(facts, timeOf(this.#clock));
   }
 
   /** Adds a state write to those {@link Engine.settled} waits for; returns it. */

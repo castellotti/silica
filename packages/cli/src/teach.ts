@@ -15,7 +15,7 @@ import {
 import { renderSubmit } from "./submit.ts";
 
 const USAGE =
-  'Usage: silica teach "<statement>" --as <label> (--about <concept|fact-key> | --title <text>) [--ref <ref>] [--said <words>] [--expires <YYYY-MM-DD>] [--tags a,b] [--store <id>].';
+  'Usage: silica teach "<statement>" --as <label> (--about <concept|fact-key> [--title <text>] | --title <text>) [--ref <ref>] [--said <words>] [--expires <YYYY-MM-DD>] [--tags a,b] [--store <id>] [--deadline <ms>].';
 
 export async function teachCommand(args: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args, {

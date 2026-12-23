@@ -13,6 +13,7 @@ import {
   type LookupResult,
   type Problem,
   type StoreUpdate,
+  timeOf,
   type Verdict,
 } from "./model.ts";
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
@@ -311,7 +312,7 @@ export async function lookup(
     }
   });
   const updates = await repairAll(drifts, deps, deadline, request.contributor);
-  const lookupTime = deps.clock.now();
+  const lookupTime = timeOf(deps.clock);
   facts.forEach((fact, i) => {
     let verdict = verdicts[i] as Verdict;
     if (fact.state !== "present") {

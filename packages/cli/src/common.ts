@@ -82,12 +82,13 @@ Commands:
                                   --attested records a person's word instead (stores that allow
                                   it): --as names them (human:<label>), --attest-ref where they
                                   said it (never fetched), --said their words, stored verbatim.
-  teach "<statement>" --as <label> (--about <concept|fact-key> | --title <t>)
-        [--ref <ref>] [--said <words>] [--expires <YYYY-MM-DD>] [--tags a,b]
+  teach "<statement>" --as <label> (--about <concept|fact-key> [--title <t>] | --title <t>)
+        [--ref <ref>] [--said <words>] [--expires <YYYY-MM-DD>] [--tags a,b] [--deadline <ms>]
                                   Record what a person knows as their word (an attested
                                   submission; stores that allow it): in the concept or fact
-                                  --about names, or as a new note titled --title in the folder the
-                                  store's teach policy names. --as names the person
+                                  --about names (--title titles a new fact there), or as a new
+                                  note titled --title in the folder the store's teach policy
+                                  names. --as names the person
                                   (human:<label>), --ref where they said it (never fetched),
                                   --said their words. --expires defaults to the policy's length.
                                   Never served as checked. Exit code 1 if not accepted.

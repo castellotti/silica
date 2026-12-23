@@ -6,6 +6,7 @@ import {
   type Fact,
   LAPSING_DAYS,
   labelOf,
+  timeOf,
   type Verdict,
 } from "@castellotti/core";
 import { describe, expect, it } from "vitest";
@@ -22,6 +23,7 @@ function attested(expires: string | undefined, ref?: string): Fact {
     state: "present",
     value: "The build server is in the second rack.",
     mode: "attested",
+    source: { kind: "attested" },
     ...(expires !== undefined
       ? { attest: { by: "human:alex", at: "2026-11-01", expires, ...(ref ? { ref } : {}) } }
       : {}),
@@ -47,6 +49,18 @@ describe("attestations lapsing soon", () => {
     // Lapsed already: the verdict says so; there is nothing left to count down.
     expect(attestFields(attested("2026-11-01"), NOW)).toEqual({ attestExpires: "2026-11-01" });
     expect(attestFields({ ...attested(undefined), mode: "derived" as const }, NOW)).toEqual({});
+    // Not served as attested (no value): its verdict is not `attested`, so no count-down either.
+    expect(attestFields({ ...attested("2026-11-22"), state: "absent" }, NOW)).toEqual({
+      attestExpires: "2026-11-22",
+    });
+    // A clock that cannot be read gives an invalid date, and nothing lapses against it.
+    const broken = timeOf({
+      now: () => {
+        throw new Error("no clock");
+      },
+    });
+    expect(Number.isNaN(broken.getTime())).toBe(true);
+    expect(attestFields(attested("2026-11-22"), broken)).toEqual({ attestExpires: "2026-11-22" });
   });
 
   it("labels an attestation lapsing soon", () => {
@@ -67,12 +81,13 @@ describe("attestations lapsing soon", () => {
       attested("2026-11-22"),
       attested("2026-11-01"),
       attested(undefined),
+      { ...attested("2027-06-01"), state: "absent" as const },
       { ...attested(undefined), mode: "derived" as const },
     ];
     const counts = attestationCounts(facts, NOW);
-    expect(counts).toEqual({ attested: 4, lapsing: 1, lapsed: 2 });
+    expect(counts).toEqual({ attested: 5, lapsing: 1, lapsed: 3 });
     expect(attestationSummary(counts)).toBe(
-      `4 attested facts, 1 lapsing within ${LAPSING_DAYS} days, 2 lapsed`,
+      `5 attested facts, 1 lapsing within ${LAPSING_DAYS} days, 3 lapsed`,
     );
     expect(attestationSummary(attestationCounts([], NOW))).toBeUndefined();
   });

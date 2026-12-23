@@ -80,6 +80,18 @@ export function attestWithoutTime(attest: Attest): Omit<Attest, "at"> {
   return rest;
 }
 
+/**
+ * The time a clock gives, or an invalid date when it cannot be read: a broken clock must not fail a
+ * lookup or a check, and no attestation is shown as lapsing against an invalid date.
+ */
+export function timeOf(clock: { now(): Date }): Date {
+  try {
+    return clock.now();
+  } catch {
+    return new Date(Number.NaN);
+  }
+}
+
 /** An attestation that lapses within this many days is shown as lapsing soon. */
 export const LAPSING_DAYS = 30;
 
@@ -94,7 +106,8 @@ export function daysToLapse(expires: string, now: Date): number | undefined {
 
 /**
  * What a lookup or verify result says of a fact's attestation: nothing for a fact not attested.
- * A current attestation that lapses within {@link LAPSING_DAYS} also says in how many days.
+ * A current attestation of a fact served as attested that lapses within {@link LAPSING_DAYS} also
+ * says in how many days.
  */
 export function attestFields(
   fact: Fact,
@@ -106,8 +119,18 @@ export function attestFields(
   return {
     attestExpires: expires,
     ...(ref !== undefined ? { attestRef: ref } : {}),
-    ...(days !== undefined && days <= LAPSING_DAYS ? { attestLapsesInDays: days } : {}),
+    ...(days !== undefined && days <= LAPSING_DAYS && servedAttested(fact)
+      ? { attestLapsesInDays: days }
+      : {}),
   };
+}
+
+/**
+ * Whether a fact is served as attested while its attestation holds: in attested mode, with a value
+ * and a source, as verification requires before it reads the attestation.
+ */
+function servedAttested(fact: Fact): boolean {
+  return fact.mode === "attested" && fact.state === "present" && fact.source !== undefined;
 }
 
 /** How a store's attested facts stand: current, lapsing within {@link LAPSING_DAYS}, lapsed. */
@@ -116,7 +139,10 @@ export interface AttestationCounts {
   attested: number;
   /** Current, but lapsing within {@link LAPSING_DAYS}. */
   lapsing: number;
-  /** Lapsed, or with no readable attestation: served as unverified until a person renews them. */
+  /**
+   * Lapsed, with no readable attestation, or with no value or source: served as unverified until a
+   * person renews or repairs them.
+   */
   lapsed: number;
 }
 
@@ -126,7 +152,10 @@ export function attestationCounts(facts: Iterable<Fact>, now: Date): Attestation
   for (const fact of facts) {
     if (fact.mode !== "attested") continue;
     counts.attested++;
-    const days = fact.attest === undefined ? undefined : daysToLapse(fact.attest.expires, now);
+    const days =
+      fact.attest === undefined || !servedAttested(fact)
+        ? undefined
+        : daysToLapse(fact.attest.expires, now);
     if (days === undefined) counts.lapsed++;
     else if (days <= LAPSING_DAYS) counts.lapsing++;
   }

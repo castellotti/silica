@@ -1,4 +1,4 @@
-// The four tools, registered with Pi against an engine that runs in this process. Their wording,
+// The tools, registered with Pi against an engine that runs in this process. Their wording,
 // input shapes and result shapes are the MCP server's; only the host's calling convention differs
 // (a failure is thrown, a result carries its data in `details`).
 
@@ -10,6 +10,7 @@ import {
   lookupOutput,
   lookupSearch,
   oneLine,
+  ProposeInput,
   StatusInput,
   SubmitInput,
   statusReport,
@@ -74,7 +75,11 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promis
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
 
-/** Registers `silica_lookup`, `silica_verify`, `silica_submit` and `silica_status`. */
+/**
+ * Registers `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose` and `silica_status`.
+ * Pi takes its tools before the deployment is read, so `silica_propose` is always there; where the
+ * deployment lists no repositories it says so.
+ */
 export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
   const run = async <T>(
     ctx: ExtensionToolContext,
@@ -182,6 +187,33 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
           ...(args.ref !== undefined ? { ref: args.ref } : {}),
           ...(args.said !== undefined ? { said: args.said } : {}),
           ...(args.tags !== undefined ? { tags: args.tags } : {}),
+          ...deadlineOf(settings),
+        });
+        return answer(result, max, ["missingTerms"]);
+      });
+    },
+  });
+
+  pi.registerTool({
+    name: "silica_propose",
+    label: "Silica propose upstream",
+    description: TOOL_TEXT.silica_propose.description,
+    promptSnippet: "Propose a person's attested fact to the repository it is about",
+    parameters: parameters(ProposeInput),
+    // It writes to another repository, as a pull or merge request: never read-only, never an overwrite.
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    async execute(_id, params, _signal, _update, ctx) {
+      const args = parse(ProposeInput, params);
+      return run(ctx, async (engine, settings, max) => {
+        const result = await engine.propose({
+          fact: args.fact,
+          target: {
+            repo: args.target.repo,
+            path: args.target.path,
+            ...(args.target.ref !== undefined ? { ref: args.target.ref } : {}),
+          },
+          edit: args.edit,
+          ...storeOf(settings, args.store),
           ...deadlineOf(settings),
         });
         return answer(result, max, ["missingTerms"]);

@@ -10,6 +10,8 @@ import { oneLine } from "./redact.ts";
 import {
   LookupInput,
   LookupOutput,
+  ProposeInput,
+  ProposeOutput,
   StatusInput,
   StatusOutput,
   SubmitInput,
@@ -358,6 +360,39 @@ export async function createSilicaServer(
         return answer(result, max, ["missingTerms"]);
       }),
   );
+
+  // Offered only where the deployment lists repositories to propose to.
+  if (engine.upstreamRepos > 0) {
+    server.registerTool(
+      "silica_propose",
+      {
+        ...TOOL_TEXT.silica_propose,
+        inputSchema: ProposeInput,
+        outputSchema: ProposeOutput,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+      },
+      (args) =>
+        guarded("silica_propose", options, async () => {
+          const result = await engine.propose({
+            fact: args.fact,
+            target: {
+              repo: args.target.repo,
+              path: args.target.path,
+              ...(args.target.ref !== undefined ? { ref: args.target.ref } : {}),
+            },
+            edit: args.edit,
+            ...(args.store !== undefined ? { store: args.store } : {}),
+            ...deadline,
+          });
+          return answer(result, max, ["missingTerms"]);
+        }),
+    );
+  }
 
   server.registerTool(
     "silica_status",

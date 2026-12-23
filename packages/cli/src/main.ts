@@ -32,6 +32,7 @@ import {
 import { hookCommand } from "./hook.ts";
 import { initStore } from "./init.ts";
 import { mcpCommand } from "./mcp.ts";
+import { proposeCommand } from "./propose.ts";
 import { researchCommand } from "./research.ts";
 import { reviewCommand, verifyPrCommand } from "./review.ts";
 import { directoryCommand, storeCommand } from "./stores.ts";
@@ -83,6 +84,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await submitCommand(rest, io);
       case "teach":
         return await teachCommand(rest, io);
+      case "propose":
+        return await proposeCommand(rest, io);
       case "hook":
         return await hookCommand(rest, io);
       case "mcp":
@@ -347,6 +350,9 @@ async function status(args: readonly string[], io: Io): Promise<number> {
         days: days.length,
       },
       gaps: { open: gapList.filter((g) => g.status === "open").length, total: gapList.length },
+      ...(engine.upstreamRepos > 0
+        ? { upstream: (engine.config.upstream?.repos ?? []).map((r) => r.repo) }
+        : {}),
       stateProblems: engine.state.problems(),
     };
   });

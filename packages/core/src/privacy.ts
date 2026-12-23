@@ -5,7 +5,7 @@ import type { Attribution } from "./config.ts";
 import { isPlainObject, join } from "./validate/kit.ts";
 
 /** Structured records Silica persists or emits. */
-export type RecordKind = "gap" | "counter" | "cache" | "ledger" | "change" | "log";
+export type RecordKind = "gap" | "counter" | "cache" | "ledger" | "change" | "log" | "upstream";
 
 /** Free text Silica writes to a forge or a log. */
 export type TextKind = "commit-message" | "pr-body" | "log-line";
@@ -117,6 +117,7 @@ const POLICY: Readonly<Record<RecordKind, { scanned: boolean; dateOnly: boolean 
   ledger: { scanned: true, dateOnly: false },
   change: { scanned: false, dateOnly: false },
   log: { scanned: true, dateOnly: false },
+  upstream: { scanned: true, dateOnly: false },
 };
 
 /** A time of day anywhere in a string (`10:30`, `2026-11-11T10:30`, `2026-11-11 10:30:00`). */

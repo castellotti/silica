@@ -1,8 +1,5 @@
 // The `submit` command: a value with the source it was found in, for the store to check and take.
 
-import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
-import { MAX_SUBMIT_VALUE } from "@castellotti/core";
 import type { SubmitResult } from "@castellotti/runtime";
 import {
   EXIT,
@@ -11,6 +8,7 @@ import {
   parse,
   positiveInt,
   print,
+  readTextFile,
   storeOf,
   UsageError,
   withEngine,
@@ -76,16 +74,7 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
   let value = typeof values.value === "string" ? values.value : undefined;
   if (typeof values["value-file"] === "string") {
     if (value !== undefined) throw new UsageError("Give --value or --value-file, not both.");
-    const file = resolve(io.cwd, values["value-file"]);
-    const info = await stat(file).catch(() => {
-      throw new UsageError(`Cannot read ${values["value-file"]}.`);
-    });
-    if (!info.isFile() || info.size > MAX_SUBMIT_VALUE * 4) {
-      throw new UsageError(`${values["value-file"]} is not a file of a reasonable size.`);
-    }
-    value = await readFile(file, "utf8").catch(() => {
-      throw new UsageError(`Cannot read ${values["value-file"]}.`);
-    });
+    value = await readTextFile(io, values["value-file"]);
   }
   if (value === undefined) throw new UsageError(usage);
   const sources = [

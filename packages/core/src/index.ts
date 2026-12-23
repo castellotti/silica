@@ -22,6 +22,7 @@ export * from "./repair.ts";
 export * from "./research.ts";
 export * from "./submit.ts";
 export * from "./terms.ts";
+export * from "./upstream.ts";
 export {
   DEFAULT_DEADLINE_MS,
   DEFAULT_MAX_AGE,
@@ -29,6 +30,7 @@ export {
   validateStoreConfig,
 } from "./validate/config.ts";
 export {
+  BRANCH,
   type Issue,
   isDate,
   isDatetime,

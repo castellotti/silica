@@ -207,6 +207,27 @@ export interface LedgerEntry {
 }
 
 /**
+ * An upstream proposal of an attested fact, kept in the state so that a later promotion knows where
+ * the fact was proposed. Losing it loses only that convenience.
+ */
+export interface UpstreamRecord {
+  store: string;
+  key: FactKey;
+  repo: string;
+  path: string;
+  heading: string;
+  level: number;
+  /** The branch the proposal targets, when one was given or configured. */
+  base?: string;
+  /** Silica's branch of the proposal. */
+  branch: string;
+  /** The pull or merge request, once opened. */
+  url?: string;
+  /** ISO datetime of the proposal. */
+  at: string;
+}
+
+/**
  * Deployment-local state (not in git). See the state-file package for the JSON implementation.
  * Calls should return promptly: core has no timers, so the verifier cannot bound a hung
  * `getVerdict` (it does not wait for `putVerdict`).

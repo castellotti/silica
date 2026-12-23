@@ -57,6 +57,20 @@ value, `ref` or `said` that holds an e-mail or IP address, or a label such as `e
 for its own pull request text, but it cannot tell what else is private: a client should show the
 person exactly what will be recorded before it submits.
 
+## Upstream proposals
+
+Proposing a person's attested fact to another repository ([upstream.md](upstream.md)) is off unless
+the deployment file lists that repository under `upstream.repos`. It uses the credentials the
+deployment already holds for its writers, and nothing else. A change goes out only on Silica's own
+`silica/upstream-*` branch, so it never lands on the default branch and nothing else is
+force-pushed. It is always a pull or merge request for a person to merge, and auto-merge is never
+requested. The file is read with the git fetcher under `egress.allow`.
+
+The section's text is the caller's. Silica checks that it holds the fact's value and changes no
+other section, and it refuses the same addresses and labels as in its own pull request text. Whether
+the text is true is the person's word. The pull request names the person only where the store
+credits contributors.
+
 ## Credentials
 
 Silica holds credentials only as the _names_ of environment variables in configuration

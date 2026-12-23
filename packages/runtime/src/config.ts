@@ -198,6 +198,9 @@ function finish(raw: unknown, source: string, base: string, env: NodeJS.ProcessE
   for (const store of config.stores) {
     if (store.path !== undefined) store.path = absolute(store.path, base);
   }
+  for (const repo of config.upstream?.repos ?? []) {
+    if (repo.checkout !== undefined) repo.checkout = absolute(repo.checkout, base);
+  }
   const stateDir = config.state !== undefined ? absolute(config.state, base) : defaultStateDir(env);
   config.state = stateDir;
   return { config, stateDir };

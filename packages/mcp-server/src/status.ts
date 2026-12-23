@@ -79,12 +79,16 @@ export async function statusReport(engine: Engine) {
       ...lines,
       `Lookups: ${lookups.total} (${lookups.notCovered} not covered) over ${lookups.days} day(s).`,
       `Gaps: ${gaps.open} open of ${gaps.total}.`,
+      ...(engine.upstreamRepos > 0
+        ? [`Upstream proposals: ${engine.upstreamRepos} repository(ies).`]
+        : []),
     ].join("\n"),
     stores,
     directories: engine.directories().length,
     listed: engine.listed().length,
     lookups,
     gaps,
+    ...(engine.upstreamRepos > 0 ? { upstream: { repos: engine.upstreamRepos } } : {}),
     capabilities: { llm: false, write: modes.length > 0 ? modes.join(",") : "disabled" },
   };
 }

@@ -185,6 +185,47 @@ export const SubmitInput = z.object({
   store,
 });
 
+const UpstreamEditSchema = z.object({
+  kind: z
+    .enum(["append-section", "replace-section"])
+    .describe(
+      "append-section adds a section at the end of the file; replace-section replaces the text under an existing heading (its subsections are kept).",
+    ),
+  heading: z.string().min(1).max(120).describe("The section's heading, as plain text without '#'."),
+  level: z
+    .number()
+    .int()
+    .min(1)
+    .max(6)
+    .optional()
+    .describe("The heading's level (2 for '##'). Default for a new section: 2."),
+  text: z
+    .string()
+    .min(1)
+    .max(65_536)
+    .describe("The section's text, written by you and confirmed by the person; markdown."),
+});
+
+export const ProposeInput = z.object({
+  fact: z.string().min(1).max(400).describe("The key (concept#fact) of an attested fact."),
+  target: z.object({
+    repo: z
+      .string()
+      .min(1)
+      .max(400)
+      .describe("The repository, as the deployment lists it (silica_status says whether any are)."),
+    path: z.string().min(1).max(400).describe("A markdown file (.md) in it, relative to its root."),
+    ref: z
+      .string()
+      .min(1)
+      .max(255)
+      .optional()
+      .describe("The branch to read and propose to. Default: the one the deployment configures."),
+  }),
+  edit: UpstreamEditSchema,
+  store,
+});
+
 export const StatusInput = z.object({});
 
 const Verdict = z.looseObject({
@@ -354,6 +395,34 @@ export const SubmitOutput = z.looseObject({
   truncated: Truncated,
 });
 
+export const ProposeOutput = z.looseObject({
+  store: z.string(),
+  outcome: z.enum(["proposed", "rejected", "refused"]),
+  reason: z.string().optional(),
+  detail: z.string(),
+  key: z.string().optional(),
+  mode: z.enum(["derived", "pinned"]).optional(),
+  missingTerms: z.array(z.string()).optional(),
+  target: z
+    .looseObject({
+      repo: z.string(),
+      path: z.string(),
+      heading: z.string(),
+      level: z.number().int(),
+      base: z.string().optional(),
+    })
+    .optional(),
+  proposal: z
+    .looseObject({
+      status: z.string(),
+      url: z.string().optional(),
+      branch: z.string().optional(),
+      detail: z.string(),
+    })
+    .optional(),
+  truncated: Truncated,
+});
+
 export const StatusOutput = z.looseObject({
   summary: z.string(),
   stores: z.array(
@@ -384,6 +453,7 @@ export const StatusOutput = z.looseObject({
     days: z.number().int(),
   }),
   gaps: z.looseObject({ open: z.number().int(), total: z.number().int() }),
+  upstream: z.looseObject({ repos: z.number().int() }).optional(),
   capabilities: z.looseObject({ llm: z.boolean(), write: z.string() }),
   truncated: Truncated,
 });

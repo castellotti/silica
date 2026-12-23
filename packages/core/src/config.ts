@@ -180,6 +180,24 @@ export interface OAuthConfig {
 }
 
 /** `silica.config.yaml` for a deployment. */
+/** The writers an upstream repository can be proposed to with. */
+export const UPSTREAM_WRITERS = ["local-git", "github", "gitlab"] as const;
+export type UpstreamWriter = (typeof UPSTREAM_WRITERS)[number];
+
+/**
+ * A repository outside the stores that a person's attested fact may be proposed to (a service's own
+ * README, say). Only listed repositories receive a proposal, with the deployment's credentials.
+ */
+export interface UpstreamRepo {
+  /** The repository's https URL, compared exactly (host and path). */
+  repo: string;
+  writer: UpstreamWriter;
+  /** `local-git` only: a clone of the repository (its root), whose `origin` is `repo`. */
+  checkout?: string;
+  /** The branch proposals target and are read from. Default: the repository's default branch. */
+  base?: string;
+}
+
 export interface DeploymentConfig {
   stores: StoreEntry[];
   directories: DirectoryEntry[];
@@ -201,4 +219,6 @@ export interface DeploymentConfig {
     chat?: ChatConfig;
   };
   deadlineMs: number;
+  /** Repositories a person's attested fact may be proposed to. Absent: no upstream proposals. */
+  upstream?: { repos: UpstreamRepo[] };
 }

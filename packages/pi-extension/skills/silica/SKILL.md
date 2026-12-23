@@ -9,7 +9,7 @@ Silica holds facts that each name a source. Every time you ask, it checks the fa
 source again and tells you how far to trust it. Use it instead of your memory for anything the store
 may hold.
 
-The tools are `silica_lookup`, `silica_verify`, `silica_submit` and `silica_status`. If Silica runs
+The tools are `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose` and `silica_status`. If Silica runs
 as a remote server they appear as `mcp__silica__silica_lookup` and so on; they work the same.
 
 ## When to look up

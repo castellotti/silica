@@ -148,7 +148,7 @@ describe("a server in the settings", () => {
     expect(calls.commands).toEqual(["silica"]);
   });
 
-  it("is left out when there is none: the four tools are registered instead", async () => {
+  it("is left out when there is none: its own tools are registered instead", async () => {
     const { calls, pi } = recorder();
     await createSilicaExtension({ agentDir })(pi);
     expect(calls.servers).toEqual([]);
@@ -156,6 +156,7 @@ describe("a server in the settings", () => {
       "silica_lookup",
       "silica_verify",
       "silica_submit",
+      "silica_propose",
       "silica_status",
     ]);
     expect(calls.commands).toEqual(["silica"]);

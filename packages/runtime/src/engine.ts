@@ -37,6 +37,8 @@ import {
   searchesOf,
   sha256Hex,
   timeOf,
+  type UpstreamRepo,
+  upstreamAllowRule,
   type Verdict,
   verifyFact,
   type WritePolicy,
@@ -61,21 +63,14 @@ import {
 import {
   bundlePrefix,
   defaultBranch,
-  githubWriter,
-  gitlabWriter,
   localGitWriter,
-  parseGithubRemote,
-  parseGitlabRemote,
   recipeWriter,
   remoteUrl,
-  tokenSource,
-  unavailable,
 } from "@castellotti/writers";
 import { type ClaimRequest, type ClaimResult, checkClaim } from "./claim.ts";
 import { type CloneOptions, cloneOrigin, clonePath, ensureClone, refreshClone } from "./clone.ts";
 import type { LoadedConfig, ScopeDefaults } from "./config.ts";
 import { type GenerateReport, type GenerateRequest, generate } from "./generate.ts";
-import { githubAuthFromEnv } from "./github-auth.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
 import { inlineResearch, type ResearchReport, researchGaps } from "./research.ts";
@@ -83,6 +78,14 @@ import { chatResearcher } from "./research-chat.ts";
 import { credentialNames, harnessResearcher } from "./research-harness.ts";
 import { FormatStore } from "./store-format.ts";
 import { type SubmitRequest, type SubmitResult, submit } from "./submit.ts";
+import {
+  forgeWriter,
+  type ProposeRequest,
+  type ProposeResult,
+  proposeUpstream,
+  type UpstreamContext,
+  upstreamWriter,
+} from "./upstream.ts";
 
 /** Fetcher settings that are not part of the deployment file (trust roots, test resolvers). */
 export interface FetcherSettings {
@@ -164,6 +167,11 @@ export interface EngineOptions extends LoadedConfig {
   researcher?: Researcher;
   /** Waits for `ms` milliseconds; replaced in tests of the retry in {@link Engine.verify}. */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * For tests: what reads an upstream repository's file and what writes to it, in place of the
+   * git fetcher and the repository's writer. The write policy still applies.
+   */
+  upstream?: Partial<Pick<UpstreamContext, "fetch" | "writer">>;
 }
 
 /**
@@ -531,6 +539,7 @@ export class Engine {
   readonly #stores: StoreRuntime[];
   readonly #directories: DirectoryRuntime[];
   readonly #build: (config: StoreConfig, root: string) => LookupStore["fetchers"];
+  readonly #fetchersFor: (sources: readonly AllowRule[], root: string) => LookupStore["fetchers"];
   readonly #defaults: ScopeDefaults;
   readonly #stateDir: string;
   readonly #shell: Shell;
@@ -539,6 +548,7 @@ export class Engine {
   readonly #researcher: Researcher | undefined;
   readonly #allowLocalRemotes: boolean;
   readonly #sleep: (ms: number) => Promise<void>;
+  readonly #upstream: EngineOptions["upstream"];
   readonly #timers: NodeJS.Timeout[] = [];
   /** State writes of lookups that have already answered. */
   readonly #writes = new Set<Promise<void>>();
@@ -556,6 +566,7 @@ export class Engine {
     this.#readOnly = options.readOnly ?? false;
     this.#allowLocalRemotes = options.allowLocalRemotes ?? false;
     this.#sleep = options.sleep ?? SYSTEM_SLEEP;
+    this.#upstream = options.upstream;
     this.state = new FileStateStore({ dir: options.stateDir });
     const settings = options.fetchers ?? {};
     const egress = options.config.egress?.allow;
@@ -596,6 +607,7 @@ export class Engine {
         }),
       };
     };
+    this.#fetchersFor = fetchersFor;
     this.#build = (config, root) => fetchersFor(config.sources.allow, root);
     this.#researcher =
       options.researcher ?? this.#configuredResearcher(options.config, fetchersFor);
@@ -905,38 +917,13 @@ export class Engine {
     ]);
     if (mode === "recipe") return recipeWriter({ base, pathPrefix: prefix ?? "" });
     if (mode === "bot") {
-      const gitlab = this.config.credentials.gitlab;
-      const lab = remote === undefined ? undefined : parseGitlabRemote(remote, gitlab?.hosts ?? []);
-      if (lab !== undefined) {
-        const token = gitlab === undefined ? undefined : process.env[gitlab.tokenEnv];
-        if (!token) {
-          return unavailable(
-            "No GitLab credential is available (credentials.gitlab in the deployment config, and its environment variable).",
-          );
-        }
-        return gitlabWriter({
-          project: lab,
-          token: async () => token,
-          base,
-          pathPrefix: prefix ?? "",
-          now: () => this.#clock.now().getTime(),
-        });
-      }
-      const repo = remote === undefined ? undefined : parseGithubRemote(remote);
-      const auth = githubAuthFromEnv(this.config.credentials.github, process.env);
-      if (repo === undefined || auth === undefined) {
-        return unavailable(
-          repo === undefined
-            ? "The store's remote is not a GitHub or GitLab repository, so the bot writer cannot propose changes."
-            : "No GitHub credential is available (credentials.github in the deployment config, and its environment variable).",
-        );
-      }
-      return githubWriter({
-        repo,
-        token: tokenSource(auth, { now: () => this.#clock.now().getTime() }),
+      return forgeWriter(remote, {
+        credentials: this.config.credentials,
+        env: process.env,
+        now: () => this.#clock.now().getTime(),
         base,
         pathPrefix: prefix ?? "",
-        now: () => this.#clock.now().getTime(),
+        what: "The store's remote",
       });
     }
     return disabledWriter;
@@ -1160,6 +1147,74 @@ export class Engine {
       },
       request,
     );
+  }
+
+  /** How many repositories the deployment proposes attested facts to (see {@link Engine.propose}). */
+  get upstreamRepos(): number {
+    return this.config.upstream?.repos.length ?? 0;
+  }
+
+  /**
+   * Proposes a person's attested fact to a repository the deployment lists, as the caller's edit of
+   * one markdown section (see `proposeUpstream`). The file is read with the git fetcher, under the
+   * deployment's egress bound, and the change goes out through that repository's writer under the
+   * store's write policy. Where it went is kept in the state, for a later promotion.
+   */
+  async propose(request: ProposeRequest): Promise<ProposeResult> {
+    const context = await this.#pinContext(request.store);
+    const store = context.store;
+    return proposeUpstream(
+      {
+        storeId: context.storeId,
+        okf: context.okf,
+        write: store.config.write,
+        allowRegex: store.config.sources.allowRegexExtractor,
+        repos: this.config.upstream?.repos ?? [],
+        egress: context.egress,
+        clock: this.#clock,
+        parseYaml: context.parseYaml,
+        deadlineMs: context.deadlineMs,
+        fetch:
+          this.#upstream?.fetch ??
+          (async (repo, recipe, expiresAt) => {
+            // The listing is the repository's allowlist: only it is read, never the store's sources.
+            const rule = upstreamAllowRule(repo.repo);
+            const git = this.#fetchersFor(rule ? [rule] : [], context.root).git;
+            if (git === undefined) {
+              return { ok: false, reason: "unreachable", detail: "no git fetcher is available" };
+            }
+            return git.fetch(recipe, { deadline: { expiresAt } });
+          }),
+        writer: (repo, base) => this.#upstreamWriter(repo, base, store),
+        record: (record) => this.state.putUpstream(record),
+      },
+      request,
+    );
+  }
+
+  /** A listed repository's writer under the store's write policy, built when first used. */
+  #upstreamWriter(repo: UpstreamRepo, base: string | undefined, store: LookupStore): Writer {
+    const mode = repo.writer === "local-git" ? "local" : "bot";
+    const policy = this.#policy({ ...store.config.write, mode });
+    let made: Promise<Writer> | undefined;
+    const lazy: Writer = {
+      kind: repo.writer,
+      propose: async (req, deadline) => {
+        const given = this.#upstream?.writer;
+        made ??=
+          given !== undefined
+            ? Promise.resolve(given(repo, base))
+            : upstreamWriter(repo, {
+                credentials: this.config.credentials,
+                env: process.env,
+                now: () => this.#clock.now().getTime(),
+                worktrees: join(this.#stateDir, "worktrees", "upstream"),
+                ...(base !== undefined ? { base } : {}),
+              });
+        return (await made).propose(req, deadline);
+      },
+    };
+    return governed(lazy, policy, this.#confirm);
   }
 
   /** Whether a research adapter is configured (see {@link EngineOptions.researcher}). */

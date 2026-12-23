@@ -28,6 +28,8 @@ export {
   ExtractSchema,
   LookupInput,
   LookupOutput,
+  ProposeInput,
+  ProposeOutput,
   SourceSchema,
   StatusInput,
   StatusOutput,

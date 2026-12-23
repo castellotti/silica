@@ -1,7 +1,9 @@
 // What every command shares: the process surroundings, exit codes, argument parsing and output.
 
+import { readFile, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import type { Confirmer, Researcher, Shell } from "@castellotti/core";
+import { type Confirmer, MAX_SUBMIT_VALUE, type Researcher, type Shell } from "@castellotti/core";
 import {
   Engine,
   type FoundDeployment,
@@ -92,6 +94,14 @@ Commands:
                                   (human:<label>), --ref where they said it (never fetched),
                                   --said their words. --expires defaults to the policy's length.
                                   Never served as checked. Exit code 1 if not accepted.
+  propose <fact-key> --repo <url> --path <file.md> (--append <heading> | --replace <heading>)
+          (--text <text> | --text-file <file>) [--level <n>] [--ref <branch>] [--deadline <ms>]
+                                  Propose a person's attested fact to the repository it is about
+                                  (one the deployment's upstream.repos lists): add a section
+                                  (--append) or replace the text under one (--replace) in a
+                                  markdown file, with the text you give. Silica reads the file
+                                  and proposes the edit only if the section holds the fact's
+                                  value. Exit code 1 if it was not proposed.
   mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
                                   Serve the tools silica_lookup, silica_verify, silica_submit and
                                   silica_status to an MCP client on stdin/stdout. Results longer than
@@ -121,7 +131,8 @@ Commands:
                                   what it supports. A source on a host the store does not allow
                                   leaves the gap as needs-allowlist, naming the host.
   status                          Show the stores (with how their attested facts stand),
-                                  directories, state directory and counters.
+                                  directories, state directory, counters and the repositories
+                                  upstream proposals go to.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]
                                   Add a store to your registry. With neither flag the store is
                                   taken from a directory that lists it.
@@ -193,6 +204,20 @@ export function helped(values: Values, io: Io): boolean {
 
 export function print(io: Io, values: Values, report: unknown, text: () => string): void {
   io.stdout(values.json ? `${JSON.stringify(report, null, 2)}\n` : text());
+}
+
+/** A text file a flag names, relative to the working directory, of at most a value's size. */
+export async function readTextFile(io: Io, name: string): Promise<string> {
+  const file = resolve(io.cwd, name);
+  const info = await stat(file).catch(() => {
+    throw new UsageError(`Cannot read ${name}.`);
+  });
+  if (!info.isFile() || info.size > MAX_SUBMIT_VALUE * 4) {
+    throw new UsageError(`${name} is not a file of a reasonable size.`);
+  }
+  return readFile(file, "utf8").catch(() => {
+    throw new UsageError(`Cannot read ${name}.`);
+  });
 }
 
 /** The items of a comma-separated list, trimmed, without empty ones. */

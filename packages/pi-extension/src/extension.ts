@@ -1,5 +1,5 @@
 // The Silica extension for Pi. Without a server in the settings it runs an engine in Pi's own
-// process and registers the four tools against it; with one, it hands the server to Pi's MCP
+// process and registers the tools against it; with one, it hands the server to Pi's MCP
 // support and registers no tools of its own. `/silica` shows what Silica holds, either way.
 
 import { homedir } from "node:os";

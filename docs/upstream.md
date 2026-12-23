@@ -1,0 +1,118 @@
+# Upstream proposals
+
+A fact a person taught Silica (an attested fact, see [authoring.md](authoring.md)) is only their
+word, and it lapses. Often the thing it is about has its own documentation: a service's README, a
+design note in a repository. The lasting fix is to change that documentation. Then the store's
+fact can be checked against it like any other source, and it no longer rests on someone's word.
+
+Silica can propose that change. The caller, for example an agent in a session with the person,
+writes the text of one markdown section and shows it to the person. Once the person confirms it,
+the caller hands it to Silica, which proposes it as a pull or merge request to that repository.
+Silica writes none of the text, and it proposes the change only if the section holds the fact's
+value. A change that does not hold the value could never be used to check the fact.
+
+## Configuration
+
+Upstream proposals are off unless the deployment file lists the repositories that may receive
+them:
+
+```yaml
+# silica.config.yaml
+upstream:
+  repos:
+    - repo: https://git.example.com/team/service-b # the repository's https URL
+      writer: gitlab # local-git | github | gitlab
+      base: main # optional: the branch to read and propose to
+    - repo: https://github.com/example/service-a
+      writer: github
+    - repo: https://git.example.com/team/service-c
+      writer: local-git
+      checkout: /work/service-c # local-git only: the root of a clone whose origin is repo
+```
+
+- **`repo`** is compared by host and path, so `…/service-b.git` and the ssh form of the same
+  repository name the same entry. It must be an https URL because Silica reads the file with its
+  git fetcher, which reads https remotes only.
+- **The writers are the store writers**, with the same credentials:
+  - `github` uses `credentials.github`, and its repository must be on github.com.
+  - `gitlab` uses `credentials.gitlab`. The host must be gitlab.com or one that
+    `credentials.gitlab.hosts` lists.
+  - `local-git` pushes from the checkout with your own git credentials and opens the pull request
+    with `gh` when it is signed in. Silica refuses to use a checkout whose `origin` is a different
+    repository.
+- **The deployment's `egress.allow`** still applies. A repository outside it is never read. The
+  store's own `sources.allow` does not apply here, because the file is not a source of the store
+  (yet).
+- **The store's write policy** decides whether to ask first: with `write.confirm: interactive` in
+  Claude Code, Pi or the command line, the person confirms the change before anything is pushed.
+  A read-only Silica (a harness plugin's hooks) never proposes.
+
+`silica status` lists the repositories. `silica_status` gives only their number, since a network
+service tells its callers no paths.
+
+## Proposing
+
+```sh
+silica propose services/service-b#port \
+  --repo https://git.example.com/team/service-b --path README.md \
+  --append "Port" --text "The service listens on port 9090."
+```
+
+Over MCP, the same call is `silica_propose`:
+
+```json
+{
+  "fact": "services/service-b#port",
+  "target": { "repo": "https://git.example.com/team/service-b", "path": "README.md" },
+  "edit": {
+    "kind": "append-section",
+    "heading": "Port",
+    "text": "The service listens on port 9090."
+  }
+}
+```
+
+The server offers this tool only when the deployment lists repositories.
+
+- **`fact`** must be an attested fact of the store that has not lapsed. A checked fact is already
+  backed by a source.
+- **`target.path`** is a markdown file (`.md`), relative to the repository's root, with no `..`.
+  `target.ref` names the branch to read and propose to, in place of the configured `base` (default:
+  the repository's default branch).
+- **The edit** is one of two kinds:
+  - `append-section` adds a section at the end of the file. `level` defaults to 2 (`##`). A file
+    that already has a section of that name at that level is refused: replace it instead.
+  - `replace-section` replaces the text under an existing heading, up to its first subsection.
+    Subsections are kept. Where the heading appears more than once, give its `level`. If the
+    heading is still not unique, the edit is refused.
+
+Silica reads the file at that branch, applies the edit, and checks two things. First, the edit
+changes nothing else: every other heading stays as it was, so text that would open a heading or
+an unclosed code block is refused. Second, the same gate that checks a submission must find the
+fact's value in the edited section, either exactly (`derived`) or with every checkable term present
+(`pinned`). If it does not, the answer names the missing terms and nothing is proposed.
+
+The change goes out on Silica's own branch, `silica/upstream-<fact>-<hash>`, never on the default
+branch. The branch is named from the fact, the repository, the file and the edit, so asking again
+gives the same branch, and the open request is returned rather than a second one. The request is
+titled "Record: <fact>". Its body says:
+
+- that the change records a person's word;
+- who it was, only where the store credits contributors (`write.attribution: credit`);
+- when they said it, until when, where (`ref`) and in what words (`said`, quoted as code);
+- that the caller wrote the text and the person confirmed it;
+- that Silica checked only that the section holds the value;
+- which store fact it is about.
+
+Auto-merge is never requested: a person reads and merges it.
+
+Silica keeps where it proposed the fact in its state directory (`upstream.json`: the repository,
+file, section, branch and link). Losing the state loses only that record. The proposal itself
+is unaffected.
+
+## Limits
+
+- Only markdown sections. Other files, and edits that span sections, are not proposed.
+- The text is the caller's. Silica checks that it holds the fact's value and changes nothing else
+  in the file. Whether it is right is the person's word, as the attestation was.
+- A person merges the change. Until then the store's fact stays attested and lapses on its date.

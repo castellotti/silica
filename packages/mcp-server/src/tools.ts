@@ -1,5 +1,5 @@
 // What each tool is called and how it is described to a model. The MCP server and the Pi extension
-// give the same four tools to different hosts; the words are kept in one place so they stay alike.
+// give the same tools to different hosts; the words are kept in one place so they stay alike.
 
 export interface ToolText {
   title: string;
@@ -44,6 +44,17 @@ export const TOOL_TEXT = {
       "'ref' for where they said it and 'said' for their own words; give 'title' and no " +
       "'target' to start a new note. It is kept as their word until it expires, never as " +
       "checked.",
+  },
+  silica_propose: {
+    title: "Propose a person's attested fact to the source it is about",
+    description:
+      "Call this after a person's word has been recorded (an attested fact) when the thing it is " +
+      "about has its own documentation in a repository this deployment lists (silica_status says " +
+      "whether any are): propose an edit of one markdown section of a file there, so the fact can " +
+      "later be checked against that file instead of resting on their word. Write the section's " +
+      "text yourself, show it to the person and call this only once they have confirmed it. " +
+      "Silica reads the file, applies the edit and proposes it for review only if the section " +
+      "holds the fact's value; otherwise it is refused with what is missing.",
   },
   silica_status: {
     title: "Show what this Silica service holds",

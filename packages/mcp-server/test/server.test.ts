@@ -8,6 +8,7 @@ import {
   createSilicaServer,
   fitLookup,
   LookupOutput,
+  ProposeOutput,
   type SilicaServerOptions,
   StatusOutput,
   SubmitOutput,
@@ -38,6 +39,7 @@ async function connect(
   mode = "disabled",
   options: SilicaServerOptions = {},
   stores = 1,
+  deployment = "",
 ): Promise<Connected> {
   root = await mkdtemp(join(tmpdir(), "silica-mcp-"));
   const store = join(root, "store");
@@ -52,7 +54,10 @@ async function connect(
     await cp(store, join(root, "second"), { recursive: true });
     entries += "  - { id: second, path: second }\n";
   }
-  await writeFile(join(root, "silica.config.yaml"), `stores:\n${entries}state: state\n`);
+  await writeFile(
+    join(root, "silica.config.yaml"),
+    `stores:\n${entries}state: state\n${deployment}`,
+  );
   const loaded = await loadDeploymentConfig(join(root, "silica.config.yaml"));
   const engine = await Engine.start({
     ...loaded,
@@ -88,6 +93,30 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("the tools", () => {
+  it("offers silica_propose only where repositories are listed, and says so in status", async () => {
+    const repo = "https://git.example.com/team-x/service-b";
+    const { client } = await connect(
+      "disabled",
+      {},
+      1,
+      `upstream:\n  repos:\n    - { repo: ${repo}, writer: gitlab }\n`,
+    );
+    const { tools } = await client.listTools();
+    const propose = tools.find((t) => t.name === "silica_propose");
+    expect(propose?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(propose?.inputSchema).toMatchObject({ type: "object" });
+    const status = await call(client, "silica_status");
+    expect(status.data.upstream).toEqual({ repos: 1 });
+    expect(status.text).not.toContain("git.example.com");
+    const refused = await call(client, "silica_propose", {
+      fact: "services/service-b#retention",
+      target: { repo: "https://git.example.com/team-x/other", path: "README.md" },
+      edit: { kind: "append-section", heading: "Retention", text: "30 days" },
+    });
+    expect(refused.data).toMatchObject({ outcome: "refused", reason: "repo-not-listed" });
+    expect(ProposeOutput.safeParse(refused.data).success).toBe(true);
+  });
+
   it("lists the four tools with schemas, descriptions and honest annotations", async () => {
     const { client } = await connect("disabled");
     const { tools } = await client.listTools();

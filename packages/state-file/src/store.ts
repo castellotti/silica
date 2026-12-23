@@ -17,6 +17,7 @@ import {
   type LedgerEntry,
   type RecordKind,
   type StateStore,
+  type UpstreamRecord,
 } from "@castellotti/core";
 import { type LockOptions, withLock } from "./lock.ts";
 
@@ -43,6 +44,7 @@ const FILES = {
   counters: "counters.json",
   gaps: "gaps.json",
   ledger: "ledger.json",
+  upstream: "upstream.json",
 } as const;
 type Section = keyof typeof FILES;
 
@@ -64,6 +66,7 @@ interface CounterFile {
 }
 type GapFile = { [id: string]: GapRecord };
 type LedgerFile = { [id: string]: LedgerEntry };
+type UpstreamFile = { [store: string]: { [key: string]: UpstreamRecord } };
 
 const GAP_STATUSES: readonly GapStatus[] = [
   "open",
@@ -250,6 +253,21 @@ export class FileStateStore implements StateStore {
     check(entry, "ledger");
     await this.#update<LedgerFile>("ledger", (file) => {
       file[ledgerId(entry.store, entry.key, entry.valueHash)] = entry;
+    });
+  }
+
+  // --- upstream proposals ------------------------------------------------------------------
+
+  /** Where a fact was last proposed upstream, if it was. */
+  async getUpstream(store: string, key: FactKey): Promise<UpstreamRecord | undefined> {
+    return own(own(await this.#read<UpstreamFile>("upstream"), store), key);
+  }
+
+  /** Records an upstream proposal; a later one for the same fact replaces it. */
+  async putUpstream(record: UpstreamRecord): Promise<void> {
+    check(record, "upstream");
+    await this.#update<UpstreamFile>("upstream", (file) => {
+      slot(file, record.store)[record.key] = record;
     });
   }
 

@@ -467,14 +467,14 @@ function attestedText(
 }
 
 /** Text as inline code, with a backtick fence longer than any run of backticks in it. */
-function inlineCode(text: string): string {
+export function inlineCode(text: string): string {
   const fence = "`".repeat(longestRun(text, "`") + 1);
   const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
 /** Text as a fenced code block whose fence no line of the text can close. */
-function fenced(text: string): string[] {
+export function fenced(text: string): string[] {
   const fence = "`".repeat(Math.max(3, longestRun(text, "`") + 1));
   return [`${fence}text`, ...text.split(/\r\n|\r|\n/), fence];
 }

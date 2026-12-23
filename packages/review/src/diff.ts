@@ -8,11 +8,15 @@ import {
   type ChangeSet,
   canonicalValue,
   type Fact,
+  NOTE_TYPE,
+  noteTagsProblem,
   PLACEHOLDER,
   type StoreConfig,
   scanMarkdown,
+  sourceResource,
+  stripFootnotes,
 } from "@castellotti/core";
-import { applyChangeToConcept, parseYaml } from "@castellotti/store-okf";
+import { applyChangeToConcept, conceptPlaceProblem, parseYaml } from "@castellotti/store-okf";
 
 /** One revision of a store: all its facts, and the files that differ between the two revisions. */
 export interface Side {
@@ -166,6 +170,9 @@ export function diffStores(base: Side, head: Side): Diff {
       changed.push({ fact, ...(old ? { before: old } : {}) });
     }
     if (before === null) {
+      // A note a person taught (only attested facts) is read whole: if it is exactly the note
+      // Silica's writer makes from its facts, nothing in it is outside them.
+      if (attestedNote(concept, inHead, after, head.config)) continue;
       outside.push({
         path,
         reason: "a new concept; its facts are checked, but a person reads the rest",
@@ -197,17 +204,96 @@ export function diffStores(base: Side, head: Side): Diff {
       outside.push({ path, reason: `the change could not be replayed: ${(e as Error).message}` });
       continue;
     }
-    const a = partsOf(replayed);
-    const b = partsOf(after);
-    if (a === undefined || b === undefined) {
-      outside.push({ path, reason: "the frontmatter could not be read" });
-    } else if (a.body !== b.body) {
-      outside.push({ path, reason: "text outside the facts was changed" });
-    } else if (recipesChanged(partsOf(before)?.frontmatter, b.frontmatter)) {
-      outside.push({ path, reason: "a source recipe that was already there was changed" });
-    } else if (others(a.frontmatter) !== others(b.frontmatter)) {
-      outside.push({ path, reason: "frontmatter other than the facts' own keys was changed" });
-    }
+    const reason = replayDiffers(replayed, after, before);
+    if (reason !== undefined) outside.push({ path, reason });
   }
   return { changed, outside };
+}
+
+/** Why the head's file is not the replayed one apart from Silica's own keys, if it is not. */
+function replayDiffers(replayed: string, after: string, before: string | null): string | undefined {
+  const a = partsOf(replayed);
+  const b = partsOf(after);
+  if (a === undefined || b === undefined) return "the frontmatter could not be read";
+  if (a.body !== b.body) return "text outside the facts was changed";
+  if (before !== null && recipesChanged(partsOf(before)?.frontmatter, b.frontmatter)) {
+    return "a source recipe that was already there was changed";
+  }
+  if (others(a.frontmatter) !== others(b.frontmatter)) {
+    return "frontmatter other than the facts' own keys was changed";
+  }
+  return undefined;
+}
+
+/**
+ * Whether a new concept is a note a person taught, and nothing else: in the folder the store's
+ * (base) policy makes notes in, where the store takes attested submissions; every fact attested;
+ * and the file exactly what the submit gate writes from those facts (type `Note`, the title, valid
+ * tags, no description, the one attestation source), every frontmatter key included.
+ */
+function attestedNote(
+  concept: string,
+  facts: readonly Fact[],
+  after: string,
+  config: StoreConfig,
+): boolean {
+  const folder = config.teach?.folder;
+  if (
+    folder === undefined ||
+    !concept.startsWith(`${folder}/`) ||
+    conceptPlaceProblem(concept, config.exclude) !== undefined ||
+    !config.sources.allowAttestedSubmissions ||
+    config.write.attribution !== "credit"
+  ) {
+    return false;
+  }
+  if (
+    facts.length === 0 ||
+    facts.some(
+      (f) => f.mode !== "attested" || f.state !== "present" || f.source?.kind !== "attested",
+    )
+  ) {
+    return false;
+  }
+  const head = partsOf(after);
+  if (head === undefined) return false;
+  const { type, title, description, tags } = head.frontmatter;
+  if (type !== NOTE_TYPE || typeof title !== "string" || description !== undefined) return false;
+  if (
+    tags !== undefined &&
+    (!Array.isArray(tags) || tags.length === 0 || noteTagsProblem(tags) !== undefined)
+  ) {
+    return false;
+  }
+  const newConcept = { type, title, ...(tags !== undefined ? { tags: tags as string[] } : {}) };
+  let replayed: string | null = null;
+  try {
+    for (const fact of facts) {
+      // The gate writes the value with its source's footnote; the value read back carries the
+      // reference, so it is replayed without it (anything else stripped shows as a change).
+      const change: ChangeSet = {
+        ...changeFor(fact, false),
+        value: stripFootnotes(fact.value ?? ""),
+        source: {
+          id: fact.sourceId ?? "",
+          resource: sourceResource({ kind: "attested" }),
+          recipe: { kind: "attested" },
+        },
+      };
+      const next = applyChangeToConcept(
+        replayed === null ? { ...change, op: "create-concept", newConcept } : change,
+        replayed,
+        config,
+      );
+      if (next !== undefined) replayed = next;
+    }
+  } catch {
+    return false;
+  }
+  const made = replayed === null ? undefined : partsOf(replayed);
+  if (made === undefined || made.body !== head.body) return false;
+  // Only the timestamps Silica stamps may differ; `sources[]` and every recipe must be the gate's.
+  const stamped = ({ verified: _v, generated: _g, ...rest }: Record<string, unknown>) =>
+    canonicalValue(rest);
+  return stamped(made.frontmatter) === stamped(head.frontmatter);
 }

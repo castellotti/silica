@@ -39,7 +39,11 @@ export const TOOL_TEXT = {
       "rejected with what is missing. Never include the source's text: only where it is. " +
       "Set 'store' to the store the fact is labelled with. 'target' is the fact key to " +
       "correct, or the concept id to add a fact to; a lookup's 'research' directive gives a " +
-      "gapId instead.",
+      "gapId instead. To record what a person told you, where the store allows it: show them " +
+      "the wording and submit only once they have confirmed it, with source {kind: 'attested'}, " +
+      "'ref' for where they said it and 'said' for their own words; give 'title' and no " +
+      "'target' to start a new note. It is kept as their word until it expires, never as " +
+      "checked.",
   },
   silica_status: {
     title: "Show what this Silica service holds",

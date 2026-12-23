@@ -142,11 +142,21 @@ How to show what Silica said:
 ### Teaching
 
 A person's correction or addition ("treat X as Y", "Z was retired in March") becomes an
-**attested** submission: `silica_submit` with the source `{ kind: "attested" }`, the value in the
-person's words as the client confirmed them, `attestExpires` (the date until which the attestation
-holds), and a `target`: the fact key it corrects, or an existing concept it adds a fact to (or the
-`gapId` of a gap that names one). A submission cannot create a new concept. It goes through the
-same submit gate as any other submission and is proposed by the store's writer like any change.
+**attested** submission:
+
+1. **Draft** the statement: one fact, in plain words, close to what the person said.
+2. **Confirm** it with the person: show the wording, and where it will go, and submit only once they
+   agree. A person's word is only worth recording as theirs if it is what they meant.
+3. **Submit** it with `silica_submit`: the source `{ kind: "attested" }`, the confirmed value,
+   `ref` for where they said it (a link or reference to the conversation, never fetched), `said`
+   for their own words when the value tidies them, `attestExpires` (the date until which it holds,
+   unless the store sets a default), and where it goes: the fact key it corrects, an existing
+   concept it adds a fact to, the `gapId` of a gap, or, in a store with a notes folder
+   (`teach.folder`, [authoring.md](authoring.md)), a `title` for a new note.
+
+It goes through the same submit gate as any other submission and is proposed by the store's writer
+like any change. If the person names a source that says the same, submit it with that source
+instead: it is then checked, and does not lapse.
 
 A store takes it only when it allows it (`sources.allowAttestedSubmissions`) and credits
 contributors (`write.attribution: credit`), and only from a caller the transport labels (a static
@@ -154,7 +164,9 @@ token's label or the OAuth subject on the network service): the attestation is r
 label, as `human:<label>`. To credit each person, have each call with their own token or identity;
 with one shared token, every attestation is credited to that token. Once the change is in the store
 (merged, or applied by the client under `recipe`), a lookup shows the fact as `attested` until the
-date passes, and as unverified (`expired`) after it.
+date passes, and as unverified (`expired`) after it. Never present an attested fact as checked: say
+it is a person's word, whose, and until when. When a lookup marks it as lapsing soon, ask the
+person whether it still holds, and submit it again with a later date if it does.
 
 A client that **rebuilds its store from its own records** must keep what people taught in those
 records, and render it into the store as attested facts, or the next rebuild loses it. With `write.mode: recipe` Silica does

@@ -209,3 +209,70 @@ describe("a submission into a vault", () => {
     expect(sidecar.notes[A].facts).toHaveLength(3);
   });
 });
+
+describe("a note a person teaches an Obsidian vault", () => {
+  it("is made with its sidecar entry and then served as attested", async () => {
+    const { engine, vault } = await deploy(async (v) => {
+      const file = join(v, ".silica/config.yaml");
+      await replace(
+        file,
+        "allowRegexExtractor: false",
+        "allowRegexExtractor: false\n  allowAttestedSubmissions: true",
+      );
+      await replace(file, "mode: disabled, attribution: none", "mode: recipe, attribution: credit");
+      await writeFile(
+        file,
+        `${await readFile(file, "utf8")}teach: { folder: Notes/Taught, expiresDays: 90 }\n`,
+      );
+    });
+    const r = await engine.submit({
+      title: "Build server",
+      value: "The build server is in the second rack.",
+      source: { kind: "attested" },
+      contributor: "alex",
+      ref: "chat://team-notes/42",
+      tags: ["infra"],
+    });
+    expect(r).toMatchObject({ outcome: "accepted", key: "Notes/Taught/build-server#build-server" });
+    const files = (r.storeUpdate?.recipe ?? []).flatMap((op) =>
+      op.op === "create_or_update_file" ? [op] : [],
+    );
+    expect(files.map((f) => f.path).sort()).toEqual([
+      ".silica/facts.json",
+      "Notes/Taught/build-server.md",
+    ]);
+    for (const f of files) {
+      await mkdir(join(vault, f.path, ".."), { recursive: true });
+      await writeFile(join(vault, f.path), f.content);
+    }
+    const { engine: after } = await deployOver(vault);
+    const found = await after.lookup({ query: "build server rack" });
+    expect(fact(found, "Notes/Taught/build-server#build-server")).toMatchObject({
+      verdict: { level: "attested" },
+      attestRef: "chat://team-notes/42",
+    });
+  });
+});
+
+/** Another engine over a vault that already exists (with what a recipe wrote into it). */
+async function deployOver(vault: string): Promise<{ engine: Engine }> {
+  // Under the test's root, so it is removed with it.
+  const dir = join(root, "again");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, "silica.config.yaml"),
+    `stores:\n  - { id: notes, path: ${JSON.stringify(vault)} }\nstate: state\n`,
+  );
+  const loaded = await loadDeploymentConfig(join(dir, "silica.config.yaml"));
+  const engine = await Engine.start({
+    ...loaded,
+    clock: { now: () => new Date(NOW) },
+    fetchers: {
+      resolve: async () => {
+        throw new Error("no network in tests");
+      },
+    },
+  });
+  engines.push(engine);
+  return { engine };
+}

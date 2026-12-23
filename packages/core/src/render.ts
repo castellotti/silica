@@ -1,7 +1,15 @@
 // The plain-text rendering of a lookup. Every fact leads with its label, so an unverified value is
 // never shown without one.
 
-import type { ListedHint, LookupResult, Problem, Verdict } from "./model.ts";
+import {
+  type AttestationCounts,
+  LAPSING_DAYS,
+  type ListedHint,
+  type LookupFact,
+  type LookupResult,
+  type Problem,
+  type Verdict,
+} from "./model.ts";
 
 /** What each problem means, in the label of an unverified fact. */
 const PROBLEM_LABELS: Readonly<Record<Problem, string>> = {
@@ -18,9 +26,13 @@ const PROBLEM_LABELS: Readonly<Record<Problem, string>> = {
 
 /**
  * The label a fact is shown with: `[VERIFIED: re-derived]`, `[TERMS PRESENT — not verified]`,
- * `[ATTESTED until 2027-01-01]`, `[UNVERIFIED: source changed]`, …
+ * `[ATTESTED until 2027-01-01]`, `[ATTESTED until 2027-01-01, lapses in 3 days]`,
+ * `[UNVERIFIED: source changed]`, …
  */
-export function labelOf(verdict: Verdict, attestExpires?: string): string {
+export function labelOf(
+  verdict: Verdict,
+  attest: Pick<LookupFact, "attestExpires" | "attestLapsesInDays"> = {},
+): string {
   switch (verdict.level) {
     case "re-derived":
     case "unchanged":
@@ -29,16 +41,33 @@ export function labelOf(verdict: Verdict, attestExpires?: string): string {
     case "terms-present":
       return "[TERMS PRESENT — not verified]";
     case "attested":
-      return attestExpires === undefined ? "[ATTESTED]" : `[ATTESTED until ${attestExpires}]`;
+      return attest.attestExpires === undefined
+        ? "[ATTESTED]"
+        : `[ATTESTED until ${attest.attestExpires}${lapsing(attest.attestLapsesInDays)}]`;
     default:
       return `[UNVERIFIED: ${verdict.problem ? PROBLEM_LABELS[verdict.problem] : "not checked"}]`;
   }
 }
 
-/** A lookup result before rendering, with the attestation expiry of each attested fact. */
-export type RenderInput = Omit<LookupResult, "summary" | "capabilities"> & {
-  attestExpires?: ReadonlyMap<string, string>;
-};
+/** `, lapses in 3 days` for an attestation lapsing soon; nothing otherwise. */
+function lapsing(days: number | undefined): string {
+  return days === undefined ? "" : `, lapses in ${plural(days, "day")}`;
+}
+
+/**
+ * `3 attested facts, 1 lapsing within 30 days, 0 lapsed`: how a store's attestations stand, for a
+ * status line; undefined for a store with none.
+ */
+export function attestationSummary(counts: AttestationCounts): string | undefined {
+  if (counts.attested === 0) return undefined;
+  return (
+    `${plural(counts.attested, "attested fact")}, ` +
+    `${counts.lapsing} lapsing within ${LAPSING_DAYS} days, ${counts.lapsed} lapsed`
+  );
+}
+
+/** A lookup result before rendering. */
+export type RenderInput = Omit<LookupResult, "summary" | "capabilities">;
 
 /** `1 fact`, `2 facts`. */
 export function plural(n: number, noun: string): string {
@@ -70,7 +99,7 @@ export function renderLookup(input: RenderInput): string {
     const { verdict } = fact;
     lines.push(
       "",
-      `${labelOf(verdict, input.attestExpires?.get(fact.key))} ${oneLine(fact.title)} (${fact.key})${from(fact.key)}`,
+      `${labelOf(verdict, fact)} ${oneLine(fact.title)} (${fact.key})${from(fact.key)}`,
     );
     if (fact.value.trim() === "") lines.push("  (no value in the store)");
     else lines.push(...indent(fact.value));

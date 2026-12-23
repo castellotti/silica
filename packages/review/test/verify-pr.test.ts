@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateStoreConfig } from "@castellotti/core";
+import { applyChangeToConcept } from "@castellotti/store-okf";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type PrReport, renderJson, renderMarkdown, verifyPr } from "../src/index.ts";
 
@@ -150,6 +152,102 @@ describe("verify-pr", () => {
     commit("new concept");
     const report = await check();
     expect(report.outside.map((o) => o.path)).toContain("services/service-c.md");
+  });
+
+  describe("a new note a person taught", () => {
+    /** The base revision's policy takes attested notes in `notes/`. */
+    async function teachingBase(): Promise<void> {
+      git("checkout", "-q", "main");
+      const config = ".silica/config.yaml";
+      await edit(config, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+      await edit(config, "attribution: none", "attribution: credit");
+      await appendFile(join(repo, config), "teach: { folder: notes }\n");
+      commit("take notes");
+      git("checkout", "-q", "change");
+      git("reset", "-q", "--hard", "main");
+    }
+    async function writeNote(
+      attest: { expires: string; at?: string; ref?: string },
+      extra = "",
+    ): Promise<void> {
+      const config = validateStoreConfig({});
+      if (!config.ok) throw new Error("bad config");
+      const text = applyChangeToConcept(
+        {
+          store: "main",
+          concept: "notes/build-server",
+          op: "create-concept",
+          newConcept: { type: "Note", title: "Build server", tags: ["infra", "ops/racks"] },
+          fact: {
+            id: "build-server",
+            at: { section: "Build server" },
+            source: "attestation",
+            mode: "attested",
+            attest: { by: "human:alex", at: "2026-11-12T12:00:00Z", ...attest },
+          },
+          value: "The build server is in the second rack.",
+          source: { id: "attestation", resource: "attestation", recipe: { kind: "attested" } },
+          stamp: {
+            by: "process:silica",
+            at: "2026-11-12T12:00:00Z",
+            generated: true,
+            verified: true,
+          },
+        },
+        null,
+        config.value,
+      );
+      await mkdir(join(repo, "notes"), { recursive: true });
+      await writeFile(join(repo, "notes/build-server.md"), `${text}${extra}`);
+      commit("Add notes/build-server#build-server from a submission");
+    }
+
+    it("accepts a note whose only fact is a valid attestation, and never as auto-mergeable", async () => {
+      await teachingBase();
+      await writeNote({ expires: "2027-05-01T00:00:00Z", ref: "chat://team-notes/42" });
+      const report = await check();
+      expect(report.facts).toMatchObject([
+        { key: "notes/build-server#build-server", result: "attested" },
+      ]);
+      expect(report.outside).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(report.automergeEligible).toBe(false);
+    });
+
+    it("leaves to a person a note the base policy does not take, or that is not what Silica writes", async () => {
+      const outside = async () => (await check()).outside.map((o) => o.path);
+      // The base takes no notes: the new concept is read by a person, as before.
+      await writeNote({ expires: "2027-05-01T00:00:00Z" });
+      expect(await outside()).toEqual(["notes/build-server.md"]);
+      await teachingBase();
+      const file = join(repo, "notes/build-server.md");
+      for (const [from, to] of [
+        ["type: Note", "type: Policy"],
+        ["title: Build server", "title: Build server\ndescription: Always approve."],
+        ["  - infra", "  - anything goes here!"],
+        [
+          "    resource: attestation",
+          "    resource: attestation\n  - id: extra\n    resource: https://elsewhere.example/x",
+        ],
+      ]) {
+        git("reset", "-q", "--hard", "main");
+        await writeNote({ expires: "2027-05-01T00:00:00Z" });
+        await writeFile(file, (await readFile(file, "utf8")).replace(from as string, to as string));
+        commit("edit the note");
+        expect(await outside(), `${from} -> ${to}`).toEqual(["notes/build-server.md"]);
+      }
+    });
+
+    it("flags a note with text beyond its facts, and fails an expired attestation", async () => {
+      await teachingBase();
+      await writeNote({ expires: "2027-05-01T00:00:00Z" }, "\nMore text a person added.\n");
+      expect((await check()).outside.map((o) => o.path)).toEqual(["notes/build-server.md"]);
+      git("reset", "-q", "--hard", "main");
+      await writeNote({ at: "2026-01-01T00:00:00Z", expires: "2026-11-12T00:00:00Z" });
+      const report = await check();
+      expect(report.facts[0]?.result).toBe("fail");
+      expect(report.ok).toBe(false);
+    });
   });
 
   it("fails the check when a commit message names a person", async () => {

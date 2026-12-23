@@ -82,11 +82,12 @@ silica generate generate.yaml         # propose concepts from declared sources; 
 silica verify-pr --base main --head HEAD   # the independent check of a store change (see docs/review.md)
 silica review 12 --post               # run that check on pull request 12 and publish the report
 silica submit --target svc/a --value 'port 8787' --file docs/a.md   # offer a value and its source; checked, then proposed
+silica teach "Builds run on host b." --title "Build host" --as alex   # record a person's word (attested; see docs/authoring.md)
 silica mcp --stdio                     # serve lookup, verify, submit and status to an MCP client (see docs/mcp.md)
 silica mcp --http                      # the same as a network service with bearer tokens and limits
 silica gaps list                       # knowledge gaps recorded by lookups
 silica research run                    # close open gaps with a research adapter, through the submit gate (see docs/research.md)
-silica status                          # stores, state directory and counters
+silica status                          # stores, attestations lapsing soon, state directory and counters
 ```
 
 Every command takes `--json`. Without `--config <file>`, the command uses the file named by

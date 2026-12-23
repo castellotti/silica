@@ -36,6 +36,7 @@ import { researchCommand } from "./research.ts";
 import { reviewCommand, verifyPrCommand } from "./review.ts";
 import { directoryCommand, storeCommand } from "./stores.ts";
 import { submitCommand } from "./submit.ts";
+import { teachCommand } from "./teach.ts";
 
 export { EXIT, type Io };
 
@@ -80,6 +81,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await generate(rest, io);
       case "submit":
         return await submitCommand(rest, io);
+      case "teach":
+        return await teachCommand(rest, io);
       case "hook":
         return await hookCommand(rest, io);
       case "mcp":
@@ -309,12 +312,16 @@ async function status(args: readonly string[], io: Io): Promise<number> {
       shown.map(async (s): Promise<StoreReport> => {
         if (s.state === "unreachable") return s;
         try {
-          const check = await engine.check(s.id);
+          const [check, attestations] = await Promise.all([
+            engine.check(s.id),
+            engine.attestations(s.id),
+          ]);
           return {
             ...s,
             revision: check.revision,
             errors: check.errors.length,
             warnings: check.warnings.length,
+            ...(attestations.attested > 0 ? { attestations } : {}),
           };
         } catch (e) {
           return { ...s, readError: e instanceof Error ? e.message : String(e) };

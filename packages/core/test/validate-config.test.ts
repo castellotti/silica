@@ -122,6 +122,32 @@ describe("store config", () => {
     );
   });
 
+  describe("teach", () => {
+    it("is absent by default and read when given", () => {
+      const none = validateStoreConfig({});
+      expect(none.ok && none.value).not.toHaveProperty("teach");
+      const r = validateStoreConfig({ teach: { folder: "team/notes/", expiresDays: 180 } });
+      expect(r.ok && r.value.teach).toEqual({ folder: "team/notes", expiresDays: 180 });
+      const days = validateStoreConfig({ teach: { expiresDays: 366 } });
+      expect(days.ok && days.value.teach).toEqual({ expiresDays: 366 });
+    });
+
+    it.each([
+      [{ teach: { folder: "notes", days: 3 } }, "teach.days", "unknown key"],
+      [{ teach: { expiresDays: 0 } }, "teach.expiresDays", ""],
+      [{ teach: { expiresDays: 367 } }, "teach.expiresDays", ""],
+      [{ teach: { expiresDays: 1.5 } }, "teach.expiresDays", ""],
+      [{ teach: { folder: "../notes" } }, "teach.folder", "not a concept path"],
+      [{ teach: { folder: "/notes" } }, "teach.folder", "not a concept path"],
+      [{ teach: { folder: ".notes" } }, "teach.folder", "starting with '.'"],
+      [{ teach: { folder: "" } }, "teach.folder", "must not be empty"],
+      [{ teach: { folder: "drafts/notes" }, exclude: ["drafts"] }, "teach.folder", "excluded"],
+      [{ teach: "notes" }, "teach", ""],
+    ])("rejects %j", (value, path, text) => {
+      expectError(validateStoreConfig(value), path, text);
+    });
+  });
+
   it("accepts a directory store", () => {
     const result = validateStoreConfig({ role: "directory" });
     expect(result.ok && result.value.role).toBe("directory");

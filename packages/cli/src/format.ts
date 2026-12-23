@@ -1,6 +1,13 @@
 // Plain-text output of the commands. JSON output is the report objects themselves.
 
-import { type GapRecord, labelOf, oneLine, shortRev } from "@castellotti/core";
+import {
+  type AttestationCounts,
+  attestationSummary,
+  type GapRecord,
+  labelOf,
+  oneLine,
+  shortRev,
+} from "@castellotti/core";
 import type {
   Clash,
   DirectoryStatus,
@@ -28,7 +35,7 @@ export function renderVerify(report: VerifyReport): string {
   ];
   for (const fact of report.facts) {
     const { verdict } = fact;
-    lines.push("", `${labelOf(verdict, fact.attestExpires)} ${oneLine(fact.title)} (${fact.key})`);
+    lines.push("", `${labelOf(verdict, fact)} ${oneLine(fact.title)} (${fact.key})`);
     if (verdict.source) {
       const rev = verdict.source.rev === undefined ? "" : ` at ${shortRev(verdict.source.rev)}`;
       lines.push(`  Source: ${oneLine(verdict.source.resource)}${rev}`);
@@ -203,6 +210,8 @@ export interface StoreReport extends StoreStatus {
   revision?: string;
   errors?: number;
   warnings?: number;
+  /** How its attested facts stand, when it has any. */
+  attestations?: AttestationCounts;
   /** Why the store could not be read. */
   readError?: string;
 }
@@ -238,6 +247,9 @@ export function renderStatus(status: StatusReport): string {
         `    revision ${shortRev(store.revision)}, ` +
           `${count(store.errors ?? 0, "error")}, ${count(store.warnings ?? 0, "warning")}`,
       );
+    }
+    if (store.attestations !== undefined) {
+      lines.push(`    ${attestationSummary(store.attestations)}`);
     }
     if (store.lastRefresh !== undefined) lines.push(`    last refreshed ${store.lastRefresh}`);
     if (store.refreshError !== undefined) {

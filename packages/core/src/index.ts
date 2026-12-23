@@ -41,6 +41,8 @@ export {
   isProblem,
   MAX_REGEX_PATTERN,
   readXSilica,
+  validateAttestRef,
+  validateAttestSaid,
   validateExtract,
   validateFactSpec,
   validateLocus,

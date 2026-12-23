@@ -18,6 +18,12 @@ the [caveats](#caveats) before quoting them.
 A fact the verifier cannot check is never shown as verified: a missing fetcher, an unreachable
 source, a source outside the allowlist, a deadline, or an unexpected error all end as `unverified`.
 
+An attested fact, and a note a person taught, is only as good as that person's word. Silica records
+who said it, when, where and in what words, and checks only that the attestation is well formed and
+has not lapsed; nothing compares it with the world in between. If it goes stale before its date,
+nothing notices. It lapses on that date and is served as `unverified` (`expired`) until a person
+renews it; a lookup marks it in the 30 days before.
+
 ## The benchmark
 
 `npm run bench` scores the real verifier against 90 labelled fact and source pairs and writes

@@ -200,6 +200,43 @@ describe("a new fact, a new note", () => {
     expect(byPath(all, "Topics/New one.md").previous).toBeNull();
   });
 
+  it("keeps an attestation's ref and said in the sidecar and reads them back", async () => {
+    const root = await vaultWith({ "other.md": "x\n" });
+    const attest = {
+      by: "human:alex",
+      at: "2026-11-15T00:00:00Z",
+      expires: "2027-05-01T00:00:00Z",
+      ref: "chat://team-notes/42",
+      said: "It moved in March.\nTo the second rack.",
+    };
+    await apply(
+      root,
+      await edits(
+        root,
+        change({
+          concept: "Notes/Build server",
+          op: "create-concept",
+          newConcept: { type: "Note", title: "Build server" },
+          fact: {
+            id: "build-server",
+            at: { section: "Build server" },
+            source: "attestation",
+            mode: "attested",
+            attest,
+          },
+          value: "The build server is in the second rack.",
+          source: { id: "attestation", resource: "attestation", recipe: { kind: "attested" } },
+        }),
+      ),
+    );
+    const store = new VaultStore({ id: "v", root });
+    expect(await store.getFact("Notes/Build server#build-server")).toMatchObject({
+      mode: "attested",
+      attest,
+      value: expect.stringContaining("second rack"),
+    });
+  });
+
   it("refuses a note that exists, one that does not, and one outside what Silica serves", async () => {
     const root = await vaultWith({
       "wiki/a.md": "# A\n",

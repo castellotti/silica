@@ -3,9 +3,13 @@
 // only if the source supports it, and the change goes out through the store's writer like a repair.
 
 import {
+  type Attest,
+  type Attribution,
   assertRecordPrivate,
+  attestWithoutTime,
   type ChangeSet,
   canonicalValue,
+  checkTextPrivacy,
   claimedText,
   conceptIdProblem,
   type Extract,
@@ -13,7 +17,10 @@ import {
   type Fact,
   type FactKey,
   isSourcePermitted,
+  MAX_ATTEST_DAYS,
   MAX_SUBMIT_VALUE,
+  NOTE_TYPE,
+  noteTagsProblem,
   PrivacyError,
   planFact,
   proposeSubmission,
@@ -24,10 +31,13 @@ import {
   slugOf,
   sourceResource,
   type Verdict,
+  validateAttestRef,
+  validateAttestSaid,
   validateExtract,
   validateSourceRecipe,
   wholeSeconds,
 } from "@castellotti/core";
+import { conceptPlaceProblem, RESERVED_FILES } from "@castellotti/store-okf";
 import { fetchSource, type PinContext } from "./pin.ts";
 
 export interface SubmitRequest {
@@ -44,6 +54,12 @@ export interface SubmitRequest {
   extract?: unknown;
   /** For an attested value: when the attestation ends (a date). Needs `attribution: credit`. */
   attestExpires?: string;
+  /** For an attested value: where the person said it (a URL or an opaque reference; never fetched). */
+  ref?: string;
+  /** For an attested value: the person's own words, stored verbatim. */
+  said?: string;
+  /** For a new note (an attested value in the store's `teach.folder`): its tags, at most 8. */
+  tags?: string[];
   /** The caller's label, from the transport. */
   contributor?: string;
   deadlineMs?: number;
@@ -64,8 +80,11 @@ export type SubmitReason =
   | "cannot-write";
 
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-/** The longest an attestation may last. */
-const MAX_ATTEST_DAYS = 366;
+const DAY_MS = 86_400_000;
+/** The UTC date (YYYY-MM-DD) of a time in milliseconds. */
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+/** Text on one line: runs of whitespace made one space, and trimmed. */
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const sameRecipe = (a: unknown, b: unknown): boolean => canonicalValue(a) === canonicalValue(b);
 
@@ -94,6 +113,8 @@ export interface SubmitContext extends PinContext {
     set(id: string, status: "resolved" | "in-progress"): Promise<void>;
   };
   count(): Promise<void>;
+  /** Whether the store has a concept of this id (a file), with facts or without. */
+  conceptExists(id: string): Promise<boolean>;
 }
 
 const refuse = (
@@ -132,6 +153,8 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     given = e.value;
   }
   const config = ctx.store.config;
+  const provenance = provenanceOf(request, recipe, config.write.attribution);
+  if (typeof provenance === "string") return invalid(provenance);
   try {
     assertRecordPrivate(
       { value: request.value, source: recipe, target: request.target },
@@ -144,63 +167,8 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     throw e;
   }
 
-  // 2. The target: an existing fact to correct, or a concept to add one to.
-  const snapshot = await ctx.okf.snapshot();
-  let target = request.target;
-  if (request.gapId !== undefined) {
-    const gap = (await ctx.gaps.list()).find((g) => g.id === request.gapId);
-    if (gap === undefined) return invalid(`The store has no gap ${sentence(request.gapId, 80)}.`);
-    const gapConcept = target?.split("#")[0];
-    if (target !== undefined && gap.concept !== undefined && gapConcept !== gap.concept) {
-      return invalid("The gap is about a different concept than the target.");
-    }
-    target ??= gap.concept;
-  }
-  if (target === undefined) {
-    return refuse(
-      storeId,
-      "rejected",
-      "no-target",
-      "Say where the value goes: a fact key to correct (concept#fact), or a concept id to add a fact to.",
-    );
-  }
-  const hash = target.indexOf("#");
-  const isFact = hash >= 0;
-  const existing = isFact ? snapshot.getFact(target as FactKey) : undefined;
-  const concept = isFact ? target.slice(0, hash) : target;
-  if (conceptIdProblem(concept) !== undefined) return invalid(`'${concept}' is not a concept id.`);
-  const inConcept = snapshot.listFacts().filter((f) => f.concept === concept);
-  if (isFact && existing === undefined) {
-    return refuse(storeId, "rejected", "unknown-target", `The store has no fact ${target}.`);
-  }
-  if (!isFact && inConcept.length === 0) {
-    return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
-  }
-
-  if (existing === undefined) {
-    const title = sectionTitle(request, target);
-    if (title === "" || title.length > 80 || /^[#>\-*|]/.test(title) || title.includes("\u0000")) {
-      return invalid("The title must be a short plain line that does not start with markup.");
-    }
-    if (
-      inConcept.some(
-        (f) => ("section" in f.at ? f.at.section : "").toLowerCase() === title.toLowerCase(),
-      )
-    ) {
-      return invalid(`The concept already has a section called "${title}"; give another --title.`);
-    }
-  }
-
-  const sourceId = sourceIdFor(recipe, existing, inConcept);
-  const built = factSkeleton(target, concept, request, recipe, existing, inConcept, sourceId);
-
-  // 3. The source: permitted, and (unless attested) fetched by Silica.
-  const now = ctx.clock.now();
-  let mode: "derived" | "pinned" | "attested";
-  let extractSpec: Extract | undefined;
-  let pin: Fact["pin"];
-  let rev: string | undefined;
-  let attest: Fact["attest"];
+  // A person's word: the store must take it, and know whose it is, before anything about the store
+  // is looked at for it (so a caller it is refused to learns nothing of what the store holds).
   if (recipe.kind === "attested") {
     if (!config.sources.allowAttestedSubmissions) {
       return refuse(
@@ -221,16 +189,114 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     if (!LABEL.test(request.contributor)) {
       return invalid("The contributor label is not one an attestation can carry.");
     }
-    const ends = request.attestExpires;
+  }
+
+  // 2. The target: an existing fact to correct, or a concept to add one to.
+  const snapshot = await ctx.okf.snapshot();
+  let target = request.target;
+  if (request.gapId !== undefined) {
+    const gap = (await ctx.gaps.list()).find((g) => g.id === request.gapId);
+    if (gap === undefined) return invalid(`The store has no gap ${sentence(request.gapId, 80)}.`);
+    const gapConcept = target?.split("#")[0];
+    if (target !== undefined && gap.concept !== undefined && gapConcept !== gap.concept) {
+      return invalid("The gap is about a different concept than the target.");
+    }
+    target ??= gap.concept;
+  }
+  // A person's word may start a note of its own, where the store says where notes go.
+  const folder = recipe.kind === "attested" ? config.teach?.folder : undefined;
+  const taken = async (id: string) =>
+    snapshot.listFacts().some((f) => f.concept === id) || (await ctx.conceptExists(id));
+  const noteTitle = request.title === undefined ? undefined : oneLine(request.title);
+  let note: { title: string } | undefined;
+  if (target === undefined && folder !== undefined && noteTitle !== undefined) {
+    note = { title: noteTitle };
+    target = await freeNoteId(folder, note.title, taken);
+  }
+  if (target === undefined) {
+    return refuse(
+      storeId,
+      "rejected",
+      "no-target",
+      folder !== undefined
+        ? "Say where the value goes: a fact key to correct (concept#fact), a concept id to add a fact to, or a title for a new note."
+        : "Say where the value goes: a fact key to correct (concept#fact), or a concept id to add a fact to.",
+    );
+  }
+  const hash = target.indexOf("#");
+  const isFact = hash >= 0;
+  const existing = isFact ? snapshot.getFact(target as FactKey) : undefined;
+  const concept = isFact ? target.slice(0, hash) : target;
+  if (conceptIdProblem(concept) !== undefined) return invalid(`'${concept}' is not a concept id.`);
+  const inConcept = snapshot.listFacts().filter((f) => f.concept === concept);
+  if (isFact && existing === undefined) {
+    return refuse(storeId, "rejected", "unknown-target", `The store has no fact ${target}.`);
+  }
+  if (!isFact && inConcept.length === 0 && note === undefined) {
+    const inFolder = folder !== undefined && concept.startsWith(`${folder}/`);
+    if (!inFolder || (await taken(concept))) {
+      return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
+    }
+    if (noteTitle === undefined) return invalid("A new note needs a title.");
+    note = { title: noteTitle };
+  }
+  const givenTags =
+    request.tags !== undefined && request.tags.length > 0 ? request.tags : undefined;
+  if (givenTags !== undefined && note === undefined) {
+    return invalid("Tags go only with a new note.");
+  }
+  const tags = givenTags === undefined ? undefined : tagsOf(givenTags);
+  if (typeof tags === "string") return invalid(tags);
+  if (note !== undefined) {
+    const unwritable = conceptPlaceProblem(concept, config.exclude);
+    if (unwritable !== undefined)
+      return invalid(`A note cannot be made at ${concept}: it ${unwritable}.`);
+    // The title and tags are written into the note and the pull request, like the words.
+    const leaks = [note.title, ...(tags ?? [])].some(
+      (t) => checkTextPrivacy(t, "pr-body", { attribution: config.write.attribution }).length > 0,
+    );
+    if (leaks) return invalid("The note's title or tags hold text the store must not record.");
+  }
+
+  if (existing === undefined) {
+    const title = sectionTitle(request, target);
+    if (title === "" || title.length > 80 || /^[#>\-*|]/.test(title) || title.includes("\u0000")) {
+      return invalid("The title must be a short plain line that does not start with markup.");
+    }
+    if (
+      inConcept.some(
+        (f) => ("section" in f.at ? f.at.section : "").toLowerCase() === title.toLowerCase(),
+      )
+    ) {
+      return invalid(`The concept already has a section called "${title}"; give another --title.`);
+    }
+  }
+
+  const sourceId = sourceIdFor(recipe, existing, inConcept);
+  const built = factSkeleton(target, concept, request, recipe, existing, inConcept, sourceId);
+  if (note !== undefined) built.fact.title = note.title;
+
+  // 3. The source: permitted, and (unless attested) fetched by Silica.
+  const now = ctx.clock.now();
+  let mode: "derived" | "pinned" | "attested";
+  let extractSpec: Extract | undefined;
+  let pin: Fact["pin"];
+  let rev: string | undefined;
+  let attest: Fact["attest"];
+  if (recipe.kind === "attested") {
+    const days = config.teach?.expiresDays;
+    const ends =
+      request.attestExpires ??
+      (days === undefined ? undefined : dayOf(now.getTime() + days * DAY_MS));
     const endsAt =
       ends !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(ends)
         ? Date.parse(`${ends}T00:00:00Z`)
         : Number.NaN;
     if (
       Number.isNaN(endsAt) ||
-      new Date(endsAt).toISOString().slice(0, 10) !== ends ||
+      dayOf(endsAt) !== ends ||
       endsAt <= now.getTime() ||
-      endsAt > now.getTime() + MAX_ATTEST_DAYS * 86_400_000
+      endsAt > now.getTime() + MAX_ATTEST_DAYS * DAY_MS
     ) {
       return invalid(
         `An attested value needs attestExpires, a real date (YYYY-MM-DD) after today and within ${MAX_ATTEST_DAYS} days.`,
@@ -241,6 +307,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
       by: `human:${request.contributor}`,
       at: wholeSeconds(now),
       expires: `${ends}T00:00:00Z`,
+      ...provenance,
     };
   } else {
     if (!isSourcePermitted(recipe, config.sources.allow, ctx.egress)) {
@@ -294,7 +361,12 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     existing.state === "present" &&
     claimedText(existing.value ?? "") === claimedText(request.value) &&
     existing.mode === mode &&
-    sameRecipe(existing.source, recipe)
+    sameRecipe(existing.source, recipe) &&
+    // Every attested recipe is the same, so an attestation is the same only if its person, its end
+    // and its provenance are: a renewed or corrected attestation is a change.
+    (attest === undefined ||
+      (existing.attest !== undefined &&
+        sameRecipe(attestWithoutTime(existing.attest), attestWithoutTime(attest))))
   ) {
     return {
       store: storeId,
@@ -307,19 +379,26 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   const change: ChangeSet = {
     store: storeId,
     concept,
-    op: existing ? "update-fact" : "create-fact",
+    op: existing ? "update-fact" : note ? "create-concept" : "create-fact",
     fact: spec,
     value: request.value,
+    ...(note
+      ? { newConcept: { type: NOTE_TYPE, title: note.title, ...(tags ? { tags } : {}) } }
+      : {}),
     source: {
       id: sourceId,
-      resource: sourceResource(recipe),
+      // A source id the concept already uses keeps the name its `sources[]` entry gives it.
+      resource:
+        [existing, ...inConcept].find((f) => f?.sourceId === sourceId)?.sourceRef?.resource ??
+        sourceResource(recipe),
       recipe,
     },
     stamp: {
       by: "process:silica",
       at: wholeSeconds(now),
       generated: existing === undefined,
-      verified: true,
+      // Nothing was checked against a source when a person's word is recorded, so no `verified`.
+      verified: recipe.kind !== "attested",
     },
     ...(request.gapId !== undefined ? { gapId: request.gapId } : {}),
     ...(config.write.log
@@ -361,7 +440,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
       storeId,
       "rejected",
       "cannot-write",
-      `The value is supported by the source, but the store could not take the change: ${sentence(storeUpdate.detail ?? "unknown")}`,
+      `${mode === "attested" ? "The person's word was not recorded" : "The value is supported by the source, but the store could not take the change"}: ${sentence(storeUpdate.detail ?? "unknown")}`,
       { key, mode },
     );
   }
@@ -374,12 +453,76 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   return {
     store: storeId,
     outcome: "accepted",
-    detail: `The value is supported by the source (${mode}).`,
+    detail:
+      mode === "attested"
+        ? `The value is recorded as a person's word${note !== undefined ? ", in a new note" : ""} (attested until ${attest?.expires.slice(0, 10)}); it was not checked against a source.`
+        : `The value is supported by the source (${mode}).`,
     key,
     mode,
     level: mode === "derived" ? "re-derived" : mode === "pinned" ? "unchanged" : "attested",
     storeUpdate,
   };
+}
+
+/** The tags of a new note, checked (duplicates dropped), or why they cannot be taken. */
+function tagsOf(given: readonly string[]): string[] | string {
+  return noteTagsProblem(given) ?? [...new Set(given)];
+}
+
+/** The id of a new note in `folder`: the slug of its title, with a number when that is taken. */
+async function freeNoteId(
+  folder: string,
+  title: string,
+  taken: (id: string) => Promise<boolean>,
+): Promise<string> {
+  const base = `${folder}/${slugOf(title) || "note"}`;
+  let id = base;
+  // A reserved name (index, log) is never free: the number makes it an ordinary note.
+  for (let n = 2; RESERVED_FILES.has(`${id.split("/").at(-1)}.md`) || (await taken(id)); n++) {
+    id = `${base}-${n}`;
+  }
+  return id;
+}
+
+/**
+ * The `ref` and `said` of an attested submission, checked, or why they cannot be taken. They are
+ * written into the store and the pull request's change, so they pass the same privacy check as its
+ * text; so does an attested value.
+ */
+function provenanceOf(
+  request: SubmitRequest,
+  recipe: SourceRecipe,
+  attribution: Attribution,
+): Pick<Attest, "ref" | "said"> | string {
+  const attested = recipe.kind === "attested";
+  const leaks = (text: string): boolean =>
+    checkTextPrivacy(text, "pr-body", { attribution }).length > 0;
+  // An attested value has no source text that could excuse an address in it, so it is checked
+  // like the pull request's own text; a value read from a source is the source's business.
+  if (attested && leaks(request.value)) {
+    return "The value holds something the store must not record as a person's word (an address, or a label such as 'email:').";
+  }
+  if (request.ref === undefined && request.said === undefined) return {};
+  if (!attested) {
+    return "ref and said record where and how a person said something; they go only with an attested source.";
+  }
+  const out: Pick<Attest, "ref" | "said"> = {};
+  if (request.ref !== undefined) {
+    const ref = validateAttestRef(request.ref);
+    if (!ref.ok) return `The ref ${ref.errors[0]?.message ?? "is not valid"}.`;
+    out.ref = ref.value;
+  }
+  if (request.said !== undefined) {
+    const said = validateAttestSaid(request.said);
+    if (!said.ok) return `The said text ${said.errors[0]?.message ?? "is not valid"}.`;
+    out.said = said.value;
+  }
+  for (const text of [out.ref, out.said]) {
+    if (text !== undefined && leaks(text)) {
+      return "The ref or the said text holds something the store must not record (an address, or a label such as 'email:').";
+    }
+  }
+  return out;
 }
 
 /** The id the source goes under: the one an existing fact already uses for this recipe. */

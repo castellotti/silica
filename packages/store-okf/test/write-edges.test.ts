@@ -284,3 +284,43 @@ describe("review fixes", () => {
     expect(edits).toEqual([]);
   });
 });
+
+describe("attestation provenance survives a write and a read", () => {
+  it("writes ref and said into the fact entry and reads them back unchanged", async () => {
+    const root = await tempBundle({ "index.md": "# Index\n" });
+    const store = new OkfStore({ id: "s", root });
+    const attest = {
+      by: "human:alex",
+      at: "2026-11-15T00:00:00Z",
+      expires: "2027-05-01T00:00:00Z",
+      ref: "chat://team-notes/42#m-7",
+      said: 'The build server moved to the second rack in March.\n"Rack 2", not: rack #1 — really.',
+    };
+    const [edit] = await store.applyChanges([
+      {
+        store: "s",
+        concept: "notes/build-server",
+        op: "create-concept",
+        newConcept: { type: "Note", title: "Build server" },
+        fact: {
+          id: "build-server",
+          at: { section: "Build server" },
+          source: "attestation",
+          mode: "attested",
+          attest,
+        },
+        value: "The build server is in the second rack.",
+        source: { id: "attestation", resource: "attestation", recipe: { kind: "attested" } },
+      },
+    ]);
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const { dirname, join } = await import("node:path");
+    await mkdir(dirname(join(root, "notes/build-server.md")), { recursive: true });
+    await writeFile(join(root, "notes/build-server.md"), edit?.next ?? "");
+    expect((await store.check()).errors).toEqual([]);
+    expect(await store.getFact("notes/build-server#build-server")).toMatchObject({
+      mode: "attested",
+      attest,
+    });
+  });
+});

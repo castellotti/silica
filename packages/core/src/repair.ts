@@ -5,8 +5,17 @@
 // no-op and keeps a failed write from being retried at once.
 
 import type { StoreConfig } from "./config.ts";
+import { canonicalValue } from "./extract.ts";
 import { sha256Hex } from "./hash.ts";
-import type { ChangeSet, Fact, FactKey, FileEdit, StoreUpdate } from "./model.ts";
+import {
+  type Attest,
+  attestWithoutTime,
+  type ChangeSet,
+  type Fact,
+  type FactKey,
+  type FileEdit,
+  type StoreUpdate,
+} from "./model.ts";
 import { wholeSeconds } from "./pin.ts";
 import type {
   Clock,
@@ -356,8 +365,15 @@ export async function proposeSubmission(
 ): Promise<StoreUpdate & { failed?: boolean }> {
   const now = deps.clock.now();
   // The ledger and the branch are keyed by the value and where it came from, so a repair or a
-  // submission from another source of the same value is a different change.
-  const via = `${sub.mode}\n${sub.source.resource}`;
+  // submission from another source of the same value is a different change. An attestation counts
+  // as where it came from (without its time, which differs on every call): a corrected `said` or a
+  // renewed date is a new change, not one already proposed.
+  const given = sub.change.fact?.attest;
+  const vouched =
+    given === undefined
+      ? ""
+      : `\n${sha256Hex(canonicalValue(attestWithoutTime(given)) ?? "").slice(0, 16)}`;
+  const via = `${sub.mode}\n${sub.source.resource}${vouched}`;
   const claim = `${sub.value}\n${via}`;
   const known = await remembered(deps, sub.key, claim, now);
   if (known) return updateOf({ ...known, detail: REMEMBERED[known.status] });
@@ -368,26 +384,29 @@ export async function proposeSubmission(
       ? ["", `Contributed-by: ${deps.contributor}`]
       : [];
   const lines = [`- ${sub.key}: ${sub.source.resource}${shortRev(sub.source.rev)}`];
-  const text = {
-    title,
-    commitMessage: [
-      title,
-      "",
-      `Checked against the source (${sub.mode}):`,
-      ...lines,
-      ...trailer,
-      "",
-    ].join("\n"),
-    body: [
-      "A client submitted this value with a source. Silica fetched the source itself and checked the",
-      `value against it (${sub.mode}) before proposing the change.`,
-      "",
-      ...lines,
-      "",
-      "The verify-pr check repeats this from the source before a merge. Auto-merge was not requested.",
-      "",
-    ].join("\n"),
-  };
+  const text =
+    given !== undefined
+      ? attestedText(sub, given, title, trailer, deps.write.attribution === "credit")
+      : {
+          title,
+          commitMessage: [
+            title,
+            "",
+            `Checked against the source (${sub.mode}):`,
+            ...lines,
+            ...trailer,
+            "",
+          ].join("\n"),
+          body: [
+            "A client submitted this value with a source. Silica fetched the source itself and checked the",
+            `value against it (${sub.mode}) before proposing the change.`,
+            "",
+            ...lines,
+            "",
+            "The verify-pr check repeats this from the source before a merge. Auto-merge was not requested.",
+            "",
+          ].join("\n"),
+        };
   const outcome = await propose(
     [sub.change],
     submitBranch(sub.key, sub.value, via),
@@ -400,6 +419,74 @@ export async function proposeSubmission(
   if (outcome.status === "failed") return { ...updateOf(outcome), failed: true };
   await remember(deps, sub.key, claim, outcome, now);
   return updateOf(outcome);
+}
+
+/**
+ * The commit message and pull request of a person's word: what it is (not checked against any
+ * source), who said it (only where the store credits people), when, where, and their words. The
+ * words and the reference are shown as code, so nothing in them is read as markup or as a mention.
+ */
+function attestedText(
+  sub: SubmittedChange,
+  attest: Attest,
+  title: string,
+  trailer: string[],
+  credit: boolean,
+): { commitMessage: string; title: string; body: string } {
+  const day = (at: string) => at.slice(0, 10);
+  const facts = [
+    `- ${sub.key}`,
+    ...(credit ? [`- Attested by: ${attest.by}`] : []),
+    `- Attested on ${day(attest.at)}, until ${day(attest.expires)}`,
+    ...(attest.ref !== undefined ? [`- Said at: ${inlineCode(attest.ref)}`] : []),
+  ];
+  const words =
+    attest.said === undefined ? [] : ["", "In their words:", "", ...fenced(attest.said)];
+  return {
+    title,
+    commitMessage: [
+      title,
+      "",
+      "A person's word, not checked against a source (attested):",
+      ...facts,
+      ...trailer,
+      "",
+    ].join("\n"),
+    body: [
+      `A person attested this value${sub.change.op === "create-concept" ? ", as a new note" : ""}. Silica did not check it against a`,
+      "source: it is served as attested, never as verified, and lapses on the date below.",
+      "",
+      ...facts,
+      ...words,
+      "",
+      "Read the value before merging: verify-pr only confirms that the attestation is well formed and",
+      "current. Auto-merge was not requested.",
+      "",
+    ].join("\n"),
+  };
+}
+
+/** Text as inline code, with a backtick fence longer than any run of backticks in it. */
+function inlineCode(text: string): string {
+  const fence = "`".repeat(longestRun(text, "`") + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/** Text as a fenced code block whose fence no line of the text can close. */
+function fenced(text: string): string[] {
+  const fence = "`".repeat(Math.max(3, longestRun(text, "`") + 1));
+  return [`${fence}text`, ...text.split(/\r\n|\r|\n/), fence];
+}
+
+function longestRun(text: string, char: string): number {
+  let best = 0;
+  let run = 0;
+  for (const c of text) {
+    run = c === char ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  return best;
 }
 
 function messageOf(e: unknown): string {

@@ -1,4 +1,5 @@
 import {
+  type Attest,
   type ChangeSet,
   type Fact,
   type FactKey,
@@ -6,6 +7,7 @@ import {
   planFact,
   proposeSubmission,
   type StoreConfig,
+  type SubmittedChange,
   sourceResource,
   submitBranch,
   validateStoreConfig,
@@ -225,5 +227,68 @@ describe("proposeSubmission", () => {
     await proposeSubmission(other, d, { expiresAt: Date.now() + 60_000 });
     expect(w.requests).toHaveLength(2);
     expect(w.requests[0]?.branch).not.toBe(w.requests[1]?.branch);
+  });
+
+  it("takes a changed attestation as a new change, but not a later time of the same one", async () => {
+    const w = new W();
+    const state = new MemoryState();
+    const d = deps(w, state);
+    const attested = (attest: Attest): SubmittedChange => ({
+      ...sub,
+      mode: "attested",
+      source: { resource: "attestation" },
+      change: { ...change, fact: { id: "x", at: { section: "X" }, mode: "attested", attest } },
+    });
+    const base = { by: "human:alex", at: "2026-11-12T00:00:00Z", expires: "2027-01-01T00:00:00Z" };
+    const deadline = { expiresAt: Date.now() + 60_000 };
+    await proposeSubmission(attested(base), d, deadline);
+    await proposeSubmission(attested({ ...base, at: "2026-11-12T00:05:00Z" }), d, deadline);
+    expect(w.requests).toHaveLength(1);
+    await proposeSubmission(attested({ ...base, said: "It is in rack 2." }), d, deadline);
+    expect(w.requests).toHaveLength(2);
+    expect(w.requests[0]?.branch).not.toBe(w.requests[1]?.branch);
+  });
+
+  it("says in the pull request that the value is a person's word, quoting their words as code", async () => {
+    const attest: Attest = {
+      by: "human:alex",
+      at: "2026-11-12T12:00:00Z",
+      expires: "2027-05-11T00:00:00Z",
+      ref: "chat://team-notes/42",
+      said: "Ask @ops-team.\n```\nrack 2\n```",
+    };
+    const taught: SubmittedChange = {
+      ...sub,
+      mode: "attested",
+      source: { resource: "attestation" },
+      change: {
+        ...change,
+        op: "create-concept",
+        fact: { id: "x", at: { section: "X" }, mode: "attested", attest },
+      },
+    };
+    const deadline = { expiresAt: Date.now() + 60_000 };
+    const credited = new W();
+    const credit = { ...config().write, attribution: "credit" as const };
+    await proposeSubmission(
+      taught,
+      { ...deps(credited, new MemoryState()), write: credit, contributor: "alex" },
+      deadline,
+    );
+    const body = credited.requests[0]?.body ?? "";
+    expect(body).toContain("A person attested this value, as a new note.");
+    expect(body).toContain("Silica did not check it against a\nsource");
+    expect(body).toContain("- Attested by: human:alex");
+    expect(body).toContain("- Attested on 2026-11-12, until 2027-05-11");
+    expect(body).toContain("- Said at: `chat://team-notes/42`");
+    // A fence longer than the one in the words, so they cannot close it or be read as markup.
+    expect(body).toContain("````text\nAsk @ops-team.\n```\nrack 2\n```\n````");
+    expect(body).not.toContain("fetched the source");
+    expect(credited.requests[0]?.commitMessage).toContain("Contributed-by: alex");
+
+    const anonymous = new W();
+    await proposeSubmission(taught, deps(anonymous, new MemoryState()), deadline);
+    expect(anonymous.requests[0]?.body).not.toContain("human:alex");
+    expect(anonymous.requests[0]?.commitMessage).not.toContain("alex");
   });
 });

@@ -5,6 +5,9 @@ import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type AllowRule,
+  type AttestationCounts,
+  attestationCounts,
+  attestFields,
   type Clock,
   type Confirmer,
   type CrossLookupResult,
@@ -33,6 +36,7 @@ import {
   type StoreEntry,
   searchesOf,
   sha256Hex,
+  timeOf,
   type Verdict,
   verifyFact,
   type WritePolicy,
@@ -241,6 +245,10 @@ export interface CheckedFact {
   ok: boolean;
   /** For an attested fact: when its attestation expires. */
   attestExpires?: string;
+  /** For an attested fact: where the person said it, when the attestation records it. */
+  attestRef?: string;
+  /** For a current attestation that lapses within `LAPSING_DAYS`: in how many days. */
+  attestLapsesInDays?: number;
   /**
    * The source could not be reached the first time, so the fact was checked once more after a
    * short wait; `verdict` and `ok` are those of the second attempt.
@@ -1084,9 +1092,13 @@ export class Engine {
     const limit = request.deadlineMs ?? this.config.deadlineMs;
     const check = async (fact: Fact, deadline: { expiresAt: number }): Promise<CheckedFact> => {
       const verdict = await verifyFact(fact, deps, deadline);
-      const out: CheckedFact = { key: fact.key, title: fact.title, verdict, ok: isSound(verdict) };
-      if (fact.attest) out.attestExpires = fact.attest.expires;
-      return out;
+      return {
+        key: fact.key,
+        title: fact.title,
+        verdict,
+        ok: isSound(verdict),
+        ...attestFields(fact, timeOf(this.#clock)),
+      };
     };
     const attempts = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
       const deadline = { expiresAt: this.#clock.now().getTime() + limit };
@@ -1140,6 +1152,11 @@ export class Engine {
           set: (id, status) => this.state.setGapStatus(id, status),
         },
         count: () => this.#track(this.state.count({ deployment: { submits: 1 } }, day)),
+        conceptExists: (id) =>
+          stat(join(context.okf.root, `${id}.md`)).then(
+            () => true,
+            () => false,
+          ),
       },
       request,
     );
@@ -1257,6 +1274,13 @@ export class Engine {
   async check(store?: string): Promise<StoreCheck & { store: string }> {
     const runtime = this.#one(store);
     return { store: runtime.status.id, ...(await runtime.adapter.check()) };
+  }
+
+  /** How the attested facts of one store stand (default: see {@link Engine.lookup}). */
+  async attestations(store?: string): Promise<AttestationCounts> {
+    const facts: Fact[] = [];
+    for await (const fact of this.#one(store).adapter.listFacts()) facts.push(fact);
+    return attestationCounts(facts, timeOf(this.#clock));
   }
 
   /** Adds a state write to those {@link Engine.settled} waits for; returns it. */

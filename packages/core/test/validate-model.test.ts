@@ -259,6 +259,62 @@ describe("extract", () => {
   });
 });
 
+describe("attestation provenance", () => {
+  const base = {
+    id: "a",
+    at: { body: true },
+    mode: "attested",
+    attest: { by: "human:alex", at: "2026-01-01T00:00:00Z", expires: "2027-01-01T00:00:00Z" },
+  };
+  const withAttest = (extra: Record<string, unknown>) => ({
+    ...base,
+    attest: { ...base.attest, ...extra },
+  });
+
+  it("keeps an attestation without ref and said valid, and reads both when present", () => {
+    const plain = validateFactSpec(base);
+    expect(plain.ok && plain.value.attest).toEqual(base.attest);
+    const full = validateFactSpec(
+      withAttest({ ref: "chat://team-notes/42", said: "The build server moved.\nIn March." }),
+    );
+    expect(full.ok && full.value.attest).toMatchObject({
+      ref: "chat://team-notes/42",
+      said: "The build server moved.\nIn March.",
+    });
+  });
+
+  it.each([
+    [{ ref: "" }, "fact.attest.ref", "must not be empty"],
+    [{ ref: "x".repeat(501) }, "fact.attest.ref", "at most 500"],
+    [{ ref: "a\nb" }, "fact.attest.ref", "one line"],
+    [{ ref: "a\u2028b" }, "fact.attest.ref", "one line"],
+    [{ ref: "a\u0085b" }, "fact.attest.ref", "one line"],
+    [{ ref: "a\u202eb" }, "fact.attest.ref", "one line"],
+    [{ said: "a\u009bb" }, "fact.attest.said", "control characters"],
+    [{ ref: 7 }, "fact.attest.ref", "expected a string"],
+    [{ said: "  " }, "fact.attest.said", "must not be empty"],
+    [{ said: "x".repeat(2001) }, "fact.attest.said", "at most 2000"],
+    [{ said: "a\u0000b" }, "fact.attest.said", "control characters"],
+  ])("rejects %j", (extra, path, message) => {
+    const r = validateFactSpec(withAttest(extra));
+    expect(r.ok).toBe(false);
+    const issue = r.ok ? undefined : r.errors.find((e) => e.path === path);
+    expect(issue?.message).toContain(message);
+  });
+
+  it("keeps an unknown key of an attestation as a warning, like the rest of the fact entry", () => {
+    const r = validateFactSpec(withAttest({ where: "x" }));
+    expect(r.ok).toBe(true);
+    expect(r.warnings.map((w) => w.path)).toContain("fact.attest.where");
+  });
+
+  it("accepts the longest ref and said", () => {
+    expect(validateFactSpec(withAttest({ ref: "r".repeat(500), said: "s".repeat(2000) })).ok).toBe(
+      true,
+    );
+  });
+});
+
 describe("fact spec", () => {
   it.each([
     [

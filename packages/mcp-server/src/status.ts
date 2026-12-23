@@ -1,6 +1,6 @@
 // What `silica_status` says: the stores and how they are doing, in counts, never in local paths.
 
-import { shortRev } from "@castellotti/core";
+import { type AttestationCounts, attestationSummary, shortRev } from "@castellotti/core";
 import type { Engine } from "@castellotti/runtime";
 import { oneLine } from "./redact.ts";
 
@@ -15,6 +15,7 @@ interface Entry {
   lastRefresh?: string;
   problem?: string;
   write?: { mode: string; allowed: boolean };
+  attestations?: AttestationCounts;
 }
 
 export async function statusReport(engine: Engine) {
@@ -38,12 +39,16 @@ export async function statusReport(engine: Engine) {
         return { ...base, problem: oneLine(s.refreshError ?? "unreachable") };
       }
       try {
-        const check = await engine.check(s.id);
+        const [check, attestations] = await Promise.all([
+          engine.check(s.id),
+          engine.attestations(s.id),
+        ]);
         return {
           ...base,
           revision: check.revision,
           errors: check.errors.length,
           warnings: check.warnings.length,
+          ...(attestations.attested > 0 ? { attestations } : {}),
           ...(s.refreshError !== undefined ? { problem: oneLine(s.refreshError) } : {}),
         };
       } catch (e) {
@@ -65,6 +70,7 @@ export async function statusReport(engine: Engine) {
       `${s.id}: ${s.state}${s.revision ? `, revision ${shortRev(s.revision)}` : ""}` +
       `${s.errors !== undefined ? `, ${s.errors} error(s), ${s.warnings} warning(s)` : ""}` +
       `${s.write ? `, write ${s.write.mode}${s.write.allowed ? "" : " (off)"}` : ""}` +
+      `${s.attestations ? `, ${attestationSummary(s.attestations)}` : ""}` +
       `${s.problem ? `. ${s.problem}` : ""}`,
   );
   return {

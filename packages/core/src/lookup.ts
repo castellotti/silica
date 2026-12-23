@@ -4,15 +4,17 @@
 
 import type { AllowRule, StoreConfig } from "./config.ts";
 import { stripFootnotes } from "./markdown.ts";
-import type {
-  Fact,
-  FactKey,
-  LookupFact,
-  LookupGap,
-  LookupResult,
-  Problem,
-  StoreUpdate,
-  Verdict,
+import {
+  attestFields,
+  type Fact,
+  type FactKey,
+  type LookupFact,
+  type LookupGap,
+  type LookupResult,
+  type Problem,
+  type StoreUpdate,
+  timeOf,
+  type Verdict,
 } from "./model.ts";
 import type { Clock, CounterDelta, Deadline, Fetcher, StateStore, StoreAdapter } from "./ports.ts";
 import { gapId, gapTerms } from "./query.ts";
@@ -294,7 +296,6 @@ export async function lookup(
   );
   const verdicts = facts.map((f) => checked.get(f.key) as Verdict);
 
-  const attestExpires = new Map<string, string>();
   const results: LookupFact[] = [];
   const gaps: LookupGap[] = [];
   // A drifted derived fact is answered with its live value (step 3 of the pipeline) and repaired.
@@ -311,6 +312,7 @@ export async function lookup(
     }
   });
   const updates = await repairAll(drifts, deps, deadline, request.contributor);
+  const lookupTime = timeOf(deps.clock);
   facts.forEach((fact, i) => {
     let verdict = verdicts[i] as Verdict;
     if (fact.state !== "present") {
@@ -327,7 +329,7 @@ export async function lookup(
     }
     const out: LookupFact = { key: fact.key, title: fact.title, value, verdict };
     if (storeUpdate) out.storeUpdate = storeUpdate;
-    if (fact.attest) attestExpires.set(fact.key, fact.attest.expires);
+    Object.assign(out, attestFields(fact, lookupTime));
     results.push(out);
   });
   const found = coverageOf(facts, verdicts);
@@ -419,7 +421,7 @@ export async function lookup(
   };
   return {
     ...body,
-    summary: renderLookup({ ...body, attestExpires }),
+    summary: renderLookup(body),
     capabilities: deps.capabilities,
   };
 }

@@ -92,6 +92,23 @@ export function isBundlePath(path: string, exclude: readonly string[] = []): boo
   );
 }
 
+/**
+ * Why a concept may not be written at this id even though the id is valid: a reserved file name,
+ * or a place the walk never reads (a dot-directory, or `exclude`). Undefined when it may.
+ */
+export function conceptPlaceProblem(
+  concept: string,
+  exclude: readonly string[] = [],
+): string | undefined {
+  if (RESERVED_FILES.has(`${concept.split("/").at(-1)}.md`)) {
+    return "is a reserved file name (index, log)";
+  }
+  if (!isBundlePath(`${concept}.md`, exclude)) {
+    return "would not be part of the store (a hidden directory, or excluded)";
+  }
+  return undefined;
+}
+
 /** Reads a bundle: {@link readSnapshot}, then {@link buildBundle}. */
 export async function loadBundle(
   root: string,

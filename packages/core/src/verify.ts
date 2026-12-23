@@ -202,7 +202,7 @@ async function ladder(
         checkedAt,
         "attested",
         undefined,
-        `A person attested this fact until ${fact.attest?.expires}; it was not checked against a source.`,
+        `A person attested this fact until ${fact.attest?.expires}${fact.attest?.ref ? ` (said at ${fact.attest.ref})` : ""}; it was not checked against a source.`,
         source,
       );
     }

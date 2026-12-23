@@ -62,7 +62,110 @@ export interface Attest {
   by: string;
   at: string;
   expires: string;
+  /**
+   * Where the person said it, as the client names it: a URL or an opaque reference, one line. It
+   * is never fetched: it is provenance, not a source.
+   */
+  ref?: string;
+  /** The person's own words, verbatim, when the fact's value is not already them. */
+  said?: string;
 }
+
+/**
+ * An attestation without its time, which differs on every submission: two attestations with the
+ * same person, end and provenance are the same, and a renewed or corrected one is not.
+ */
+export function attestWithoutTime(attest: Attest): Omit<Attest, "at"> {
+  const { at: _at, ...rest } = attest;
+  return rest;
+}
+
+/**
+ * The time a clock gives, or an invalid date when it cannot be read: a broken clock must not fail a
+ * lookup or a check, and no attestation is shown as lapsing against an invalid date.
+ */
+export function timeOf(clock: { now(): Date }): Date {
+  try {
+    return clock.now();
+  } catch {
+    return new Date(Number.NaN);
+  }
+}
+
+/** An attestation that lapses within this many days is shown as lapsing soon. */
+export const LAPSING_DAYS = 30;
+
+/**
+ * Whole days, rounded up, until an attestation lapses (at the start of its `expires` date, UTC, as
+ * verification reads it); undefined once it has lapsed or when the date cannot be read.
+ */
+export function daysToLapse(expires: string, now: Date): number | undefined {
+  const left = Date.parse(expires) - now.getTime();
+  return Number.isFinite(left) && left > 0 ? Math.ceil(left / 86_400_000) : undefined;
+}
+
+/**
+ * What a lookup or verify result says of a fact's attestation: nothing for a fact not attested.
+ * A current attestation of a fact served as attested that lapses within {@link LAPSING_DAYS} also
+ * says in how many days.
+ */
+export function attestFields(
+  fact: Fact,
+  now: Date,
+): Pick<LookupFact, "attestExpires" | "attestRef" | "attestLapsesInDays"> {
+  if (fact.attest === undefined) return {};
+  const { expires, ref } = fact.attest;
+  const days = daysToLapse(expires, now);
+  return {
+    attestExpires: expires,
+    ...(ref !== undefined ? { attestRef: ref } : {}),
+    ...(days !== undefined && days <= LAPSING_DAYS && servedAttested(fact)
+      ? { attestLapsesInDays: days }
+      : {}),
+  };
+}
+
+/**
+ * Whether a fact is served as attested while its attestation holds: in attested mode, with a value
+ * and a source, as verification requires before it reads the attestation.
+ */
+function servedAttested(fact: Fact): boolean {
+  return fact.mode === "attested" && fact.state === "present" && fact.source !== undefined;
+}
+
+/** How a store's attested facts stand: current, lapsing within {@link LAPSING_DAYS}, lapsed. */
+export interface AttestationCounts {
+  /** Facts in attested mode. */
+  attested: number;
+  /** Current, but lapsing within {@link LAPSING_DAYS}. */
+  lapsing: number;
+  /**
+   * Lapsed, with no readable attestation, or with no value or source: served as unverified until a
+   * person renews or repairs them.
+   */
+  lapsed: number;
+}
+
+/** Counts the attested facts among `facts` by how close they are to lapsing. */
+export function attestationCounts(facts: Iterable<Fact>, now: Date): AttestationCounts {
+  const counts: AttestationCounts = { attested: 0, lapsing: 0, lapsed: 0 };
+  for (const fact of facts) {
+    if (fact.mode !== "attested") continue;
+    counts.attested++;
+    const days =
+      fact.attest === undefined || !servedAttested(fact)
+        ? undefined
+        : daysToLapse(fact.attest.expires, now);
+    if (days === undefined) counts.lapsed++;
+    else if (days <= LAPSING_DAYS) counts.lapsing++;
+  }
+  return counts;
+}
+
+/** Longest `Attest.ref`. */
+export const MAX_ATTEST_REF = 500;
+/** Longest `Attest.said`. */
+export const MAX_ATTEST_SAID = 2000;
 
 /** One entry of `x-silica.facts`. */
 export interface FactSpec {
@@ -184,6 +287,12 @@ export interface LookupFact {
   value: string;
   verdict: Verdict;
   storeUpdate?: StoreUpdate;
+  /** For an attested fact: when its attestation expires. */
+  attestExpires?: string;
+  /** For an attested fact: where the person said it, when the attestation records it. */
+  attestRef?: string;
+  /** For a current attestation that lapses within {@link LAPSING_DAYS}: in how many days. */
+  attestLapsesInDays?: number;
 }
 
 /**
@@ -262,7 +371,7 @@ export interface ChangeSet {
   /** Source to add to `sources[]` and `x-silica.sources` (merge-only). */
   source?: SourceRef & { recipe: SourceRecipe };
   /** Frontmatter for a new concept (`op: create-concept`). */
-  newConcept?: { type: string; title: string; description?: string };
+  newConcept?: { type: string; title: string; description?: string; tags?: string[] };
   gapId?: string;
   /** Contributor label. Allowed only under `attribution: credit`. */
   contributor?: string;

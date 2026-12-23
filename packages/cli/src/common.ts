@@ -72,12 +72,26 @@ Commands:
                                   per head commit, publish the report, merge what is fit if asked.
   submit --target <fact-key|concept> (--value <text> | --value-file <file>)
          (--url <url> | --file <path> | --git <repo> --path <p> [--ref <r>]
-          | --attested --expires <YYYY-MM-DD>)
+          | --attested --expires <YYYY-MM-DD> --as <label>
+            [--attest-ref <ref>] [--said <words>])
          [--extract <json>] [--title <t>] [--gap <id>] [--deadline <ms>]
                                   Offer a value and the source it was found in. Silica fetches the
                                   source itself; a value the source supports (exactly, or by its
                                   terms) becomes a fact and is proposed to the store, otherwise it
                                   is rejected with what is missing. Exit code 1 if not accepted.
+                                  --attested records a person's word instead (stores that allow
+                                  it): --as names them (human:<label>), --attest-ref where they
+                                  said it (never fetched), --said their words, stored verbatim.
+  teach "<statement>" --as <label> (--about <concept|fact-key> [--title <t>] | --title <t>)
+        [--ref <ref>] [--said <words>] [--expires <YYYY-MM-DD>] [--tags a,b] [--deadline <ms>]
+                                  Record what a person knows as their word (an attested
+                                  submission; stores that allow it): in the concept or fact
+                                  --about names (--title titles a new fact there), or as a new
+                                  note titled --title in the folder the store's teach policy
+                                  names. --as names the person
+                                  (human:<label>), --ref where they said it (never fetched),
+                                  --said their words. --expires defaults to the policy's length.
+                                  Never served as checked. Exit code 1 if not accepted.
   mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
                                   Serve the tools silica_lookup, silica_verify, silica_submit and
                                   silica_status to an MCP client on stdin/stdout. Results longer than
@@ -106,7 +120,8 @@ Commands:
                                   'submit': Silica fetches the cited source itself and writes only
                                   what it supports. A source on a host the store does not allow
                                   leaves the gap as needs-allowlist, naming the host.
-  status                          Show the stores, directories, state directory and counters.
+  status                          Show the stores (with how their attested facts stand),
+                                  directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]
                                   Add a store to your registry. With neither flag the store is
                                   taken from a directory that lists it.
@@ -178,6 +193,14 @@ export function helped(values: Values, io: Io): boolean {
 
 export function print(io: Io, values: Values, report: unknown, text: () => string): void {
   io.stdout(values.json ? `${JSON.stringify(report, null, 2)}\n` : text());
+}
+
+/** The items of a comma-separated list, trimmed, without empty ones. */
+export function commaList(text: string): string[] {
+  return text
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => t !== "");
 }
 
 export function positiveInt(text: string | boolean, flag: string): number {

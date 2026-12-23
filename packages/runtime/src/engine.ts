@@ -5,6 +5,8 @@ import { access, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type AllowRule,
+  type AttestationCounts,
+  attestationCounts,
   attestFields,
   type Clock,
   type Confirmer,
@@ -244,6 +246,8 @@ export interface CheckedFact {
   attestExpires?: string;
   /** For an attested fact: where the person said it, when the attestation records it. */
   attestRef?: string;
+  /** For a current attestation that lapses within `LAPSING_DAYS`: in how many days. */
+  attestLapsesInDays?: number;
   /**
    * The source could not be reached the first time, so the fact was checked once more after a
    * short wait; `verdict` and `ok` are those of the second attempt.
@@ -1092,7 +1096,7 @@ export class Engine {
         title: fact.title,
         verdict,
         ok: isSound(verdict),
-        ...attestFields(fact),
+        ...attestFields(fact, this.#clock.now()),
       };
     };
     const attempts = await mapLimited(facts, VERIFY_CONCURRENCY, async (fact) => {
@@ -1269,6 +1273,14 @@ export class Engine {
   async check(store?: string): Promise<StoreCheck & { store: string }> {
     const runtime = this.#one(store);
     return { store: runtime.status.id, ...(await runtime.adapter.check()) };
+  }
+
+  /** How the attested facts of one store stand (default: see {@link Engine.lookup}). */
+  async attestations(store?: string): Promise<AttestationCounts> {
+    const { adapter } = await this.#one(store).lookupStore();
+    const facts: Fact[] = [];
+    for await (const fact of adapter.listFacts()) facts.push(fact);
+    return attestationCounts(facts, this.#clock.now());
   }
 
   /** Adds a state write to those {@link Engine.settled} waits for; returns it. */

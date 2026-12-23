@@ -107,6 +107,21 @@ describe("engine lookups over the fixture store", () => {
     });
   });
 
+  it("marks an attestation lapsing soon, and counts the store's attestations", async () => {
+    const { engine } = await deploy({ clockMs: Date.parse("2027-10-22T12:00:00Z") });
+    const b = await engine.lookup({ query: "service-b retention", limit: 2 });
+    expect(fact(b, "services/service-b#retention").attestLapsesInDays).toBe(10);
+    expect(b.summary).toContain("[ATTESTED until 2027-11-01T10:00:00Z, lapses in 10 days]");
+    const report = await engine.verify({ facts: ["services/service-b#retention"] });
+    expect(report.facts[0]?.attestLapsesInDays).toBe(10);
+    expect(await engine.attestations()).toEqual({ attested: 1, lapsing: 1, lapsed: 0 });
+  });
+
+  it("counts a lapsed attestation", async () => {
+    const { engine } = await deploy({ clockMs: Date.parse("2027-12-01T00:00:00Z") });
+    expect(await engine.attestations("main")).toEqual({ attested: 1, lapsing: 0, lapsed: 1 });
+  });
+
   it("re-derives, confirms pins and shows attestations", async () => {
     const { engine } = await deploy();
     const a = await engine.lookup({ query: "service-a port", limit: 3 });

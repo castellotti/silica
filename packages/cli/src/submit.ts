@@ -16,7 +16,7 @@ import {
   withEngine,
 } from "./common.ts";
 
-function render(r: SubmitResult): string {
+export function renderSubmit(r: SubmitResult): string {
   const lines = [
     `Silica store "${r.store}": ${r.outcome}${r.reason ? ` (${r.reason})` : ""}.`,
     r.detail,
@@ -124,6 +124,6 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
         : {}),
     }),
   );
-  print(io, values, result, () => render(result));
+  print(io, values, result, () => renderSubmit(result));
   return result.outcome === "accepted" || result.outcome === "no-change" ? EXIT.ok : EXIT.failed;
 }

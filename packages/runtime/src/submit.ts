@@ -397,7 +397,8 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
       by: "process:silica",
       at: wholeSeconds(now),
       generated: existing === undefined,
-      verified: true,
+      // Nothing was checked against a source when a person's word is recorded, so no `verified`.
+      verified: recipe.kind !== "attested",
     },
     ...(request.gapId !== undefined ? { gapId: request.gapId } : {}),
     ...(config.write.log
@@ -454,7 +455,7 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     outcome: "accepted",
     detail:
       mode === "attested"
-        ? `The value is recorded as a person's word (attested until ${attest?.expires.slice(0, 10)}); it was not checked against a source.`
+        ? `The value is recorded as a person's word${note !== undefined ? ", in a new note" : ""} (attested until ${attest?.expires.slice(0, 10)}); it was not checked against a source.`
         : `The value is supported by the source (${mode}).`,
     key,
     mode,

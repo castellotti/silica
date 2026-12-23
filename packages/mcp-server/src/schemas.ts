@@ -257,6 +257,7 @@ export const LookupOutput = z.looseObject({
       storeUpdate: StoreUpdate.optional(),
       attestExpires: z.string().optional(),
       attestRef: z.string().optional(),
+      attestLapsesInDays: z.number().int().optional(),
     }),
   ),
   gaps: z.array(
@@ -322,6 +323,7 @@ export const VerifyOutput = z.looseObject({
         ok: z.boolean(),
         attestExpires: z.string().optional(),
         attestRef: z.string().optional(),
+        attestLapsesInDays: z.number().int().optional(),
         retried: z.boolean().optional(),
       }),
     )
@@ -364,6 +366,13 @@ export const StatusOutput = z.looseObject({
       lastRefresh: z.string().optional(),
       problem: z.string().optional(),
       write: z.looseObject({ mode: z.string(), allowed: z.boolean() }).optional(),
+      attestations: z
+        .looseObject({
+          attested: z.number().int(),
+          lapsing: z.number().int(),
+          lapsed: z.number().int(),
+        })
+        .optional(),
     }),
   ),
   directories: z.number().int(),

@@ -82,6 +82,15 @@ Commands:
                                   --attested records a person's word instead (stores that allow
                                   it): --as names them (human:<label>), --attest-ref where they
                                   said it (never fetched), --said their words, stored verbatim.
+  teach "<statement>" --as <label> (--about <concept|fact-key> | --title <t>)
+        [--ref <ref>] [--said <words>] [--expires <YYYY-MM-DD>] [--tags a,b]
+                                  Record what a person knows as their word (an attested
+                                  submission; stores that allow it): in the concept or fact
+                                  --about names, or as a new note titled --title in the folder the
+                                  store's teach policy names. --as names the person
+                                  (human:<label>), --ref where they said it (never fetched),
+                                  --said their words. --expires defaults to the policy's length.
+                                  Never served as checked. Exit code 1 if not accepted.
   mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
                                   Serve the tools silica_lookup, silica_verify, silica_submit and
                                   silica_status to an MCP client on stdin/stdout. Results longer than
@@ -110,7 +119,8 @@ Commands:
                                   'submit': Silica fetches the cited source itself and writes only
                                   what it supports. A source on a host the store does not allow
                                   leaves the gap as needs-allowlist, naming the host.
-  status                          Show the stores, directories, state directory and counters.
+  status                          Show the stores (with how their attested facts stand),
+                                  directories, state directory and counters.
   store add <id> [--path <dir> | --remote <url>] [--branch <name>]
                                   Add a store to your registry. With neither flag the store is
                                   taken from a directory that lists it.

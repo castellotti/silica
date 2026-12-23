@@ -311,6 +311,7 @@ export async function lookup(
     }
   });
   const updates = await repairAll(drifts, deps, deadline, request.contributor);
+  const lookupTime = deps.clock.now();
   facts.forEach((fact, i) => {
     let verdict = verdicts[i] as Verdict;
     if (fact.state !== "present") {
@@ -327,7 +328,7 @@ export async function lookup(
     }
     const out: LookupFact = { key: fact.key, title: fact.title, value, verdict };
     if (storeUpdate) out.storeUpdate = storeUpdate;
-    Object.assign(out, attestFields(fact));
+    Object.assign(out, attestFields(fact, lookupTime));
     results.push(out);
   });
   const found = coverageOf(facts, verdicts);

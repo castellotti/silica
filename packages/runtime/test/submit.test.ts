@@ -339,8 +339,11 @@ describe("submit gate", () => {
       expect(file?.content).toContain("  - ops/racks");
       expect(file?.content).toContain("# Build server\n\nThe build server is in the second rack.");
       expect(r.detail).toBe(
-        "The value is recorded as a person's word (attested until 2027-05-11); it was not checked against a source.",
+        "The value is recorded as a person's word, in a new note (attested until 2027-05-11); it was not checked against a source.",
       );
+      // Silica made the note, but checked nothing: no `verified` stamp claims otherwise.
+      expect(file?.content).toContain("generated:");
+      expect(file?.content).not.toMatch(/^verified:/m);
       // 180 days after 2026-11-12.
       expect(file?.content).toContain('expires: "2027-05-11T00:00:00Z"');
       const pr = r.storeUpdate?.recipe?.find((o) => o.op === "create_pull_request");

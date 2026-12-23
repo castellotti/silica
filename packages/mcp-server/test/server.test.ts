@@ -429,7 +429,9 @@ describe("the tools", () => {
       id: "main",
       state: "available",
       write: { mode: "recipe", allowed: true },
+      attestations: { attested: 1, lapsing: 0, lapsed: 0 },
     });
+    expect(text).toContain(", 1 attested fact, 0 lapsing within 30 days, 0 lapsed");
     expect(parsed.lookups.notCovered).toBe(1);
     expect(text).not.toContain(store);
     expect(text).not.toContain(root);

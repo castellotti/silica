@@ -78,6 +78,22 @@ describe("usage", () => {
     }
   });
 
+  it("teach needs one statement, the person, and where it goes", async () => {
+    const statement = "The build server is in the second rack.";
+    for (const [args, message] of [
+      [["teach", statement, "--title", "Build server"], "--as names who said it."],
+      [["teach", statement, "--as", "alex"], "Give --about for a concept or fact, or --title"],
+      [["teach", "--as", "alex", "--title", "x"], 'Usage: silica teach "<statement>"'],
+      [["teach", "a", "b", "--as", "alex", "--title", "x"], 'Usage: silica teach "<statement>"'],
+    ] as const) {
+      const result = await run([...args]);
+      expect([result.code, result.err], args.join(" ")).toEqual([
+        EXIT.error,
+        expect.stringContaining(message),
+      ]);
+    }
+  });
+
   it("prints the version", async () => {
     expect(await run(["--version"])).toMatchObject({ code: EXIT.ok, out: "development\n" });
   });
@@ -192,11 +208,22 @@ describe("lookup", () => {
     expect(status).toMatchObject({
       config: store,
       stateDir: join(root, "state"),
-      stores: [{ id: "main", root: store, managed: false, errors: 0, warnings: 2 }],
+      stores: [
+        {
+          id: "main",
+          root: store,
+          managed: false,
+          errors: 0,
+          warnings: 2,
+          attestations: { attested: 1, lapsing: 0, lapsed: 0 },
+        },
+      ],
       lookups: { total: 1, notCovered: 1, researchNeeded: 1, days: 1 },
       gaps: { open: 1, total: 1 },
     });
-    expect((await run(["status"])).out).toContain("Knowledge gaps: 1 open, 1 in all.");
+    const text = (await run(["status"])).out;
+    expect(text).toContain("Knowledge gaps: 1 open, 1 in all.");
+    expect(text).toContain("\n    1 attested fact, 0 lapsing within 30 days, 0 lapsed\n");
   });
 
   it("confines the lookup to the --within prefixes, given more than once", async () => {

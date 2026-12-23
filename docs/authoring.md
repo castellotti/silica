@@ -79,6 +79,20 @@ An attestation may also say where and how the person said it, so a reader can go
 Both are optional, and an attestation without them is as valid as before. A submission with either
 must have an attested source.
 
+An attested submission does not add Silica's `verified` stamp to the concept, since nothing was
+checked against a source; a new note carries the `generated` stamp only. (Before, it did, which a
+reader of the file could take for a check.)
+
+**Lapsing.** An attestation is a stand-in for a check, so it ends: on its `expires` date the fact is
+served as unverified (`expired`) and a lookup that finds it records a gap. Nothing is deleted, and a
+lookup does not renew it: a person renews it by submitting it again with a later date (a renewed
+attestation is a change, proposed like any other). So that this does not come as a surprise, a
+lookup marks an attestation that lapses within 30 days (`[ATTESTED until 2027-01-10, lapses in 9
+days]`, and `attestLapsesInDays` in JSON), and `silica status` and `silica_status` count each
+store's attested facts, how many lapse within 30 days, and how many have lapsed. What a person
+says that a source could confirm is better submitted with that source: it is then checked on every
+lookup and never lapses.
+
 **Notes.** In a store with `teach.folder`, an attested submission may make a new concept instead of
 adding to one: give no target and a `title`, and the note is `<folder>/<slug of the title>` (with
 `-2`, `-3`, … when that is taken); or name a concept inside the folder that does not exist yet. The
@@ -97,6 +111,21 @@ fact is a valid attestation, and the file is exactly what Silica writes from the
 title, valid tags, no description, no other source); anything else in a new concept is left to a
 person. A person's word never makes a change eligible to merge itself. This holds for OKF stores; in
 an Obsidian vault the facts live in the sidecar, which `verify-pr` always leaves to a person.
+
+**From the command line**, `silica teach` records a person's word:
+
+```sh
+silica teach "The build server is in the second rack." --title "Build server" --as alex \
+  --ref chat://team-notes/42 --tags infra
+silica teach "Deploys freeze on Fridays." --about services/service-a --title "Deploy freeze" \
+  --as alex --expires 2027-03-01
+```
+
+`--about` names the concept to add to, or the fact to correct; without it, `--title` starts a note.
+`--as` names the person (`human:<label>`), `--ref` where they said it, `--said` their own words, and
+`--expires` the end date, which the store's `teach.expiresDays` may supply. The output says which
+concept the statement went to and what was proposed (a pull request, or the recipe). It is
+`silica submit --attested` with a shorter form; the same store settings apply.
 
 What each level shows, and what it cannot, is in [limitations.md](limitations.md): read it before
 you trust a `terms-present` result.

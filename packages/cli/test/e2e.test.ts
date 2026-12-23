@@ -2,7 +2,7 @@
 // the fixture store.
 
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -311,6 +311,53 @@ describe("the bundled CLI", () => {
     expect(file).toContain("human:alex");
     expect(file).toContain("chat://team-notes/42");
     expect(file).toContain("It moved in March.");
+  });
+
+  it("teaches a person's word as a new note, or about a concept, and says where it went", async () => {
+    const config = join(store, ".silica/config.yaml");
+    await replace(config, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+    await replace(config, "attribution: none", "attribution: credit");
+    await replace(config, "mode: disabled", "mode: recipe");
+    await appendFile(config, "teach: { folder: notes, expiresDays: 90 }\n");
+    const statement = "The build server is in the second rack.";
+    const note = await silica([
+      "teach",
+      statement,
+      "--title",
+      "Build server",
+      "--as",
+      "alex",
+      "--ref",
+      "chat://team-notes/42",
+      "--said",
+      "It moved in March.",
+      "--tags",
+      "infra, racks,",
+    ]);
+    expect(note.code).toBe(0);
+    expect(note.out).toMatch(/^Concept: notes\/build-server\nSilica store "\S+": accepted\.\n/);
+    expect(note.out).toContain("recorded as a person's word, in a new note (attested until");
+    expect(note.out).toContain("Fact: notes/build-server#build-server, a person's word.");
+    expect(note.out).toContain("Store update: recipe");
+    const about = JSON.parse(
+      (
+        await silica([
+          "teach",
+          "Deploys freeze on Fridays.",
+          "--about",
+          "services/service-a",
+          "--title",
+          "Deploy freeze",
+          "--expires",
+          new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+          "--as",
+          "alex",
+          "--json",
+        ])
+      ).out,
+    );
+    expect(about).toMatchObject({ outcome: "accepted", mode: "attested" });
+    expect(about.key).toMatch(/^services\/service-a#/);
   });
 
   it("serves the tools over stdio to an MCP client, and exits when the client leaves", async () => {

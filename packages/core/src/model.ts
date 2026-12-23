@@ -80,13 +80,57 @@ export function attestWithoutTime(attest: Attest): Omit<Attest, "at"> {
   return rest;
 }
 
-/** What a lookup or verify result says of a fact's attestation: nothing for a fact not attested. */
-export function attestFields(fact: Fact): Pick<LookupFact, "attestExpires" | "attestRef"> {
+/** An attestation that lapses within this many days is shown as lapsing soon. */
+export const LAPSING_DAYS = 30;
+
+/**
+ * Whole days, rounded up, until an attestation lapses (at the start of its `expires` date, UTC, as
+ * verification reads it); undefined once it has lapsed or when the date cannot be read.
+ */
+export function daysToLapse(expires: string, now: Date): number | undefined {
+  const left = Date.parse(expires) - now.getTime();
+  return Number.isFinite(left) && left > 0 ? Math.ceil(left / 86_400_000) : undefined;
+}
+
+/**
+ * What a lookup or verify result says of a fact's attestation: nothing for a fact not attested.
+ * A current attestation that lapses within {@link LAPSING_DAYS} also says in how many days.
+ */
+export function attestFields(
+  fact: Fact,
+  now: Date,
+): Pick<LookupFact, "attestExpires" | "attestRef" | "attestLapsesInDays"> {
   if (fact.attest === undefined) return {};
   const { expires, ref } = fact.attest;
-  return ref === undefined
-    ? { attestExpires: expires }
-    : { attestExpires: expires, attestRef: ref };
+  const days = daysToLapse(expires, now);
+  return {
+    attestExpires: expires,
+    ...(ref !== undefined ? { attestRef: ref } : {}),
+    ...(days !== undefined && days <= LAPSING_DAYS ? { attestLapsesInDays: days } : {}),
+  };
+}
+
+/** How a store's attested facts stand: current, lapsing within {@link LAPSING_DAYS}, lapsed. */
+export interface AttestationCounts {
+  /** Facts in attested mode. */
+  attested: number;
+  /** Current, but lapsing within {@link LAPSING_DAYS}. */
+  lapsing: number;
+  /** Lapsed, or with no readable attestation: served as unverified until a person renews them. */
+  lapsed: number;
+}
+
+/** Counts the attested facts among `facts` by how close they are to lapsing. */
+export function attestationCounts(facts: Iterable<Fact>, now: Date): AttestationCounts {
+  const counts: AttestationCounts = { attested: 0, lapsing: 0, lapsed: 0 };
+  for (const fact of facts) {
+    if (fact.mode !== "attested") continue;
+    counts.attested++;
+    const days = fact.attest === undefined ? undefined : daysToLapse(fact.attest.expires, now);
+    if (days === undefined) counts.lapsed++;
+    else if (days <= LAPSING_DAYS) counts.lapsing++;
+  }
+  return counts;
 }
 
 /** Longest `Attest.ref`. */
@@ -218,6 +262,8 @@ export interface LookupFact {
   attestExpires?: string;
   /** For an attested fact: where the person said it, when the attestation records it. */
   attestRef?: string;
+  /** For a current attestation that lapses within {@link LAPSING_DAYS}: in how many days. */
+  attestLapsesInDays?: number;
 }
 
 /**

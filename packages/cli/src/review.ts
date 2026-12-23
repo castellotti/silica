@@ -25,7 +25,7 @@ import {
   remoteUrl,
   runGit,
 } from "@castellotti/writers";
-import { EXIT, helped, type Io, parse, positiveInt, UsageError } from "./common.ts";
+import { commaList, EXIT, helped, type Io, parse, positiveInt, UsageError } from "./common.ts";
 
 export async function verifyPrCommand(args: readonly string[], io: Io): Promise<number> {
   const { values } = parse(args, {
@@ -69,10 +69,7 @@ export async function verifyPrCommand(args: readonly string[], io: Io): Promise<
 
 /** Self-managed GitLab hosts, comma separated in `SILICA_GITLAB_HOSTS`. */
 function gitlabHosts(env: NodeJS.ProcessEnv): string[] {
-  return (env.SILICA_GITLAB_HOSTS ?? "")
-    .split(",")
-    .map((h) => h.trim())
-    .filter((h) => h !== "");
+  return commaList(env.SILICA_GITLAB_HOSTS ?? "");
 }
 
 /** The forge of a repository: the REST API when a token is in the environment, else `gh`. */

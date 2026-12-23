@@ -195,6 +195,14 @@ export function print(io: Io, values: Values, report: unknown, text: () => strin
   io.stdout(values.json ? `${JSON.stringify(report, null, 2)}\n` : text());
 }
 
+/** The items of a comma-separated list, trimmed, without empty ones. */
+export function commaList(text: string): string[] {
+  return text
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => t !== "");
+}
+
 export function positiveInt(text: string | boolean, flag: string): number {
   const n = typeof text === "string" && /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN;
   if (!Number.isSafeInteger(n)) throw new UsageError(`${flag} must be a positive whole number.`);

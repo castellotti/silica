@@ -37,6 +37,11 @@ export function renderSubmit(r: SubmitResult): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** The exit code of a submission: ok when the store took it or already held it. */
+export function submitExit(r: SubmitResult): number {
+  return r.outcome === "accepted" || r.outcome === "no-change" ? EXIT.ok : EXIT.failed;
+}
+
 function json(text: string, flag: string): unknown {
   try {
     return JSON.parse(text);
@@ -125,5 +130,5 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
     }),
   );
   print(io, values, result, () => renderSubmit(result));
-  return result.outcome === "accepted" || result.outcome === "no-change" ? EXIT.ok : EXIT.failed;
+  return submitExit(result);
 }

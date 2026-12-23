@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -311,7 +311,7 @@ describe("submit gate", () => {
         const file = join(store, ".silica/config.yaml");
         await replace(file, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
         await replace(file, "attribution: none", "attribution: credit");
-        await writeFile(file, `${await readFile(file, "utf8")}${teach}`);
+        await appendFile(file, teach);
       });
     const note = {
       title: "Build server",
@@ -319,6 +319,7 @@ describe("submit gate", () => {
       source: { kind: "attested" },
       contributor: "alex",
     };
+    const { title: _t, ...untitled } = note;
     const fileOf = (r: SubmitResult) => {
       const op = r.storeUpdate?.recipe?.find((o) => o.op === "create_or_update_file");
       return op && "content" in op ? op : undefined;
@@ -362,7 +363,6 @@ describe("submit gate", () => {
       expect(await engine.submit({ ...note, target: "ops/build" })).toMatchObject({
         reason: "unknown-target",
       });
-      const { title: _t, ...untitled } = note;
       expect((await engine.submit({ ...untitled, target: "notes/x" })).detail).toContain(
         "needs a title",
       );
@@ -412,11 +412,9 @@ describe("submit gate", () => {
 
     it("refuses a caller the store does not take a person's word from before looking at the store", async () => {
       const { engine: closed } = await deploy(async (s) => {
-        const file = join(s, ".silica/config.yaml");
-        await writeFile(file, `${await readFile(file, "utf8")}teach: { folder: notes }\n`);
+        await appendFile(join(s, ".silica/config.yaml"), "teach: { folder: notes }\n");
       });
       for (const target of ["notes/x", "notes/private/secret"]) {
-        const { title: _t, ...untitled } = note;
         expect(await closed.submit({ ...untitled, target })).toMatchObject({
           reason: "attested-not-permitted",
         });

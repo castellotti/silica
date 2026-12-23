@@ -80,6 +80,11 @@ export type SubmitReason =
   | "cannot-write";
 
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const DAY_MS = 86_400_000;
+/** The UTC date (YYYY-MM-DD) of a time in milliseconds. */
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+/** Text on one line: runs of whitespace made one space, and trimmed. */
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const sameRecipe = (a: unknown, b: unknown): boolean => canonicalValue(a) === canonicalValue(b);
 
@@ -202,9 +207,10 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
   const folder = recipe.kind === "attested" ? config.teach?.folder : undefined;
   const taken = async (id: string) =>
     snapshot.listFacts().some((f) => f.concept === id) || (await ctx.conceptExists(id));
+  const noteTitle = request.title === undefined ? undefined : oneLine(request.title);
   let note: { title: string } | undefined;
-  if (target === undefined && folder !== undefined && request.title !== undefined) {
-    note = { title: request.title.replace(/\s+/g, " ").trim() };
+  if (target === undefined && folder !== undefined && noteTitle !== undefined) {
+    note = { title: noteTitle };
     target = await freeNoteId(folder, note.title, taken);
   }
   if (target === undefined) {
@@ -231,8 +237,8 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     if (!inFolder || (await taken(concept))) {
       return refuse(storeId, "rejected", "unknown-target", `The store has no concept ${concept}.`);
     }
-    if (request.title === undefined) return invalid("A new note needs a title.");
-    note = { title: request.title.replace(/\s+/g, " ").trim() };
+    if (noteTitle === undefined) return invalid("A new note needs a title.");
+    note = { title: noteTitle };
   }
   const givenTags =
     request.tags !== undefined && request.tags.length > 0 ? request.tags : undefined;
@@ -281,18 +287,16 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
     const days = config.teach?.expiresDays;
     const ends =
       request.attestExpires ??
-      (days === undefined
-        ? undefined
-        : new Date(now.getTime() + days * 86_400_000).toISOString().slice(0, 10));
+      (days === undefined ? undefined : dayOf(now.getTime() + days * DAY_MS));
     const endsAt =
       ends !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(ends)
         ? Date.parse(`${ends}T00:00:00Z`)
         : Number.NaN;
     if (
       Number.isNaN(endsAt) ||
-      new Date(endsAt).toISOString().slice(0, 10) !== ends ||
+      dayOf(endsAt) !== ends ||
       endsAt <= now.getTime() ||
-      endsAt > now.getTime() + MAX_ATTEST_DAYS * 86_400_000
+      endsAt > now.getTime() + MAX_ATTEST_DAYS * DAY_MS
     ) {
       return invalid(
         `An attested value needs attestExpires, a real date (YYYY-MM-DD) after today and within ${MAX_ATTEST_DAYS} days.`,

@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateStoreConfig } from "@castellotti/core";
+import { applyChangeToConcept } from "@castellotti/store-okf";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type PrReport, renderJson, renderMarkdown, verifyPr } from "../src/index.ts";
 
@@ -159,10 +161,7 @@ describe("verify-pr", () => {
       const config = ".silica/config.yaml";
       await edit(config, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
       await edit(config, "attribution: none", "attribution: credit");
-      await writeFile(
-        join(repo, config),
-        `${await readFile(join(repo, config), "utf8")}teach: { folder: notes }\n`,
-      );
+      await appendFile(join(repo, config), "teach: { folder: notes }\n");
       commit("take notes");
       git("checkout", "-q", "change");
       git("reset", "-q", "--hard", "main");
@@ -171,8 +170,6 @@ describe("verify-pr", () => {
       attest: { expires: string; at?: string; ref?: string },
       extra = "",
     ): Promise<void> {
-      const { applyChangeToConcept } = await import("@castellotti/store-okf");
-      const { validateStoreConfig } = await import("@castellotti/core");
       const config = validateStoreConfig({});
       if (!config.ok) throw new Error("bad config");
       const text = applyChangeToConcept(
@@ -200,7 +197,6 @@ describe("verify-pr", () => {
         null,
         config.value,
       );
-      const { mkdir } = await import("node:fs/promises");
       await mkdir(join(repo, "notes"), { recursive: true });
       await writeFile(join(repo, "notes/build-server.md"), `${text}${extra}`);
       commit("Add notes/build-server#build-server from a submission");

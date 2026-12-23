@@ -256,7 +256,8 @@ function attestedNote(
     return false;
   }
   const head = partsOf(after);
-  const { type, title, description, tags } = head?.frontmatter ?? {};
+  if (head === undefined) return false;
+  const { type, title, description, tags } = head.frontmatter;
   if (type !== NOTE_TYPE || typeof title !== "string" || description !== undefined) return false;
   if (
     tags !== undefined &&
@@ -264,6 +265,7 @@ function attestedNote(
   ) {
     return false;
   }
+  const newConcept = { type, title, ...(tags !== undefined ? { tags: tags as string[] } : {}) };
   let replayed: string | null = null;
   try {
     for (const fact of facts) {
@@ -279,17 +281,7 @@ function attestedNote(
         },
       };
       const next = applyChangeToConcept(
-        replayed === null
-          ? {
-              ...change,
-              op: "create-concept",
-              newConcept: {
-                type,
-                title,
-                ...(tags !== undefined ? { tags: tags as string[] } : {}),
-              },
-            }
-          : change,
+        replayed === null ? { ...change, op: "create-concept", newConcept } : change,
         replayed,
         config,
       );
@@ -299,7 +291,7 @@ function attestedNote(
     return false;
   }
   const made = replayed === null ? undefined : partsOf(replayed);
-  if (made === undefined || head === undefined || made.body !== head.body) return false;
+  if (made === undefined || made.body !== head.body) return false;
   // Only the timestamps Silica stamps may differ; `sources[]` and every recipe must be the gate's.
   const stamped = ({ verified: _v, generated: _g, ...rest }: Record<string, unknown>) =>
     canonicalValue(rest);

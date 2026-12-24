@@ -172,15 +172,17 @@ Where the fact is about a repository the deployment lists under `upstream.repos`
 also offer to **propose** it there with `silica_propose`, so the repository's own docs say it: draft
 the section's text, show the person the text and the repository, and propose it only once they
 agree ([upstream.md](upstream.md)). Once that change is merged, **promote** the fact with
-`silica_promote`: Silica reads the file itself, and if it holds the value the store's fact is
-checked against it from then on instead of resting on the person's word, and no longer lapses. If
-the source is not on the store's `sources.allow`, the answer names the rule that would allow it; a
+`silica_promote`: Silica reads the file itself and, if it holds the value, proposes the store change
+that checks the fact against it instead of the person's word. Once that change is in the store, the
+fact no longer lapses. If the source is not on the store's `sources.allow` or the deployment's
+`egress.allow`, the answer says which, and names the rule that would allow it where there is one; a
 person adds it.
 
 A client that **rebuilds its store from its own records** must keep what people taught in those
 records, and render it into the store as attested facts, or the next rebuild loses it. With `write.mode: recipe` Silica does
 not change the store itself: it returns the change it would make, and the client can persist it in
-its own records and render it from there.
+its own records and render it from there. The same goes for a promotion: record the fact as checked
+against its source, without the attestation, or the next rebuild brings the person's word back.
 
 ## What to keep in mind
 

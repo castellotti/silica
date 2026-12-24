@@ -84,9 +84,9 @@ silica verify-pr --base main --head HEAD   # the independent check of a store ch
 silica review 12 --post               # run that check on pull request 12 and publish the report
 silica submit --target svc/a --value 'port 8787' --file docs/a.md   # offer a value and its source; checked, then proposed
 silica teach "Builds run on host b." --title "Build host" --as alex   # record a person's word (attested; see docs/authoring.md)
-silica propose svc/a#port --repo https://git.example.com/team-x/svc-a --path README.md --append Port --text 'Listens on 8787.'   # propose it upstream (see docs/upstream.md)
-silica promote svc/a#port              # once merged: check the fact against that file instead of the person's word
-silica mcp --stdio                     # serve lookup, verify, submit, promote and status to an MCP client (see docs/mcp.md)
+silica propose svc/a#port --repo https://git.example.com/team-x/svc-a --path README.md --append Port --text 'Listens on 8787.'   # propose a person's word to a repository upstream.repos lists (see docs/upstream.md)
+silica promote svc/a#port              # once merged: check the fact against the file Silica proposed it to, not the person's word
+silica mcp --stdio                     # serve lookup, verify, submit, promote and status (and propose, with upstream.repos) to an MCP client (see docs/mcp.md)
 silica mcp --http                      # the same as a network service with bearer tokens and limits
 silica gaps list                       # knowledge gaps recorded by lookups
 silica research run                    # close open gaps with a research adapter, through the submit gate (see docs/research.md)

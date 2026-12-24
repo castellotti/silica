@@ -1,4 +1,4 @@
-// The MCP server: four tools over one engine. Every call stands alone (no session state); what a
+// The MCP server: its tools over one engine. Every call stands alone (no session state); what a
 // call may do to a store is decided by the store's own settings and the engine, never by the tool.
 
 import type { CrossLookupResult, LookupResult } from "@castellotti/core";

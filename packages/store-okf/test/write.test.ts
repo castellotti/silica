@@ -568,6 +568,30 @@ describe("promotion", () => {
     expect(next).toContain("[^readme]: The README");
   });
 
+  it("stops citing the old source, and drops its definition once nothing refers to it", () => {
+    const cited = attested
+      .replace("Logs are kept for 30 days.\n", "Logs are kept for 30 days.[^word]\n")
+      .concat("\n[^word]: a person's word\n");
+    const promoted = change(spec, "Logs are kept for 30 days.[^word]", {
+      unset: ["attest"],
+      cite: true,
+      uncite: "word",
+      source: SOURCE,
+    });
+    const next = apply(promoted, cited);
+    expect(next).toContain("Logs are kept for 30 days.[^readme]\n");
+    expect(next).not.toContain("[^word]");
+    expect(next).toContain("[^readme]: The README");
+    // `sources[]` is only ever added to.
+    expect(next).toContain("id: word");
+
+    // Referred to elsewhere in the file, the definition stays.
+    const shared = cited.replace("# Retention", "Said once.[^word]\n\n# Retention");
+    const kept = apply(promoted, shared);
+    expect(kept).toContain("Logs are kept for 30 days.[^readme]\n");
+    expect(kept).toContain("[^word]: a person's word");
+  });
+
   it("refuses a change that both sets and removes a key, or removes one from a new fact", () => {
     expect(() =>
       apply(change(spec, "Logs are kept for 30 days.", { unset: ["pin"] }), attested),

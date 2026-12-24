@@ -26,6 +26,8 @@ export interface BodyWrite {
   source?: SourceRef | undefined;
   /** Write the reference to `source` even when the locus already holds the value. */
   cite?: boolean;
+  /** A source id the locus stops citing; its definition goes once nothing refers to it. */
+  uncite?: string | undefined;
 }
 
 /** Position of lines in the text: offsets of line starts and the line content. */
@@ -152,7 +154,26 @@ export function bodyEdits(text: string, write: BodyWrite): Splice[] {
     const def = defSplice(doc, ref, text.length);
     if (def !== undefined) splices.push(def);
   }
+  if (write.uncite !== undefined && splices[0] !== undefined) {
+    const gone = undefSplice(doc, write.uncite, splices[0]);
+    if (gone !== undefined) splices.push(gone);
+  }
   return splices;
+}
+
+/**
+ * The splice that removes the definition of `label`, once the file refers to it nowhere but in
+ * `replaced` (the locus being written). A definition inside the locus is left alone.
+ */
+function undefSplice(doc: Doc, label: string, replaced: Splice): Splice | undefined {
+  const rest = doc.text.slice(0, replaced.start) + doc.text.slice(replaced.end);
+  if (refLabels(rest).includes(label)) return undefined;
+  const def = doc.blocks.footnoteDefs.find((d) => d.label === label);
+  if (def === undefined) return undefined;
+  const start = doc.starts[def.line] as number;
+  const end = doc.starts[def.end] ?? doc.text.length;
+  if (start < replaced.end && end > replaced.start) return undefined;
+  return { start, end, text: "" };
 }
 
 function textEdits(doc: Doc, at: Locus, write: BodyWrite, ref: SourceRef | undefined): Splice[] {
@@ -171,13 +192,18 @@ function textEdits(doc: Doc, at: Locus, write: BodyWrite, ref: SourceRef | undef
   }
   const content = doc.contentOf(s, e);
   const old = content === undefined ? "" : doc.lines.slice(content.first, content.last).join("\n");
-  const cited = ref === undefined || !write.cite || refLabels(old).includes(ref.id);
+  const cited =
+    (ref === undefined || !write.cite || refLabels(old).includes(ref.id)) &&
+    (write.uncite === undefined || !refLabels(old).includes(write.uncite));
   if (content !== undefined && claimedText(old) === claimedText(write.value) && cited) return [];
   if (content === undefined && claimedText(write.value) === "") return [];
 
-  const labels = [...refLabels(old)];
+  const labels = refLabels(old).filter((l) => l !== write.uncite);
   if (ref !== undefined && !labels.includes(ref.id)) labels.push(ref.id);
-  const core = withRefs(coreOf(write.value), labels).split("\n").join(doc.nl);
+  // The value read from the file may carry the reference being dropped.
+  const value =
+    write.uncite === undefined ? write.value : write.value.replaceAll(`[^${write.uncite}]`, "");
+  const core = withRefs(coreOf(value), labels).split("\n").join(doc.nl);
   if (content === undefined) {
     // An empty section: a blank line, the text, and a blank line before the next heading.
     const start = doc.starts[s] ?? doc.text.length;

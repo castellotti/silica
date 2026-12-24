@@ -505,7 +505,7 @@ function promotedText(
     body: [
       "This fact rested on a person's word. Silica fetched the source below itself and found the same",
       `value there (${sub.mode}), so from now on the fact is checked against it and the attestation is`,
-      "removed. The source's footnote keeps where the person said it.",
+      "removed. The section cites the source instead of the person's word; what it rested on is below.",
       "",
       ...lines,
       "",

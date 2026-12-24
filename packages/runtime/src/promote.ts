@@ -18,6 +18,7 @@ import {
   sourceResource,
   type UpstreamRecord,
   upstreamAllowRule,
+  urlPathPlain,
   validateExtract,
   validateSourceRecipe,
   wholeSeconds,
@@ -85,11 +86,11 @@ export function allowRuleFor(recipe: SourceRecipe): AllowRule | undefined {
     case "http": {
       const url = parseHttpsUrl(recipe.url);
       if (url === undefined) return undefined;
-      return {
-        kind: "http",
-        host: url.port === undefined ? url.host : `${url.host}:${url.port}`,
-        path: url.path,
-      };
+      const host = url.port === undefined ? url.host : `${url.host}:${url.port}`;
+      // A path no path rule can allow gets the host's rule.
+      return urlPathPlain(url.path)
+        ? { kind: "http", host, path: url.path }
+        : { kind: "http", host };
     }
     case "file":
       return { kind: "file", path: recipe.path };
@@ -133,31 +134,23 @@ export async function promote(
     return no("rejected", "invalid", `${key} holds no value to look for.`, { key });
   }
 
-  // 2. Where to look, and how: given, or where the fact was proposed upstream.
+  // 2. Where to look, and how: given, or where the fact was proposed upstream. What Silica
+  // recorded is checked like what a caller gives.
   const proposed =
     request.source === undefined || request.extract === undefined
       ? await ctx.proposal(key).catch(() => undefined)
       : undefined;
-  let recipe: SourceRecipe;
-  if (request.source !== undefined) {
-    const checked = validateSourceRecipe(request.source);
-    if (!checked.ok) {
-      return no(
-        "rejected",
-        "invalid",
-        `The source is not valid: ${checked.errors[0]?.message ?? "unknown"}.`,
-        { key },
-      );
-    }
-    recipe = checked.value;
-  } else if (proposed !== undefined) {
-    recipe = {
-      kind: "git",
-      repo: proposed.repo,
-      path: proposed.path,
-      ...(proposed.base !== undefined ? { ref: proposed.base } : {}),
-    };
-  } else {
+  const givenSource =
+    request.source ??
+    (proposed !== undefined
+      ? {
+          kind: "git",
+          repo: proposed.repo,
+          path: proposed.path,
+          ...(proposed.base !== undefined ? { ref: proposed.base } : {}),
+        }
+      : undefined);
+  if (givenSource === undefined) {
     return no(
       "rejected",
       "no-source",
@@ -165,6 +158,16 @@ export async function promote(
       { key },
     );
   }
+  const checkedSource = validateSourceRecipe(givenSource);
+  if (!checkedSource.ok) {
+    return no(
+      "rejected",
+      "invalid",
+      `The source${request.source === undefined ? " Silica recorded" : ""} is not valid: ${checkedSource.errors[0]?.message ?? "unknown"}.`,
+      { key },
+    );
+  }
+  const recipe = checkedSource.value;
   if (recipe.kind === "attested") {
     return no(
       "rejected",
@@ -173,20 +176,23 @@ export async function promote(
       { key },
     );
   }
+  const givenExtract =
+    request.extract ??
+    (proposed !== undefined && request.source === undefined
+      ? { kind: "md-section", heading: proposed.heading, level: proposed.level }
+      : undefined);
   let extract: Extract | undefined;
-  if (request.extract !== undefined) {
-    const checked = validateExtract(request.extract);
+  if (givenExtract !== undefined) {
+    const checked = validateExtract(givenExtract);
     if (!checked.ok) {
       return no(
         "rejected",
         "invalid",
-        `The extractor is not valid: ${checked.errors[0]?.message ?? "unknown"}.`,
+        `The extractor${request.extract === undefined ? " Silica recorded" : ""} is not valid: ${checked.errors[0]?.message ?? "unknown"}.`,
         { key },
       );
     }
     extract = checked.value;
-  } else if (proposed !== undefined && request.source === undefined) {
-    extract = { kind: "md-section", heading: proposed.heading, level: proposed.level };
   }
 
   // 3. The source must be one the store reads; Silica never changes an allowlist.
@@ -239,13 +245,12 @@ export async function promote(
     );
   }
 
-  // 5. The change: checked against the source, the attestation removed, the source cited. Its
-  // footnote keeps where the person said it.
-  const resource = sourceResource(recipe);
-  const said =
-    fact.attest.ref !== undefined
-      ? `; first a person's word, said at ${fact.attest.ref}`
-      : "; first a person's word";
+  // 5. The change: checked against the source, the attestation removed, the source cited instead
+  // of the person's word. Where the person said it goes in the proposal's text, not the source.
+  // A source id the concept already uses keeps the name its `sources[]` entry gives it.
+  const resource =
+    [fact, ...inConcept].find((f) => f.sourceId === sourceId)?.sourceRef?.resource ??
+    sourceResource(recipe);
   const change: ChangeSet = {
     store,
     concept: fact.concept,
@@ -262,11 +267,17 @@ export async function promote(
       ? ["attest"]
       : ["attest", ...(fact.pin !== undefined ? (["pin"] as const) : [])],
     cite: true,
+    ...(fact.sourceId !== undefined && fact.sourceId !== sourceId ? { uncite: fact.sourceId } : {}),
     value: fact.value,
-    source: { id: sourceId, resource, title: `${resource}${said}`, recipe },
+    source: { id: sourceId, resource, recipe },
     stamp: { by: "process:silica", at: wholeSeconds(now), verified: true },
     ...(config.write.log
-      ? { log: { kind: "Update" as const, text: `Promoted ${key}: checked against ${resource}.` } }
+      ? {
+          log: {
+            kind: "Update" as const,
+            text: `Promoted ${key}: checked against ${resource} instead of a person's word${fact.attest.ref !== undefined ? ` (said at ${fact.attest.ref})` : ""}.`,
+          },
+        }
       : {}),
   };
   const storeUpdate = await proposeSubmission(

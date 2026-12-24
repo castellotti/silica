@@ -158,7 +158,15 @@ function write(change: ChangeSet, text: string, file: string): string {
   if (!holds && "field" in at) editor.set([at.field], fieldValue(change.value, json[at.field]));
   else if (!holds || (change.cite === true && !("field" in at))) {
     const source = change.source ? sourceRef(change.source) : undefined;
-    body.push(...bodyEdits(text, { at, value: change.value, source, cite: change.cite === true }));
+    body.push(
+      ...bodyEdits(text, {
+        at,
+        value: change.value,
+        source,
+        cite: change.cite === true,
+        uncite: change.uncite,
+      }),
+    );
   }
   return applySplices(text, [...editor.splices, ...body]);
 }

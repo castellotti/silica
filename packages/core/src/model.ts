@@ -393,6 +393,12 @@ export interface ChangeSet {
    * source names it, where the locus can carry a reference.
    */
   cite?: boolean;
+  /**
+   * A source id the locus stops citing: the fact's old source, when the fact now rests on
+   * another. Its footnote definition goes too once nothing in the file refers to it; its
+   * `sources[]` entry stays (merge-only).
+   */
+  uncite?: string;
 }
 
 /** Full new content of one file. `previous` is null when the file is created. */

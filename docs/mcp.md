@@ -112,7 +112,7 @@ local stdio server has no label, so it credits no one.
 
 ## As a network service
 
-`silica mcp --http` serves the same four tools over Streamable HTTP, for agents that are not on the
+`silica mcp --http` serves the same tools over Streamable HTTP, for agents that are not on the
 machine that holds the store. It is stateless: each request is answered on its own, with no session.
 It serves current clients and, as a fallback, 2025-era ones that open with `initialize`.
 

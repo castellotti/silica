@@ -1,7 +1,7 @@
 # Silica in Pi
 
 `packages/pi-extension` is a [Pi package](https://pi.dev/packages): an extension that gives Pi the
-four Silica tools, a `/silica` command and a skill. The engine runs inside Pi's own process; nothing
+the Silica tools, a `/silica` command and a skill. The engine runs inside Pi's own process; nothing
 else needs to be started.
 
 ## Build and try it

@@ -1,4 +1,4 @@
-// The input and output schemas of the four tools. The SDK checks every result against its output
+// The input and output schemas of the tools. The SDK checks every result against its output
 // schema, so these are also the contract a client can rely on.
 
 import {

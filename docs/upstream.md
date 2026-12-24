@@ -144,9 +144,12 @@ says what is missing. If it is there, the store's writer proposes the change, li
 
 - the fact becomes `derived` or `pinned`, checked against the source from now on (with its pin);
 - its `attest` block is removed;
-- the store's `sources` gains the source, and the fact's section cites it with a footnote;
-- the footnote keeps where the person said it (the attestation's `ref`), so the provenance is not
-  lost.
+- the store's `sources` gains the source (a source the concept already lists keeps its name), and
+  the fact's section cites it with a footnote instead of the person's word: the old reference goes,
+  and its footnote definition too once nothing else in the file refers to it. The `sources` entry
+  of the person's word stays, since `sources` is only ever added to;
+- where the person said it (the attestation's `ref`) is kept in the proposal's description and the
+  store's log entry, not in the source's footnote, which other facts may come to cite.
 
 The source must be on the store's `sources.allow` (and the deployment's `egress.allow`). Upstream
 repositories are not added to it: they are where Silica proposes changes, not what a store trusts.

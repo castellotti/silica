@@ -132,6 +132,17 @@ describe("the tools", () => {
       allow: { list: "sources.allow", rule: { kind: "file", path: "docs/README.md" } },
     });
     expect(PromoteOutput.safeParse(elsewhere.data).success).toBe(true);
+    await writeFile(
+      join(root, "store", "snapshots/service-b/README.md"),
+      "# service-b\n\n## Retention\n\nRequest logs are kept for 30 days.\n",
+    );
+    const accepted = await call(client, "silica_promote", {
+      fact: "services/service-b#retention",
+      source: { kind: "file", path: "snapshots/service-b/README.md" },
+      extract: { kind: "md-section", heading: "Retention" },
+    });
+    expect(accepted.data).toMatchObject({ outcome: "accepted", mode: "derived" });
+    expect(PromoteOutput.safeParse(accepted.data).success).toBe(true);
   });
 
   it("lists the five tools with schemas, descriptions and honest annotations", async () => {

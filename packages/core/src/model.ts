@@ -383,6 +383,22 @@ export interface ChangeSet {
   stamp?: { by: string; at: string; generated?: boolean; verified?: boolean };
   /** An entry for the store's `log.md` (newest first, grouped by the date of `stamp.at`). */
   log?: { kind: "Creation" | "Update"; text: string };
+  /**
+   * Managed keys to remove from the fact's entry (`op: update-fact`): a promoted fact drops the
+   * attestation it rested on, and a fact that is no longer pinned its pin.
+   */
+  unset?: Array<"extract" | "pin" | "attest">;
+  /**
+   * Cite `source` at the locus even when it already holds the value: a fact that now rests on the
+   * source names it, where the locus can carry a reference.
+   */
+  cite?: boolean;
+  /**
+   * A source id the locus stops citing: the fact's old source, when the fact now rests on
+   * another. Its footnote definition goes too once nothing in the file refers to it; its
+   * `sources[]` entry stays (merge-only).
+   */
+  uncite?: string;
 }
 
 /** Full new content of one file. `previous` is null when the file is created. */

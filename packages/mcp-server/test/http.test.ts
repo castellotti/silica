@@ -99,7 +99,7 @@ describe("startup", () => {
     const engine = await deploy();
     const open = await serve(engine, { tokens: [] });
     const client = await connect(open.service.url);
-    expect((await client.listTools()).tools).toHaveLength(4);
+    expect((await client.listTools()).tools).toHaveLength(5);
     const wide = await serve(engine, { bind: "0.0.0.0", tokens: [{ label: "a", token: TOKEN }] });
     expect(wide.service.port).toBeGreaterThan(0);
   });

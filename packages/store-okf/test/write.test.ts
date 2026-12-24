@@ -518,3 +518,92 @@ describe("log.md", () => {
     );
   });
 });
+
+describe("promotion", () => {
+  const attested = md(
+    [
+      "---",
+      "title: Service",
+      "sources:",
+      "  - { id: word, resource: a person's word }",
+      "x-silica:",
+      "  v: 1",
+      "  sources:",
+      "    word: { kind: attested }",
+      "  facts:",
+      "    - id: retention",
+      "      at: { section: Retention }",
+      "      source: word",
+      "      mode: attested",
+      '      attest: { by: "human:alex", at: "2026-11-01T10:00:00Z", expires: "2027-11-01T00:00:00Z" }',
+      "---",
+      "",
+      "# Retention",
+      "",
+      "Logs are kept for 30 days.",
+      "",
+    ].join("\n"),
+  );
+  const spec: FactSpec = {
+    id: "retention",
+    at: { section: "Retention" },
+    source: "readme",
+    mode: "derived",
+    extract: { kind: "md-section", heading: "Retention" },
+    pin: PIN,
+  };
+
+  it("drops the attestation and cites the source, keeping the value", () => {
+    const next = apply(
+      change(spec, "Logs are kept for 30 days.", {
+        unset: ["attest"],
+        cite: true,
+        source: SOURCE,
+      }),
+      attested,
+    );
+    expect(next).not.toContain("attest:");
+    expect(next).toContain("mode: derived");
+    expect(next).toContain("Logs are kept for 30 days.[^readme]");
+    expect(next).toContain("[^readme]: The README");
+  });
+
+  it("stops citing the old source, and drops its definition once nothing refers to it", () => {
+    const cited = attested
+      .replace("Logs are kept for 30 days.\n", "Logs are kept for 30 days.[^word]\n")
+      .concat("\n[^word]: a person's word\n");
+    const promoted = change(spec, "Logs are kept for 30 days.[^word]", {
+      unset: ["attest"],
+      cite: true,
+      uncite: "word",
+      source: SOURCE,
+    });
+    const next = apply(promoted, cited);
+    expect(next).toContain("Logs are kept for 30 days.[^readme]\n");
+    expect(next).not.toContain("[^word]");
+    expect(next).toContain("[^readme]: The README");
+    // `sources[]` is only ever added to.
+    expect(next).toContain("id: word");
+
+    // Referred to elsewhere in the file, the definition stays.
+    const shared = cited.replace("# Retention", "Said once.[^word]\n\n# Retention");
+    const kept = apply(promoted, shared);
+    expect(kept).toContain("Logs are kept for 30 days.[^readme]\n");
+    expect(kept).toContain("[^word]: a person's word");
+  });
+
+  it("refuses a change that both sets and removes a key, or removes one from a new fact", () => {
+    expect(() =>
+      apply(change(spec, "Logs are kept for 30 days.", { unset: ["pin"] }), attested),
+    ).toThrow(ChangeError);
+    expect(() =>
+      apply(
+        change({ ...spec, id: "other", at: { section: "Other" } }, "x", {
+          op: "create-fact",
+          unset: ["attest"],
+        }),
+        attested,
+      ),
+    ).toThrow(ChangeError);
+  });
+});

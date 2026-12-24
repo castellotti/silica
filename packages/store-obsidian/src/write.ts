@@ -9,6 +9,7 @@ import {
   canonicalValue,
   claimedText,
   conceptIdProblem,
+  type Fact,
   type FactSpec,
   isDatetime,
   isFactId,
@@ -25,12 +26,14 @@ import {
   bodyEdits,
   ChangeError,
   FrontmatterEditor,
+  factKeysReadBack,
   fieldValue,
   IssueList,
   lineStarts,
   newlineOf,
   renderYaml,
   resolveLocus,
+  unsetProblem,
 } from "@castellotti/store-okf";
 import { parseNote, readNoteFrontmatter } from "./note.ts";
 import type { Sidecar, SidecarNote } from "./sidecar.ts";
@@ -139,6 +142,7 @@ function updateEntry(entry: SidecarNote, change: ChangeSet, file: string): void 
   const index = facts.findIndex((f) => isPlainObject(f) && f.id === spec.id);
   if (change.op === "update-fact") need(index !== -1, `no fact '${spec.id}' in ${file}`);
   else need(index === -1, `fact '${spec.id}' already exists in ${file}`);
+  unsetProblem(change);
   if (index === -1) {
     facts.push({ id: spec.id, ...pick(spec) });
   } else {
@@ -146,6 +150,7 @@ function updateEntry(entry: SidecarNote, change: ChangeSet, file: string): void 
     for (const [key, value] of Object.entries(pick(spec))) {
       if (!same(existing[key], value)) existing[key] = value;
     }
+    for (const key of change.unset ?? []) delete existing[key];
   }
 
   const source = change.source;
@@ -244,12 +249,5 @@ function check(
       `the written note does not read back as the new value of '${change.fact.id}'`,
     );
   }
-  const written = fact as unknown as Record<string, unknown>;
-  for (const key of SPEC_KEYS) {
-    const asked = change.fact[key];
-    if (asked === undefined) continue;
-    // A fact holds the id of its source as `sourceId`; `source` is the recipe it names.
-    const got = key === "source" ? written.sourceId : written[key];
-    need(same(got, asked), `the written '${key}' of '${change.fact.id}' does not read back`);
-  }
+  factKeysReadBack(change, fact as Fact);
 }

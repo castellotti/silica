@@ -8,6 +8,7 @@ import {
   canonicalValue,
   claimedText,
   conceptIdProblem,
+  type Fact,
   type FactSpec,
   isDatetime,
   isFactId,
@@ -118,6 +119,7 @@ function write(change: ChangeSet, text: string, file: string): string {
   const index = facts.findIndex((f) => isPlainObject(f) && f.id === spec.id);
   if (change.op === "update-fact") need(index !== -1, `no fact '${spec.id}' in ${file}`);
   else need(index === -1, `fact '${spec.id}' already exists in ${file}`);
+  unsetProblem(change);
 
   const entry = { id: spec.id, ...pick(spec) };
   const recipe = change.source?.recipe;
@@ -143,7 +145,7 @@ function write(change: ChangeSet, text: string, file: string): string {
     }
     if (xs.facts === undefined) editor.set(["x-silica", "facts"], [entry]);
     else if (index === -1) editor.append(["x-silica", "facts"], entry);
-    else updateEntry(editor, facts[index] as Record<string, unknown>, index, spec);
+    else updateEntry(editor, facts[index] as Record<string, unknown>, index, spec, change.unset);
   }
   if (change.source) mergeSource(editor, json, change.source);
   if (change.stamp !== undefined) stamp(editor, json, change.stamp);
@@ -155,9 +157,17 @@ function write(change: ChangeSet, text: string, file: string): string {
     current.state === "present" && claimedText(current.value ?? "") === claimedText(change.value);
   const body: Splice[] = [];
   if (!holds && "field" in at) editor.set([at.field], fieldValue(change.value, json[at.field]));
-  else if (!holds) {
+  else if (!holds || (change.cite === true && !("field" in at))) {
     const source = change.source ? sourceRef(change.source) : undefined;
-    body.push(...bodyEdits(text, { at, value: change.value, source }));
+    body.push(
+      ...bodyEdits(text, {
+        at,
+        value: change.value,
+        source,
+        cite: change.cite === true,
+        uncite: change.uncite,
+      }),
+    );
   }
   return applySplices(text, [...editor.splices, ...body]);
 }
@@ -173,13 +183,32 @@ function pick(spec: FactSpec): Partial<Record<(typeof SPEC_KEYS)[number], unknow
   return out;
 }
 
-/** Sets the managed keys that differ; keys the change does not name, and unknown keys, stay. */
+/** A change may remove only managed keys of a fact it updates, and none it also sets. */
+export function unsetProblem(change: ChangeSet): void {
+  if (change.unset === undefined) return;
+  need(change.op === "update-fact", "only an updated fact can have keys removed");
+  for (const key of change.unset) {
+    need(["extract", "pin", "attest"].includes(key), `'${key}' cannot be removed from a fact`);
+    need(change.fact[key] === undefined, `the change both sets and removes '${key}'`);
+  }
+}
+
+/**
+ * Sets the managed keys that differ; keys the change does not name, and unknown keys, stay. Keys
+ * to remove make the entry written again as a whole, without them.
+ */
 function updateEntry(
   editor: FrontmatterEditor,
   existing: Record<string, unknown>,
   index: number,
   spec: FactSpec,
+  unset: readonly string[] = [],
 ): void {
+  if (unset.some((key) => existing[key] !== undefined)) {
+    const kept = Object.fromEntries(Object.entries(existing).filter(([k]) => !unset.includes(k)));
+    editor.replaceItem(["x-silica", "facts"], index, { ...kept, ...pick(spec) });
+    return;
+  }
   for (const [key, value] of Object.entries(pick(spec))) {
     if (!same(existing[key], value)) editor.setInItem(["x-silica", "facts"], index, key, value);
   }
@@ -280,6 +309,11 @@ function check(
       fact?.state === "present" && claimedText(fact.value ?? "") === claimedText(wanted),
       `the written file does not read back as the new value of '${change.fact.id}'`,
     );
+  factKeysReadBack(change, fact as Fact);
+}
+
+/** The written fact holds every managed key the change sets, and none it removes. */
+export function factKeysReadBack(change: ChangeSet, fact: Fact): void {
   const written = fact as unknown as Record<string, unknown>;
   for (const key of SPEC_KEYS) {
     const asked = change.fact[key];
@@ -287,6 +321,9 @@ function check(
     // A fact holds the id of its source as `sourceId`; `source` is the recipe it names.
     const got = key === "source" ? written.sourceId : written[key];
     need(same(got, asked), `the written '${key}' of '${change.fact.id}' does not read back`);
+  }
+  for (const key of change.unset ?? []) {
+    need(written[key] === undefined, `the '${key}' of '${change.fact.id}' was not removed`);
   }
 }
 

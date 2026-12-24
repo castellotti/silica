@@ -51,6 +51,13 @@ export type {
   PinRequest,
 } from "./pin.ts";
 export {
+  allowRuleFor,
+  type PromoteOutcome,
+  type PromoteReason,
+  type PromoteRequest,
+  type PromoteResult,
+} from "./promote.ts";
+export {
   PROJECT_FILE,
   REGISTRY_FILE,
   RegistryError,
@@ -86,3 +93,12 @@ export {
 } from "./research-harness.ts";
 export { detectFormat, FormatStore, type StoreFormat } from "./store-format.ts";
 export type { SubmitOutcome, SubmitReason, SubmitRequest, SubmitResult } from "./submit.ts";
+export {
+  type ProposeOutcome,
+  type ProposeReason,
+  type ProposeRequest,
+  type ProposeResult,
+  proposeUpstream,
+  type UpstreamContext,
+  upstreamWriter,
+} from "./upstream.ts";

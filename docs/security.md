@@ -57,6 +57,29 @@ value, `ref` or `said` that holds an e-mail or IP address, or a label such as `e
 for its own pull request text, but it cannot tell what else is private: a client should show the
 person exactly what will be recorded before it submits.
 
+## Upstream proposals
+
+Proposing a person's attested fact to another repository ([upstream.md](upstream.md)) is off unless
+the deployment file lists that repository under `upstream.repos`. It uses the credentials the
+deployment already holds for its writers, and nothing else. A change goes out only on Silica's own
+`silica/upstream-*` branch, so it never lands on the default branch and nothing else is
+force-pushed. It is always a pull or merge request for a person to merge, and auto-merge is never
+requested. The file is read with the git fetcher under `egress.allow`. A store that does not write
+proposes nothing, and a store that asks first asks here too, naming the repository. A local-git
+checkout is used only if its origin, for both fetch and push, is the listed repository.
+
+The section's text is the caller's. Silica checks that it holds the fact's value and changes no
+other section, and it refuses the same addresses and labels as in its own pull request text. Text
+that opens an unclosed HTML comment or defines a link or footnote is refused, since it could hide
+or change other sections. Whether the text is true is the person's word. The pull request names the
+person only where the store credits contributors.
+
+Promoting an attested fact (`silica_promote`) reads its source only if both the store's
+`sources.allow` and the deployment's `egress.allow` allow it, as for any submission. A source that
+is not allowed is refused with the rule that would allow it. Silica never adds that rule itself, and
+listing a repository under `upstream.repos` does not add it to a store's sources. The change then
+goes through the store's own writer and write policy.
+
 ## Credentials
 
 Silica holds credentials only as the _names_ of environment variables in configuration

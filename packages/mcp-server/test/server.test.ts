@@ -8,6 +8,8 @@ import {
   createSilicaServer,
   fitLookup,
   LookupOutput,
+  PromoteOutput,
+  ProposeOutput,
   type SilicaServerOptions,
   StatusOutput,
   SubmitOutput,
@@ -38,6 +40,7 @@ async function connect(
   mode = "disabled",
   options: SilicaServerOptions = {},
   stores = 1,
+  deployment = "",
 ): Promise<Connected> {
   root = await mkdtemp(join(tmpdir(), "silica-mcp-"));
   const store = join(root, "store");
@@ -52,7 +55,10 @@ async function connect(
     await cp(store, join(root, "second"), { recursive: true });
     entries += "  - { id: second, path: second }\n";
   }
-  await writeFile(join(root, "silica.config.yaml"), `stores:\n${entries}state: state\n`);
+  await writeFile(
+    join(root, "silica.config.yaml"),
+    `stores:\n${entries}state: state\n${deployment}`,
+  );
   const loaded = await loadDeploymentConfig(join(root, "silica.config.yaml"));
   const engine = await Engine.start({
     ...loaded,
@@ -88,11 +94,63 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("the tools", () => {
-  it("lists the four tools with schemas, descriptions and honest annotations", async () => {
+  it("offers silica_propose only where repositories are listed, and says so in status", async () => {
+    const repo = "https://git.example.com/team-x/service-b";
+    const { client } = await connect(
+      "disabled",
+      {},
+      1,
+      `upstream:\n  repos:\n    - { repo: ${repo}, writer: gitlab }\n`,
+    );
+    const { tools } = await client.listTools();
+    const propose = tools.find((t) => t.name === "silica_propose");
+    expect(propose?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(propose?.inputSchema).toMatchObject({ type: "object" });
+    const status = await call(client, "silica_status");
+    expect(status.data.upstream).toEqual({ repos: 1 });
+    expect(status.text).not.toContain("git.example.com");
+    const refused = await call(client, "silica_propose", {
+      fact: "services/service-b#retention",
+      target: { repo: "https://git.example.com/team-x/other", path: "README.md" },
+      edit: { kind: "append-section", heading: "Retention", text: "30 days" },
+    });
+    expect(refused.data).toMatchObject({ outcome: "refused", reason: "repo-not-listed" });
+    expect(ProposeOutput.safeParse(refused.data).success).toBe(true);
+  });
+
+  it("promotes only a fact that rests on a person's word, from a source the store allows", async () => {
+    const { client } = await connect("recipe");
+    const checked = await call(client, "silica_promote", { fact: "services/service-b#rate-limit" });
+    expect(checked.data).toMatchObject({ outcome: "rejected", reason: "not-attested" });
+    const elsewhere = await call(client, "silica_promote", {
+      fact: "services/service-b#retention",
+      source: { kind: "file", path: "docs/README.md" },
+    });
+    expect(elsewhere.data).toMatchObject({
+      outcome: "refused",
+      reason: "source-not-allowed",
+      allow: { list: "sources.allow", rule: { kind: "file", path: "docs/README.md" } },
+    });
+    expect(PromoteOutput.safeParse(elsewhere.data).success).toBe(true);
+    await writeFile(
+      join(root, "store", "snapshots/service-b/README.md"),
+      "# service-b\n\n## Retention\n\nRequest logs are kept for 30 days.\n",
+    );
+    const accepted = await call(client, "silica_promote", {
+      fact: "services/service-b#retention",
+      source: { kind: "file", path: "snapshots/service-b/README.md" },
+      extract: { kind: "md-section", heading: "Retention" },
+    });
+    expect(accepted.data).toMatchObject({ outcome: "accepted", mode: "derived" });
+    expect(PromoteOutput.safeParse(accepted.data).success).toBe(true);
+  });
+
+  it("lists the five tools with schemas, descriptions and honest annotations", async () => {
     const { client } = await connect("disabled");
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "silica_lookup",
+      "silica_promote",
       "silica_status",
       "silica_submit",
       "silica_verify",
@@ -106,6 +164,7 @@ describe("the tools", () => {
     // With writing disabled, nothing a call does can change the store.
     expect(by.silica_lookup).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(by.silica_submit).toMatchObject({ readOnlyHint: true });
+    expect(by.silica_promote).toMatchObject({ readOnlyHint: true });
     expect(by.silica_verify).toMatchObject({ readOnlyHint: true, openWorldHint: true });
     expect(by.silica_status).toMatchObject({ readOnlyHint: true, openWorldHint: false });
   });

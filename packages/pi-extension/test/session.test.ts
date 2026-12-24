@@ -7,11 +7,41 @@ import { closers, start } from "./harness.ts";
 const A = "services/service-a";
 
 describe("the extension in a Pi session", () => {
-  it("registers the four tools", async () => {
+  it("registers the tools", async () => {
     const { session } = await start([]);
     expect(session.getActiveToolNames()).toEqual(
-      expect.arrayContaining(["silica_lookup", "silica_verify", "silica_submit", "silica_status"]),
+      expect.arrayContaining([
+        "silica_lookup",
+        "silica_verify",
+        "silica_submit",
+        "silica_propose",
+        "silica_promote",
+        "silica_status",
+      ]),
     );
+  });
+
+  it("silica_propose is refused where no repositories are listed, and checks the listing", async () => {
+    const args = (repo: string) => ({
+      fact: "services/service-b#retention",
+      target: { repo, path: "README.md" },
+      edit: { kind: "append-section", heading: "Retention", text: "30 days" },
+    });
+    const off = await start([["silica_propose", args("https://git.example.com/team-x/service-b")]]);
+    await off.session.prompt("Propose it.");
+    expect(JSON.parse(off.results()[0]?.text ?? "{}")).toMatchObject({
+      outcome: "refused",
+      reason: "not-configured",
+    });
+    const on = await start([["silica_propose", args("https://git.example.com/team-x/other")]], {
+      deployment:
+        "upstream:\n  repos:\n    - { repo: https://git.example.com/team-x/service-b, writer: gitlab }\n",
+    });
+    await on.session.prompt("Propose it.");
+    expect(JSON.parse(on.results()[0]?.text ?? "{}")).toMatchObject({
+      outcome: "refused",
+      reason: "repo-not-listed",
+    });
   });
 
   it("answers silica_lookup with verdicts", async () => {

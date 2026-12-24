@@ -1,6 +1,6 @@
 # Deploying Silica as a service
 
-The image runs `silica mcp --http` (see [mcp.md](mcp.md)): the four tools over HTTP, with bearer
+The image runs `silica mcp --http` (see [mcp.md](mcp.md)): the tools over HTTP, with bearer
 tokens, and no LLM anywhere in it. It needs Node, `git` and the one bundled file, and nothing else.
 
 ## What you need
@@ -30,6 +30,9 @@ host port in `compose.yaml` instead):
   `sources.allow` can only narrow it. Anything not listed is never fetched. Leave the section out
   and only the stores' allowlists apply.
 - `credentials.github`: only if a store's `write.mode` is `bot` (below).
+- `upstream.repos`: optional. These are the repositories that a person's attested fact may be
+  proposed to, as a change of their own documentation (see [upstream.md](upstream.md)). They use
+  the same credentials as the bot writer.
 
 Make a token for each caller, at least 16 characters, from a secret store or `openssl`:
 
@@ -153,7 +156,8 @@ every record is checked for that before it is written. Logs on stderr are one JS
 and per request: the day, what happened, the outcome and how long it took.
 
 What leaves the service: fetches of the sources a fact names, from hosts on the allowlist, and
-GitHub API calls in `bot` mode. A source off the allowlist is refused before any request is made.
+GitHub API calls in `bot` mode. Where `upstream.repos` lists repositories, it also reads their
+files and makes forge API calls to propose changes to them. A source off the allowlist is refused before any request is made.
 
 ## Updating and backing up
 

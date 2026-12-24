@@ -1,7 +1,7 @@
 # Silica in Pi
 
 `packages/pi-extension` is a [Pi package](https://pi.dev/packages): an extension that gives Pi the
-four Silica tools, a `/silica` command and a skill. The engine runs inside Pi's own process; nothing
+the Silica tools, a `/silica` command and a skill. The engine runs inside Pi's own process; nothing
 else needs to be started.
 
 ## Build and try it
@@ -19,8 +19,12 @@ extension file.
 
 ## What it adds
 
-- `silica_lookup`, `silica_verify`, `silica_submit`, `silica_status`: the same tools, wording and
-  results as the MCP server. A result longer than `maxOutput` characters is cut, with a note.
+- `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose`, `silica_promote`, `silica_status`: the same
+  tools, wording and results as the MCP server. A result longer than `maxOutput` characters is cut,
+  with a note. Pi takes its tools before the deployment is read, so `silica_propose` (for
+  [upstream proposals](upstream.md)) is always offered; where the deployment lists no repositories
+  it answers so. A proposal asks first, in Pi's dialog, where the store's `write.confirm` is
+  `interactive`.
 - `/silica` (or `/silica status`): the stores and whether Silica may write to them. `/silica gaps`:
   the questions the stores could not answer.
 - A skill that tells the agent when to look a fact up, how to read the label on it, and what to do

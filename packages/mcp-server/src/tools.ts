@@ -1,5 +1,5 @@
 // What each tool is called and how it is described to a model. The MCP server and the Pi extension
-// give the same four tools to different hosts; the words are kept in one place so they stay alike.
+// give the same tools to different hosts; the words are kept in one place so they stay alike.
 
 export interface ToolText {
   title: string;
@@ -44,6 +44,27 @@ export const TOOL_TEXT = {
       "'ref' for where they said it and 'said' for their own words; give 'title' and no " +
       "'target' to start a new note. It is kept as their word until it expires, never as " +
       "checked.",
+  },
+  silica_propose: {
+    title: "Propose a person's attested fact to the source it is about",
+    description:
+      "Call this after a person's word has been recorded (an attested fact) when the thing it is " +
+      "about has its own documentation in a repository this deployment lists (silica_status says " +
+      "whether any are): propose an edit of one markdown section of a file there, so the fact can " +
+      "later be checked against that file instead of resting on their word. Write the section's " +
+      "text yourself, show it to the person and call this only once they have confirmed it. " +
+      "Silica reads the file, applies the edit and proposes it for review only if the section " +
+      "holds the fact's value; otherwise it is refused with what is missing.",
+  },
+  silica_promote: {
+    title: "Check a person's attested fact against its source from now on",
+    description:
+      "Call this when a fact rests on a person's word (an attested fact) and its source now " +
+      "holds the same value, typically once a change made with silica_propose has been merged. " +
+      "Silica reads the source itself (by default the file and section it proposed) and, only " +
+      "if the value is there, proposes the store change that checks the fact against it and " +
+      "drops the attestation. A source the store does not allow is refused with the rule that " +
+      "would allow it, for a person to add; Silica never changes an allowlist.",
   },
   silica_status: {
     title: "Show what this Silica service holds",

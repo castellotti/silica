@@ -235,6 +235,33 @@ describe("a new fact, a new note", () => {
       attest,
       value: expect.stringContaining("second rack"),
     });
+
+    // Promoted: checked against a file from now on, and the attestation is gone.
+    await apply(
+      root,
+      await edits(
+        root,
+        change({
+          concept: "Notes/Build server",
+          fact: {
+            id: "build-server",
+            at: { section: "Build server" },
+            source: "racks",
+            mode: "derived",
+            extract: { kind: "md-section", heading: "Build server" },
+          },
+          unset: ["attest"],
+          cite: true,
+          value: "The build server is in the second rack.",
+          source: { id: "racks", resource: "racks.md", recipe: { kind: "file", path: "racks.md" } },
+        }),
+      ),
+    );
+    const promoted = await new VaultStore({ id: "v", root }).getFact(
+      "Notes/Build server#build-server",
+    );
+    expect(promoted).toMatchObject({ mode: "derived", sourceId: "racks" });
+    expect(promoted?.attest).toBeUndefined();
   });
 
   it("refuses a note that exists, one that does not, and one outside what Silica serves", async () => {

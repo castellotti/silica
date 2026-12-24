@@ -74,6 +74,8 @@ export async function start(
     ui?: "yes" | "no" | "none";
     /** Point Pi's agent directory at the harness's through the environment, as Pi reads it. */
     env?: boolean;
+    /** More of the deployment file, after the stores. */
+    deployment?: string;
   } = {},
 ): Promise<Harness> {
   const fixture = await fixtureCopy("silica-pi-");
@@ -112,7 +114,7 @@ export async function start(
   }
   await writeFile(
     join(root, "silica.config.yaml"),
-    "stores:\n  - { id: main, path: store }\nstate: state\n",
+    `stores:\n  - { id: main, path: store }\nstate: state\n${options.deployment ?? ""}`,
   );
   // Outside the project, so that nothing found by walking up from it belongs to the other.
   const agentDir = await mkdtemp(join(tmpdir(), "silica-pi-agent-"));

@@ -94,6 +94,27 @@ describe("usage", () => {
     }
   });
 
+  it("propose needs the fact, the file, one kind of edit and its text", async () => {
+    const file = ["--repo", "https://git.example.com/team-x/service-b", "--path", "README.md"];
+    for (const [args, message] of [
+      [["propose", "--append", "A", "--text", "x", ...file], "Usage: silica propose <fact-key>"],
+      [["propose", "a#b", "--append", "A", "--text", "x"], "--repo and --path name the file."],
+      [["propose", "a#b", ...file, "--text", "x"], "Give one of --append or --replace."],
+      [
+        ["propose", "a#b", ...file, "--append", "A", "--replace", "B", "--text", "x"],
+        "Give one of --append",
+      ],
+      [["propose", "a#b", ...file, "--append", "A"], "Give one of --text or --text-file."],
+      [["propose", "a#b", ...file, "--append", "A", "--text", "x", "--level", "0"], "--level"],
+    ] as const) {
+      const result = await run([...args]);
+      expect([result.code, result.err], args.join(" ")).toEqual([
+        EXIT.error,
+        expect.stringContaining(message),
+      ]);
+    }
+  });
+
   it("prints the version", async () => {
     expect(await run(["--version"])).toMatchObject({ code: EXIT.ok, out: "development\n" });
   });
@@ -413,5 +434,77 @@ describe("research run", () => {
     expect(r.out).toContain("allow wiki.example.org");
     const gaps = await run(["gaps", "list", "--status", "needs-allowlist"]);
     expect(gaps.out).toContain("needs the host wiki.example.org");
+  });
+});
+
+describe("propose", () => {
+  const KEY = "services/service-b#retention";
+  const args = (repo: string) => [
+    "propose",
+    KEY,
+    "--repo",
+    repo,
+    "--path",
+    "README.md",
+    "--append",
+    "Retention",
+    "--text",
+    "Request logs are kept for 30 days.",
+  ];
+
+  it("is refused where no repositories are listed", async () => {
+    const result = await run(args("https://git.example.com/team-x/service-b"));
+    expect(result.code).toBe(EXIT.failed);
+    expect(result.out).toContain("refused (not-configured)");
+  });
+
+  it("refuses a repository the deployment does not list, and status shows the listed ones", async () => {
+    const config = join(root, "silica.config.yaml");
+    await writeFile(
+      config,
+      `stores:\n  - { id: main, path: store }\nstate: state\nupstream:\n  repos:\n    - { repo: https://git.example.com/team-x/service-b, writer: gitlab }\n`,
+    );
+    const result = await run([
+      ...args("https://git.example.com/team-x/other"),
+      "--config",
+      config,
+      "--json",
+    ]);
+    expect(result.code).toBe(EXIT.failed);
+    expect(JSON.parse(result.out)).toMatchObject({ outcome: "refused", reason: "repo-not-listed" });
+    const status = await run(["status", "--config", config]);
+    expect(status.out).toContain(
+      "Upstream proposals to: https://git.example.com/team-x/service-b.",
+    );
+  });
+});
+
+describe("promote", () => {
+  it("needs one fact and at most one source", async () => {
+    for (const args of [
+      ["promote"],
+      ["promote", "a#b", "c#d"],
+      ["promote", "a#b", "--file", "x.md", "--url", "https://docs.example.com/x"],
+      ["promote", "a#b", "--path", "README.md"],
+    ]) {
+      expect((await run(args)).code).toBe(EXIT.error);
+    }
+  });
+
+  it("refuses a fact that does not rest on a person's word, and a source the store does not allow", async () => {
+    const checked = await run(["promote", "services/service-b#rate-limit", "--json"]);
+    expect(checked.code).toBe(EXIT.failed);
+    expect(JSON.parse(checked.out)).toMatchObject({ outcome: "rejected", reason: "not-attested" });
+    const elsewhere = await run([
+      "promote",
+      "services/service-b#retention",
+      "--file",
+      "docs/README.md",
+    ]);
+    expect(elsewhere.code).toBe(EXIT.failed);
+    expect(elsewhere.out).toContain("refused (source-not-allowed)");
+    expect(elsewhere.out).toContain(
+      'To allow it, add to sources.allow: {"kind":"file","path":"docs/README.md"}',
+    );
   });
 });

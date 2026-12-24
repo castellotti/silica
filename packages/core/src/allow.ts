@@ -294,15 +294,19 @@ export function parseHttpsUrl(
 /** Encoded `.`, `/` or `\`: they could step outside a path prefix after decoding. */
 const ENCODED_SEPARATOR = /%(?:2e|2f|5c)/i;
 
+/** Whether a URL path can lie under a path rule: no `\\`, `;`, dot segments or encoded separators. */
+export function urlPathPlain(path: string): boolean {
+  if (/[\\;]/.test(path) || ENCODED_SEPARATOR.test(path)) return false;
+  return !path.split("/").some((s) => s === "." || s === "..");
+}
+
 /**
  * Whether a URL path lies under an allow-rule path prefix, by whole segments. Under a path rule,
  * URL paths with `\`, `;` (path parameters: some servers resolve `..;` as `..`), dot segments or
  * encoded separators are refused.
  */
 function urlPathUnder(path: string, prefix: string): boolean {
-  if (/[\\;]/.test(path) || ENCODED_SEPARATOR.test(path)) return false;
-  const segments = path.split("/");
-  if (segments.some((s) => s === "." || s === "..")) return false;
+  if (!urlPathPlain(path)) return false;
   const base = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;
   return path === base || path.startsWith(`${base}/`);
 }

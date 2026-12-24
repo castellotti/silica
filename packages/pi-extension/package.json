@@ -2,7 +2,7 @@
   "name": "@castellotti/pi-extension",
   "version": "0.1.0",
   "private": true,
-  "description": "The Silica extension for Pi: the four tools in-process, a /silica command and a skill.",
+  "description": "The Silica extension for Pi: the Silica tools in-process, a /silica command and a skill.",
   "license": "Apache-2.0",
   "keywords": [
     "pi-package"

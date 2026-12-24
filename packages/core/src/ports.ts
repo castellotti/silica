@@ -118,6 +118,8 @@ export interface Fetcher {
  */
 export interface WriteRequest {
   store: string;
+  /** The repository the change goes to when it is not the store's: an upstream proposal's. */
+  repo?: string;
   changes: ChangeSet[];
   edits: FileEdit[];
   branch: string;
@@ -204,6 +206,27 @@ export interface LedgerEntry {
   url?: string;
   /** ISO datetime after which a failed attempt may be retried. */
   expires: string;
+}
+
+/**
+ * An upstream proposal of an attested fact, kept in the state so that a later promotion knows where
+ * the fact was proposed. Losing it loses only that convenience.
+ */
+export interface UpstreamRecord {
+  store: string;
+  key: FactKey;
+  repo: string;
+  path: string;
+  heading: string;
+  level: number;
+  /** The branch the proposal targets, when one was given or configured. */
+  base?: string;
+  /** Silica's branch of the proposal. */
+  branch: string;
+  /** The pull or merge request, once opened. */
+  url?: string;
+  /** ISO datetime of the proposal. */
+  at: string;
 }
 
 /**

@@ -1,8 +1,6 @@
 // The `submit` command: a value with the source it was found in, for the store to check and take.
 
-import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
-import { MAX_SUBMIT_VALUE } from "@castellotti/core";
+import type { StoreUpdate } from "@castellotti/core";
 import type { SubmitResult } from "@castellotti/runtime";
 import {
   EXIT,
@@ -11,6 +9,7 @@ import {
   parse,
   positiveInt,
   print,
+  readTextFile,
   storeOf,
   UsageError,
   withEngine,
@@ -28,13 +27,13 @@ export function renderSubmit(r: SubmitResult): string {
   }
   if (r.missingTerms && r.missingTerms.length > 0)
     lines.push(`Missing from the source: ${r.missingTerms.join(", ")}.`);
-  if (r.storeUpdate) {
-    lines.push(
-      `Store update: ${r.storeUpdate.status}${r.storeUpdate.url ? ` ${r.storeUpdate.url}` : ""}`,
-    );
-    if (r.storeUpdate.detail) lines.push(r.storeUpdate.detail);
-  }
+  if (r.storeUpdate) lines.push(...storeUpdateLines(r.storeUpdate));
   return `${lines.join("\n")}\n`;
+}
+
+/** The lines that report a store update: its status and link, then its detail. */
+export function storeUpdateLines(u: StoreUpdate): string[] {
+  return [`Store update: ${u.status}${u.url ? ` ${u.url}` : ""}`, ...(u.detail ? [u.detail] : [])];
 }
 
 /** The exit code of a submission: ok when the store took it or already held it. */
@@ -42,7 +41,22 @@ export function submitExit(r: SubmitResult): number {
   return r.outcome === "accepted" || r.outcome === "no-change" ? EXIT.ok : EXIT.failed;
 }
 
-function json(text: string, flag: string): unknown {
+/** The sources given by --url, --file and --git (with --path and --ref), in that order. */
+export function sourceFlags(values: Record<string, unknown>): unknown[] {
+  return [
+    typeof values.url === "string" && { kind: "http", url: values.url },
+    typeof values.file === "string" && { kind: "file", path: values.file },
+    typeof values.git === "string" && {
+      kind: "git",
+      repo: values.git,
+      path: typeof values.path === "string" ? values.path : "",
+      ...(typeof values.ref === "string" ? { ref: values.ref } : {}),
+    },
+  ].filter(Boolean);
+}
+
+/** The value of a flag that takes JSON. */
+export function json(text: string, flag: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -76,29 +90,13 @@ export async function submitCommand(args: readonly string[], io: Io): Promise<nu
   let value = typeof values.value === "string" ? values.value : undefined;
   if (typeof values["value-file"] === "string") {
     if (value !== undefined) throw new UsageError("Give --value or --value-file, not both.");
-    const file = resolve(io.cwd, values["value-file"]);
-    const info = await stat(file).catch(() => {
-      throw new UsageError(`Cannot read ${values["value-file"]}.`);
-    });
-    if (!info.isFile() || info.size > MAX_SUBMIT_VALUE * 4) {
-      throw new UsageError(`${values["value-file"]} is not a file of a reasonable size.`);
-    }
-    value = await readFile(file, "utf8").catch(() => {
-      throw new UsageError(`Cannot read ${values["value-file"]}.`);
-    });
+    value = await readTextFile(io, values["value-file"]);
   }
   if (value === undefined) throw new UsageError(usage);
   const sources = [
-    typeof values.url === "string" && { kind: "http", url: values.url },
-    typeof values.file === "string" && { kind: "file", path: values.file },
-    typeof values.git === "string" && {
-      kind: "git",
-      repo: values.git,
-      path: typeof values.path === "string" ? values.path : "",
-      ...(typeof values.ref === "string" ? { ref: values.ref } : {}),
-    },
-    values.attested === true && { kind: "attested" },
-  ].filter(Boolean);
+    ...sourceFlags(values),
+    ...(values.attested === true ? [{ kind: "attested" }] : []),
+  ];
   if (sources.length !== 1) throw new UsageError(usage);
   for (const flag of ["as", "attest-ref", "said"] as const) {
     // A label typed here is only ever the name of the person vouching: it is never credited on a

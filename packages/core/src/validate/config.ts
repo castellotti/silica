@@ -1,7 +1,7 @@
 // Runtime validators for the deployment config (`silica.config.yaml`) and the store config
 // (`.silica/config.yaml`). They apply defaults and convert durations to milliseconds.
 
-import { isAllowRuleHost } from "../allow.ts";
+import { isAllowRuleHost, parseGitRepo } from "../allow.ts";
 import {
   type AllowRule,
   ATTRIBUTIONS,
@@ -18,6 +18,8 @@ import {
   type OAuthConfig,
   type StoreConfig,
   type StoreEntry,
+  UPSTREAM_WRITERS,
+  type UpstreamRepo,
   WRITE_MODES,
 } from "../config.ts";
 import { conceptIdProblem } from "../fact-key.ts";
@@ -515,6 +517,7 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
     "credentials",
     "research",
     "deadlineMs",
+    "upstream",
   ]);
   const before = ctx.errors.length;
 
@@ -587,6 +590,20 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
     DEFAULT_DEADLINE_MS,
   );
 
+  let upstream: DeploymentConfig["upstream"];
+  if (o.upstream !== undefined) {
+    const up = join(path, "upstream");
+    const uo = obj(ctx, o.upstream, up);
+    if (uo) {
+      strictKeys(ctx, uo, up, ["repos"]);
+      const repos = req(ctx, uo, "repos", up, listOf(checkUpstreamRepo));
+      if (repos !== undefined) {
+        reportDuplicates(ctx, repos, join(up, "repos"), "repo", "repository");
+        upstream = { repos };
+      }
+    }
+  }
+
   if (ctx.errors.length > before || !server || !research) return undefined;
   const out: DeploymentConfig = {
     stores: stores.value,
@@ -598,6 +615,50 @@ function checkDeploymentConfig(ctx: Ctx, v: unknown, path: string): DeploymentCo
   };
   if (state.value !== undefined) out.state = state.value;
   if (egress !== undefined) out.egress = egress;
+  if (upstream !== undefined) out.upstream = upstream;
+  return out;
+}
+
+/** An https repository URL: a host and at least two path segments, nothing else. */
+const UPSTREAM_URL =
+  /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/;
+
+function checkUpstreamRepo(ctx: Ctx, v: unknown, path: string): UpstreamRepo | undefined {
+  const o = obj(ctx, v, path);
+  if (!o) return undefined;
+  strictKeys(ctx, o, path, ["repo", "writer", "checkout", "base"]);
+  const before = ctx.errors.length;
+  const repo = req(ctx, o, "repo", path, str);
+  // The git fetcher reads https remotes only, and the file is read before anything is proposed.
+  if (repo !== undefined && (!UPSTREAM_URL.test(repo) || parseGitRepo(repo) === undefined)) {
+    ctx.error(
+      join(path, "repo"),
+      "must be the repository's https URL, without credentials, a query or a fragment",
+    );
+  }
+  const writer = req(ctx, o, "writer", path, enumOf(UPSTREAM_WRITERS));
+  const checkout = opt(ctx, o, "checkout", path, str);
+  const base = opt(ctx, o, "base", path, branchName);
+  if (writer === "local-git" && checkout.value === undefined) {
+    ctx.error(join(path, "checkout"), "is required with the local-git writer");
+  }
+  if (writer !== undefined && writer !== "local-git" && checkout.value !== undefined) {
+    ctx.error(join(path, "checkout"), "goes only with the local-git writer");
+  }
+  if (
+    writer === "github" &&
+    repo !== undefined &&
+    !/^https:\/\/github\.com\/[^/]+\/[^/]+$/i.test(repo)
+  ) {
+    ctx.error(
+      join(path, "repo"),
+      "must be a github.com repository (owner/name) with the github writer",
+    );
+  }
+  if (repo === undefined || writer === undefined || ctx.errors.length > before) return undefined;
+  const out: UpstreamRepo = { repo, writer };
+  if (checkout.value !== undefined) out.checkout = checkout.value;
+  if (base.value !== undefined) out.base = base.value;
   return out;
 }
 

@@ -228,6 +228,8 @@ export interface StatusReport {
   clashes: Clash[];
   lookups: { total: number; notCovered: number; researchNeeded: number; days: number };
   gaps: { open: number; total: number };
+  /** The repositories attested facts may be proposed to (`upstream.repos`), when any are. */
+  upstream?: string[];
   /** State files that could not be read. */
   stateProblems: ReadonlyArray<{ file: string; message: string }>;
 }
@@ -264,6 +266,9 @@ export function renderStatus(status: StatusReport): string {
       `(${lookups.notCovered} not covered, ${lookups.researchNeeded} needing research).`,
     `Knowledge gaps: ${gaps.open} open, ${gaps.total} in all.`,
   );
+  if (status.upstream !== undefined) {
+    lines.push(`Upstream proposals to: ${status.upstream.join(", ")}.`);
+  }
   for (const problem of status.stateProblems) {
     lines.push(`State file ${problem.file} ${problem.message}.`);
   }

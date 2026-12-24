@@ -9,7 +9,8 @@ Silica holds facts that each name a source. Every time you ask, it checks the fa
 source again and tells you how far to trust it. Use it instead of your memory for anything the store
 may hold.
 
-The tools are `silica_lookup`, `silica_verify`, `silica_submit` and `silica_status`. If Silica runs
+The tools are `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose`,
+`silica_promote` and `silica_status`. If Silica runs
 as a remote server they appear as `mcp__silica__silica_lookup` and so on; they work the same.
 
 ## When to look up
@@ -64,6 +65,11 @@ not a source. Then:
 `silica_submit` only proposes a change. When the store allows writing, the change is a branch you can
 review; you never overwrite the store, and a rejected value is not stored. Tell the user what was
 proposed or why it was rejected. A source the store does not allow is never fetched.
+
+A fact that rests on a person's word (`attested`) can be checked against a source once the source
+holds the same value, for example after a change made with `silica_propose` was merged: call
+`silica_promote` with the fact key. Silica reads the source itself and proposes the store change
+only if the value is there; tell the user what it found.
 
 ## Do not
 

@@ -200,6 +200,19 @@ describe("the change as shown", () => {
     expect(text).toContain("a.md (changed)");
     expect(text).toContain("- 1\n+ 2");
   });
+
+  it("names the repository a proposal goes to", () => {
+    const text = describeChange({
+      store: "main",
+      repo: "https://git.example.com/team/service",
+      branch: "silica/upstream-x",
+      title: "Record: Service",
+      edits: [{ path: "README.md", previous: "1", next: "2" }],
+    } as never);
+    expect(text).toContain(
+      "Repository: https://git.example.com/team/service, branch: silica/upstream-x (from the store main)",
+    );
+  });
 });
 
 describe("research with the host's model", () => {

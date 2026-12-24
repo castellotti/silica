@@ -1,8 +1,8 @@
-// The MCP server: four tools over one engine. Every call stands alone (no session state); what a
+// The MCP server: its tools over one engine. Every call stands alone (no session state); what a
 // call may do to a store is decided by the store's own settings and the engine, never by the tool.
 
 import type { CrossLookupResult, LookupResult } from "@castellotti/core";
-import type { Engine, VerifyReport } from "@castellotti/runtime";
+import type { Engine, ProposeRequest, VerifyReport } from "@castellotti/runtime";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT, serialise } from "./limit.ts";
 import type { Logger } from "./log.ts";
@@ -10,6 +10,10 @@ import { oneLine } from "./redact.ts";
 import {
   LookupInput,
   LookupOutput,
+  PromoteInput,
+  PromoteOutput,
+  ProposeInput,
+  ProposeOutput,
   StatusInput,
   StatusOutput,
   SubmitInput,
@@ -133,6 +137,19 @@ export function fitLookup(
     })),
   };
   return { output: cut, text: serialise(cut) };
+}
+
+/** The target of a checked `silica_propose` input, as a propose request takes it. */
+export function proposeTarget(target: {
+  repo: string;
+  path: string;
+  ref?: string | undefined;
+}): ProposeRequest["target"] {
+  return {
+    repo: target.repo,
+    path: target.path,
+    ...(target.ref !== undefined ? { ref: target.ref } : {}),
+  };
 }
 
 /** The searches of a checked `silica_lookup` input, as a lookup request takes them. */
@@ -353,6 +370,61 @@ export async function createSilicaServer(
           ...(args.said !== undefined ? { said: args.said } : {}),
           ...(args.tags !== undefined ? { tags: args.tags } : {}),
           ...(who !== undefined ? { contributor: who } : {}),
+          ...deadline,
+        });
+        return answer(result, max, ["missingTerms"]);
+      }),
+  );
+
+  // Offered only where the deployment lists repositories to propose to.
+  if (engine.upstreamRepos > 0) {
+    server.registerTool(
+      "silica_propose",
+      {
+        ...TOOL_TEXT.silica_propose,
+        inputSchema: ProposeInput,
+        outputSchema: ProposeOutput,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+      },
+      (args) =>
+        guarded("silica_propose", options, async () => {
+          const result = await engine.propose({
+            fact: args.fact,
+            target: proposeTarget(args.target),
+            edit: args.edit,
+            ...(args.store !== undefined ? { store: args.store } : {}),
+            ...deadline,
+          });
+          return answer(result, max, ["missingTerms"]);
+        }),
+    );
+  }
+
+  server.registerTool(
+    "silica_promote",
+    {
+      ...TOOL_TEXT.silica_promote,
+      inputSchema: PromoteInput,
+      outputSchema: PromoteOutput,
+      annotations: {
+        readOnlyHint: !writes,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    (args) =>
+      guarded("silica_promote", options, async () => {
+        const result = await engine.promote({
+          fact: args.fact,
+          ...(args.source !== undefined ? { source: args.source } : {}),
+          ...(args.extract !== undefined ? { extract: args.extract } : {}),
+          ...(args.store !== undefined ? { store: args.store } : {}),
           ...deadline,
         });
         return answer(result, max, ["missingTerms"]);

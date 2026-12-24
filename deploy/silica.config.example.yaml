@@ -26,5 +26,11 @@ egress:
 # credentials:
 #   github: { tokenEnv: SILICA_GITHUB_TOKEN }
 
+# Repositories a person's attested fact may be proposed to, as a change of their own documentation
+# (docs/upstream.md). Off when absent; uses the credentials above.
+# upstream:
+#   repos:
+#     - { repo: https://github.com/example/service-a, writer: github }
+
 # Time one call may take, in milliseconds.
 deadlineMs: 20000

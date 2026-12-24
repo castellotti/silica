@@ -71,15 +71,14 @@ checkout is used only if its origin, for both fetch and push, is the listed repo
 The section's text is the caller's. Silica checks that it holds the fact's value and changes no
 other section, and it refuses the same addresses and labels as in its own pull request text. Text
 that opens an unclosed HTML comment or defines a link or footnote is refused, since it could hide
-or change other sections. Whether
-the text is true is the person's word. The pull request names the person only where the store
-credits contributors.
+or change other sections. Whether the text is true is the person's word. The pull request names the
+person only where the store credits contributors.
 
-Promoting an attested fact (`silica_promote`) reads its source only if the store's `sources.allow`
-and the deployment's `egress.allow` both allow it, like any submission. A source that is not allowed
-is refused with the rule that would allow it; Silica never adds that rule itself, and an upstream
-repository is not added to a store's sources by being listed under `upstream.repos`. The change
-then goes through the store's own writer and write policy.
+Promoting an attested fact (`silica_promote`) reads its source only if both the store's
+`sources.allow` and the deployment's `egress.allow` allow it, as for any submission. A source that
+is not allowed is refused with the rule that would allow it. Silica never adds that rule itself, and
+listing a repository under `upstream.repos` does not add it to a store's sources. The change then
+goes through the store's own writer and write policy.
 
 ## Credentials
 

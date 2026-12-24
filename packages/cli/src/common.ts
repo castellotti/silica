@@ -95,16 +95,19 @@ Commands:
                                   --said their words. --expires defaults to the policy's length.
                                   Never served as checked. Exit code 1 if not accepted.
   propose <fact-key> --repo <url> --path <file.md> (--append <heading> | --replace <heading>)
-          (--text <text> | --text-file <file>) [--level <n>] [--ref <branch>] [--deadline <ms>]
+          (--text <text> | --text-file <file>) [--level <n>] [--ref <branch>] [--store <id>]
+          [--deadline <ms>]
                                   Propose a person's attested fact to the repository it is about
                                   (one the deployment's upstream.repos lists): add a section
                                   (--append) or replace the text under one (--replace) in a
                                   markdown file, with the text you give. Silica reads the file
                                   and proposes the edit only if the section holds the fact's
-                                  value. Exit code 1 if it was not proposed.
+                                  value. Running the command is the confirmation a store's
+                                  write.confirm asks for. Exit code 1 if it was not proposed.
   mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
                                   Serve the tools silica_lookup, silica_verify, silica_submit and
-                                  silica_status to an MCP client on stdin/stdout. Results longer than
+                                  silica_status (and silica_propose when upstream.repos lists
+                                  repositories) to an MCP client on stdin/stdout. Results longer than
                                   the limit (default 32000; or SILICA_MCP_MAX_OUTPUT) are cut, with
                                   a note. Nothing else is printed to stdout. With --shell claude-code
                                   (the plugin does this) the client's own approval of a tool call

@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@castellotti/core";
+import { onBase } from "./base.ts";
 import { gh, git, type Ran, type RunOptions } from "./run.ts";
 
 export interface LocalGitOptions {
@@ -103,13 +104,19 @@ async function propose(
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       }
-      if (current !== edit.previous) {
+      const next =
+        current === null || edit.previous === null
+          ? current === edit.previous
+            ? edit.next
+            : undefined
+          : onBase(current, edit.previous, edit.next);
+      if (next === undefined) {
         return FAILED(
           `${edit.path} differs on ${remote}/${base} from the copy the change was made on`,
         );
       }
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, edit.next);
+      await writeFile(file, next);
     }
     await step(git(["add", "--all"], at(dir)), "git add");
     const staged = await git(["diff", "--cached", "--quiet"], at(dir));
@@ -212,5 +219,11 @@ export async function defaultBranch(dir: string, remote = "origin"): Promise<str
 /** The URL of the repository's `origin`, if it has one. */
 export async function remoteUrl(dir: string, remote = "origin"): Promise<string | undefined> {
   const r = await git(["config", "--get", `remote.${remote}.url`], { cwd: dir, timeoutMs: 10_000 });
+  return r.ok && r.stdout !== "" ? r.stdout : undefined;
+}
+
+/** Where git pushes to for a remote, after `pushurl` and `insteadOf` rewrites. */
+export async function pushUrl(dir: string, remote = "origin"): Promise<string | undefined> {
+  const r = await git(["remote", "get-url", "--push", remote], { cwd: dir, timeoutMs: 10_000 });
   return r.ok && r.stdout !== "" ? r.stdout : undefined;
 }

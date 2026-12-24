@@ -34,10 +34,21 @@ async function deploy(
     file?: Fetched | FetchFailure;
     outcome?: WriteOutcome;
     readOnly?: boolean;
+    /** The store's `write` settings; by default it writes locally and never asks. */
+    write?: string;
+    confirm?: (req: WriteRequest) => Promise<boolean>;
   } = {},
 ): Promise<Deployed> {
   root = await mkdtemp(join(tmpdir(), "silica-upstream-"));
   await cp(FIXTURE, join(root, "store"), { recursive: true });
+  const storeConfig = join(root, "store", ".silica", "config.yaml");
+  await writeFile(
+    storeConfig,
+    (await readFile(storeConfig, "utf8")).replace(
+      /^write: .*$/m,
+      `write: ${options.write ?? "{ mode: local, attribution: none, confirm: never, automerge: never, gate: manual }"}`,
+    ),
+  );
   const upstream =
     options.upstream ?? `upstream:\n  repos:\n    - { repo: ${REPO}, writer: gitlab }\n`;
   await writeFile(
@@ -65,6 +76,7 @@ async function deploy(
     ...loaded,
     clock: { now: () => new Date(NOW) },
     ...(options.readOnly ? { readOnly: true } : {}),
+    ...(options.confirm ? { confirm: options.confirm } : {}),
     upstream: {
       fetch: async (_repo, recipe) => {
         reads.push(JSON.stringify(recipe));
@@ -257,6 +269,64 @@ describe("upstream proposals", () => {
     expect(await engine.state.getUpstream("main", KEY)).toBeUndefined();
   });
 
+  it("proposes nothing from a store that does not write", async () => {
+    const { engine, requests } = await deploy({
+      write:
+        "{ mode: disabled, attribution: none, confirm: never, automerge: never, gate: manual }",
+    });
+    const r = await engine.propose({
+      fact: KEY,
+      target: { repo: REPO, path: "README.md" },
+      edit: append("Request logs are kept for 30 days."),
+    });
+    expect(r).toMatchObject({ outcome: "refused", reason: "cannot-write" });
+    expect(r.detail).toContain("does not write");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("asks first where the store says so, naming the repository", async () => {
+    const write = "{ mode: local, attribution: none, confirm: interactive, gate: manual }";
+    const unasked = await deploy({ write });
+    const r = await unasked.engine.propose({
+      fact: KEY,
+      target: { repo: REPO, path: "README.md" },
+      edit: append("Request logs are kept for 30 days."),
+    });
+    expect(r).toMatchObject({ outcome: "refused", reason: "cannot-write" });
+    expect(r.detail).toContain("Proposing the change needs your confirmation");
+    expect(unasked.requests).toHaveLength(0);
+
+    const asked: WriteRequest[] = [];
+    const yes = await deploy({
+      write,
+      confirm: async (req) => {
+        asked.push(req);
+        return true;
+      },
+    });
+    const ok = await yes.engine.propose({
+      fact: KEY,
+      target: { repo: REPO, path: "README.md" },
+      edit: append("Request logs are kept for 30 days."),
+    });
+    expect(ok.outcome).toBe("proposed");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.repo).toBe(REPO);
+  });
+
+  it("gives a proposal into another branch its own branch", async () => {
+    const { engine, requests } = await deploy();
+    const edit = append("Request logs are kept for 30 days.");
+    await engine.propose({ fact: KEY, target: { repo: REPO, path: "README.md" }, edit });
+    await engine.propose({
+      fact: KEY,
+      target: { repo: REPO, path: "README.md", ref: "release" },
+      edit,
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.branch).not.toBe(requests[1]?.branch);
+  });
+
   it("reports a writer's failure and records nothing", async () => {
     const { engine } = await deploy({ outcome: { status: "failed", detail: "the API said no" } });
     const r = await engine.propose({
@@ -420,5 +490,15 @@ describe("upstream writers", () => {
     );
     const refused = await elsewhere.propose(request("README.md"), { expiresAt: NOW + 60_000 });
     expect(refused.detail).toContain("origin is not");
+
+    // A push URL elsewhere would send the change to another repository.
+    git(checkout, "remote", "set-url", "--push", "origin", join(root, "other.git"));
+    const pushing = await upstreamWriter(repo, {
+      ...settings,
+      worktrees: join(root, "worktrees"),
+      gh: null,
+    });
+    const astray = await pushing.propose(request("README.md"), { expiresAt: NOW + 60_000 });
+    expect(astray.detail).toContain("origin is not");
   });
 });

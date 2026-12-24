@@ -23,6 +23,7 @@ export {
   defaultBranch,
   type LocalGitOptions,
   localGitWriter,
+  pushUrl,
   remoteUrl,
 } from "./local-git.ts";
 export { previewOf, type RecipeOptions, recipeOf, recipeWriter, unavailable } from "./recipe.ts";

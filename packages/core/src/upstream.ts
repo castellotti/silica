@@ -102,7 +102,10 @@ export function upstreamPathProblem(path: string): string | undefined {
   return undefined;
 }
 
-/** Whether two git remotes name the same repository: the same host and path, whatever the form. */
+/**
+ * Whether two git remotes name the same repository: the same host and path, whether over https or
+ * ssh, and the same port when both use the same one of the two.
+ */
 export function sameGitRepo(a: string, b: string): boolean {
   const x = parseGitRepo(a);
   const y = parseGitRepo(b);
@@ -110,7 +113,8 @@ export function sameGitRepo(a: string, b: string): boolean {
     x !== undefined &&
     y !== undefined &&
     x.host.toLowerCase() === y.host.toLowerCase() &&
-    x.segments.join("/") === y.segments.join("/")
+    x.segments.join("/") === y.segments.join("/") &&
+    (x.defaultPort !== y.defaultPort || (x.port ?? x.defaultPort) === (y.port ?? y.defaultPort))
   );
 }
 
@@ -147,6 +151,36 @@ const trimBlank = (lines: readonly string[]): string[] => {
 
 const shape = (blocks: MdBlocks): string[] => blocks.headings.map((h) => `${h.level} ${h.text}`);
 
+/** A line of the file and what ended it, so that lines the edit keeps keep their line ending. */
+interface Line {
+  text: string;
+  eol: string;
+}
+
+function linesOf(text: string): Line[] {
+  const parts = text.split(/(\r\n?|\n)/);
+  const out: Line[] = [];
+  for (let i = 0; i < parts.length; i += 2)
+    out.push({ text: parts[i] ?? "", eol: parts[i + 1] ?? "" });
+  return out;
+}
+
+/** A link reference or footnote definition (`[label]: …`), which any section of a file may use. */
+const DEFINITION = /^ {0,3}\[[^\]]+\]:/;
+
+/** The lines of a range that are definitions, outside code blocks. */
+function definitionsIn(blocks: MdBlocks, start: number, end: number): number {
+  let n = 0;
+  for (let i = start; i < end; i++) {
+    const inCode = blocks.codeBlocks.some((c) => i >= c.line && i < c.end);
+    if (!inCode && DEFINITION.test(blocks.lines[i] ?? "")) n++;
+  }
+  return n;
+}
+
+/** Whether `<!--` opens a comment that the text never closes, hiding what follows it. */
+const openComment = (text: string): boolean => text.lastIndexOf("<!--") > text.lastIndexOf("-->");
+
 /**
  * The file with the edit applied. `append-section` adds a section at the end (refused when the file
  * already has a section of that name at that level); `replace-section` replaces the text under one
@@ -155,14 +189,24 @@ const shape = (blocks: MdBlocks): string[] => blocks.headings.map((h) => `${h.le
  * so text that would open a heading or an unclosed code block is refused.
  */
 export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedFile {
-  const eol = original.includes("\r\n") ? "\r\n" : "\n";
-  const lines = splitLines(original);
+  const lines = linesOf(original);
+  // New lines end as the file's first line does.
+  const eol = lines.find((l) => l.eol !== "")?.eol ?? "\n";
   const blocks = scanMarkdown(original);
   const body = trimBlank(splitLines(edit.text));
+  const bodyBlocks = scanMarkdown(body.join("\n"));
+  if (openComment(edit.text) || definitionsIn(bodyBlocks, 0, bodyBlocks.lines.length) > 0) {
+    return {
+      ok: false,
+      detail:
+        "The text may not open an HTML comment it does not close, or define a link or footnote: either can change what the file's other sections show.",
+    };
+  }
+  const fresh = (text: string): Line => ({ text, eol: "" });
   const matching = blocks.headings.filter(
     (h) => h.text === edit.heading && (edit.level === undefined || h.level === edit.level),
   );
-  let next: string[];
+  let next: Line[];
   let level: number;
   let expected: string[];
   if (edit.kind === "append-section") {
@@ -174,14 +218,21 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
       };
     }
     // Everything up to the last non-blank line, then the new section.
+    if (openComment(original)) {
+      return {
+        ok: false,
+        detail:
+          "The file ends inside an HTML comment, so a section added at its end would not show.",
+      };
+    }
     const lastText = lastNonBlank(lines);
     next = [
       ...lines.slice(0, lastText + 1),
-      ...(lastText >= 0 ? [""] : []),
-      `${"#".repeat(level)} ${edit.heading}`,
-      "",
-      ...body,
-      "",
+      ...(lastText >= 0 ? [fresh("")] : []),
+      fresh(`${"#".repeat(level)} ${edit.heading}`),
+      fresh(""),
+      ...body.map(fresh),
+      fresh(""),
     ];
     expected = [...shape(blocks), `${level} ${edit.heading}`];
   } else {
@@ -200,18 +251,28 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
     const found = matching[0] as MdHeading;
     level = found.level;
     const own = ownBody(blocks, found);
+    // The last section runs to the end of the file, where the definitions other sections use
+    // usually are; replacing them would break those sections.
+    if (definitionsIn(blocks, own.start, own.end) > 0) {
+      return {
+        ok: false,
+        detail: `The section "${edit.heading}" holds link or footnote definitions, which other sections may use, so it cannot be replaced; append a section instead, or edit the file by hand.`,
+      };
+    }
     const after = lines.slice(own.end);
     next = [
       ...lines.slice(0, own.start),
-      "",
-      ...body,
-      ...(after.length > 0 && own.end < lines.length ? [""] : []),
+      fresh(""),
+      ...body.map(fresh),
+      ...(after.length > 0 && own.end < lines.length ? [fresh("")] : []),
       ...after,
     ];
-    if (own.end >= lines.length && (lines.at(-1) ?? "") === "") next.push("");
+    if (own.end >= lines.length && (lines.at(-1)?.text ?? "") === "") next.push(fresh(""));
     expected = shape(blocks);
   }
-  const text = next.join(eol);
+  const text = next
+    .map((l, i) => (i < next.length - 1 ? l.text + (l.eol || eol) : l.text))
+    .join("");
   const edited = scanMarkdown(text);
   const placed = edited.headings.find((h) => h.text === edit.heading && h.level === level);
   const sameHeadings = shape(edited).join("\n") === expected.join("\n");
@@ -230,8 +291,8 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
   return { ok: true, text, heading: edit.heading, level };
 }
 
-function lastNonBlank(lines: readonly string[]): number {
-  for (let i = lines.length - 1; i >= 0; i--) if ((lines[i] ?? "").trim() !== "") return i;
+function lastNonBlank(lines: readonly Line[]): number {
+  for (let i = lines.length - 1; i >= 0; i--) if ((lines[i]?.text ?? "").trim() !== "") return i;
   return -1;
 }
 
@@ -245,13 +306,16 @@ export interface UpstreamTarget {
 
 /**
  * The branch of an upstream proposal: `silica/upstream-<fact key>-<8 hex>`, hashed from the fact,
- * the repository, the file and the edit, so the same proposal gives the same branch.
+ * the repository, the branch it targets, the file and the edit, so the same proposal gives the
+ * same branch and one into another branch a different one.
  */
 export function upstreamBranch(key: string, target: UpstreamTarget, edit: UpstreamEdit): string {
   const repo = parseGitRepo(target.repo);
   const id =
     repo === undefined ? target.repo : `${repo.host.toLowerCase()}/${repo.segments.join("/")}`;
-  const hash = sha256Hex([key, id, target.path, canonicalValue(edit) ?? ""].join("\n")).slice(0, 8);
+  const hash = sha256Hex(
+    [key, id, target.base ?? "", target.path, canonicalValue(edit) ?? ""].join("\n"),
+  ).slice(0, 8);
   return `silica/upstream-${slugOf(key)}-${hash}`;
 }
 
@@ -283,7 +347,7 @@ export function upstreamText(input: {
   const facts = [
     `- Store fact: ${inlineCode(fact.key)} in the store ${inlineCode(input.store)}`,
     input.credit
-      ? `- Attested by: ${attest.by}`
+      ? `- Attested by: ${inlineCode(attest.by)}`
       : "- Attested by a person (the store does not name who)",
     `- Attested on ${day(attest.at)}, until ${day(attest.expires)}`,
     ...(attest.ref !== undefined ? [`- Said at: ${inlineCode(attest.ref)}`] : []),
@@ -307,9 +371,9 @@ export function upstreamText(input: {
       ...facts,
       ...words,
       "",
-      `The text of the section ${inlineCode(section)} was written by the caller that proposed it and`,
-      "confirmed by the person; Silica did not write it and did not check that it is true. Silica",
-      `checked only that the section holds the fact's value (${input.mode}).`,
+      `The text of the section ${inlineCode(section)} was written by whoever proposed this change,`,
+      "from the fact the person attested; Silica did not write it and did not check that it is",
+      `true. Silica checked only that the section holds the fact's value (${input.mode}).`,
       "",
       "Read it before merging. Auto-merge was not requested.",
       "",

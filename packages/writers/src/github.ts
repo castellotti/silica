@@ -17,6 +17,7 @@
 
 import { createSign } from "node:crypto";
 import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@castellotti/core";
+import { onBase } from "./base.ts";
 
 export const GITHUB_API = "https://api.github.com";
 const API_VERSION = "2022-11-28";
@@ -248,6 +249,7 @@ async function propose(
       [404],
     );
     let sha: string | undefined;
+    let next = edit.next;
     if (current.status !== 404) {
       if (Array.isArray(current.data) || field(current.data, "encoding") !== "base64") {
         throw new GithubError(`${edit.path} cannot be read through the GitHub contents API`, 0);
@@ -256,18 +258,20 @@ async function propose(
       const text = Buffer.from(String(field(current.data, "content") ?? ""), "base64").toString(
         "utf8",
       );
-      if (text !== edit.previous) {
+      const written = edit.previous === null ? undefined : onBase(text, edit.previous, edit.next);
+      if (written === undefined) {
         throw new GithubError(
           `${edit.path} differs on ${base} from the copy the change was made on`,
           0,
         );
       }
+      next = written;
     } else if (edit.previous !== null) {
       throw new GithubError(`${edit.path} is not on ${base}, where the change expected it`, 0);
     }
     await call("PUT", `${repo}/contents/${path}`, {
       message: req.commitMessage,
-      content: Buffer.from(edit.next, "utf8").toString("base64"),
+      content: Buffer.from(next, "utf8").toString("base64"),
       branch: req.branch,
       ...(sha !== undefined ? { sha } : {}),
     });

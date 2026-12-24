@@ -16,6 +16,7 @@
 // `:id` is the URL-encoded `group/subgroup/project` path. The token goes in `PRIVATE-TOKEN`.
 
 import type { Deadline, WriteOutcome, WriteRequest, Writer } from "@castellotti/core";
+import { onBase } from "./base.ts";
 import type { TokenSource } from "./github.ts";
 
 const BRANCH = /^silica\/[a-z0-9-]+$/;
@@ -189,6 +190,7 @@ async function propose(
         [404],
       );
       const absent = current.status === 404;
+      let next = edit.next;
       if (!absent) {
         if (field(current.data, "encoding") !== "base64") {
           throw new GitlabError(`${edit.path} cannot be read through the GitLab files API`, 0);
@@ -196,19 +198,21 @@ async function propose(
         const text = Buffer.from(String(field(current.data, "content") ?? ""), "base64").toString(
           "utf8",
         );
-        if (text !== edit.previous) {
+        const written = edit.previous === null ? undefined : onBase(text, edit.previous, edit.next);
+        if (written === undefined) {
           throw new GitlabError(
             `${edit.path} differs on ${base} from the copy the change was made on`,
             0,
           );
         }
+        next = written;
       } else if (edit.previous !== null) {
         throw new GitlabError(`${edit.path} is not on ${base}, where the change expected it`, 0);
       }
       return {
         action: absent ? "create" : "update",
         file_path: path,
-        content: Buffer.from(edit.next, "utf8").toString("base64"),
+        content: Buffer.from(next, "utf8").toString("base64"),
         encoding: "base64",
       };
     }),

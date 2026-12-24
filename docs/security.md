@@ -64,10 +64,14 @@ the deployment file lists that repository under `upstream.repos`. It uses the cr
 deployment already holds for its writers, and nothing else. A change goes out only on Silica's own
 `silica/upstream-*` branch, so it never lands on the default branch and nothing else is
 force-pushed. It is always a pull or merge request for a person to merge, and auto-merge is never
-requested. The file is read with the git fetcher under `egress.allow`.
+requested. The file is read with the git fetcher under `egress.allow`. A store that does not write
+proposes nothing, and a store that asks first asks here too, naming the repository. A local-git
+checkout is used only if its origin, for both fetch and push, is the listed repository.
 
 The section's text is the caller's. Silica checks that it holds the fact's value and changes no
-other section, and it refuses the same addresses and labels as in its own pull request text. Whether
+other section, and it refuses the same addresses and labels as in its own pull request text. Text
+that opens an unclosed HTML comment or defines a link or footnote is refused, since it could hide
+or change other sections. Whether
 the text is true is the person's word. The pull request names the person only where the store
 credits contributors.
 

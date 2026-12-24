@@ -103,6 +103,21 @@ describe("applyUpstreamEdit", () => {
     expect(r.ok && r.text).toBe("# T\r\n\r\nText\r\n\r\n## Port\r\n\r\na\r\nb\r\n");
   });
 
+  it("keeps each line's own ending where a file mixes them", () => {
+    const mixed = applyUpstreamEdit("# T\r\n\nText\n", {
+      kind: "append-section",
+      heading: "Port",
+      text: "a",
+    });
+    expect(mixed.ok && mixed.text).toBe("# T\r\n\nText\n\r\n## Port\r\n\r\na\r\n");
+    const cr = applyUpstreamEdit("# T\r\rText\r", {
+      kind: "replace-section",
+      heading: "T",
+      text: "New",
+    });
+    expect(cr.ok && cr.text).toBe("# T\r\rNew\r");
+  });
+
   it("refuses to append a section that exists at that level, but not at another", () => {
     const same = applyUpstreamEdit(README, {
       kind: "append-section",
@@ -143,6 +158,40 @@ describe("applyUpstreamEdit", () => {
     expect(r.ok && r.text).toBe(README.replace("The team.", "Ops."));
   });
 
+  it("refuses to replace a section that holds definitions other sections may use", () => {
+    const text =
+      "# S\n\nSee the [docs][d].\n\n## Port\n\nPort 8080.[^1]\n\n[d]: https://docs.example.com\n[^1]: A note.\n";
+    const r = applyUpstreamEdit(text, { kind: "replace-section", heading: "Port", text: "9090" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.detail).toContain("definitions");
+    // A definition inside a code block defines nothing.
+    const code = "# S\n\n## Port\n\n```\n[d]: x\n```\n";
+    expect(
+      applyUpstreamEdit(code, { kind: "replace-section", heading: "Port", text: "9090" }).ok,
+    ).toBe(true);
+  });
+
+  it("refuses text that could hide or redefine other parts of the file", () => {
+    for (const text of ["Port 9090. <!-- hidden", "Port 9090.\n\n[d]: https://x.example.com"]) {
+      expect(applyUpstreamEdit(README, { kind: "append-section", heading: "Port", text }).ok).toBe(
+        false,
+      );
+    }
+    expect(
+      applyUpstreamEdit(README, {
+        kind: "append-section",
+        heading: "Port",
+        text: "Port 9090. <!-- a note -->\n\n```\n[d]: x\n```",
+      }).ok,
+    ).toBe(true);
+    const r = applyUpstreamEdit("# T\n\n<!-- draft\n", {
+      kind: "append-section",
+      heading: "Port",
+      text: "9090",
+    });
+    expect(r.ok).toBe(false);
+  });
+
   it("needs a level when a heading is repeated at several levels", () => {
     const text = "# A\n\none\n\n## A\n\ntwo\n";
     const vague = applyUpstreamEdit(text, { kind: "replace-section", heading: "A", text: "x" });
@@ -181,6 +230,21 @@ describe("sameGitRepo", () => {
       sameGitRepo(
         "https://Git.Example.com/team/service.git",
         "https://git.example.com/team/service/",
+      ),
+    ).toBe(true);
+  });
+
+  it("tells ports apart within https or ssh", () => {
+    expect(
+      sameGitRepo(
+        "https://git.example.com/team/service",
+        "https://git.example.com:8443/team/service",
+      ),
+    ).toBe(false);
+    expect(
+      sameGitRepo(
+        "https://git.example.com:443/team/service",
+        "https://git.example.com/team/service",
       ),
     ).toBe(true);
   });
@@ -233,10 +297,10 @@ describe("upstream text", () => {
     };
     const credited = upstreamText({ ...base, credit: true });
     expect(credited.title).toBe("Record: Service B: Port");
-    expect(credited.body).toContain("Attested by: human:alex");
+    expect(credited.body).toContain("Attested by: `human:alex`");
     expect(credited.body).toContain("`notes/2026-12-01`");
     expect(credited.body).toContain("It moved to 9090.");
-    expect(credited.body).toContain("written by the caller");
+    expect(credited.body).toContain("written by whoever proposed");
     const anonymous = upstreamText({ ...base, credit: false });
     expect(anonymous.body).not.toContain("human:alex");
     expect(anonymous.commitMessage).not.toContain("human:alex");

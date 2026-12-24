@@ -39,13 +39,20 @@ upstream:
     `credentials.gitlab.hosts` lists.
   - `local-git` pushes from the checkout with your own git credentials and opens the pull request
     with `gh` when it is signed in. Silica refuses to use a checkout whose `origin` is a different
-    repository.
+    repository, whether it fetches from it or pushes to it (`pushurl`, `insteadOf`). Host and
+    path must match, and so must the port when both remotes use https or both use ssh.
 - **The deployment's `egress.allow`** still applies. A repository outside it is never read. The
   store's own `sources.allow` does not apply here, because the file is not a source of the store
   (yet).
-- **The store's write policy** decides whether to ask first: with `write.confirm: interactive` in
-  Claude Code, Pi or the command line, the person confirms the change before anything is pushed.
-  A read-only Silica (a harness plugin's hooks) never proposes.
+- **The store's write policy** still applies, with the repository's writer in place of the
+  store's `write.mode`:
+  - A store that does not write (`write.mode: disabled`) proposes nothing upstream either.
+  - A read-only Silica (a harness plugin's hooks) never proposes.
+  - With `write.confirm: interactive`, the person confirms the change before anything is pushed.
+    Pi shows a dialog naming the repository, the branch and the diff. In Claude Code the approval
+    of the tool call is the confirmation. Running `silica propose` counts as the confirmation,
+    since the command spells out the fact, the repository, the file and the text. A shell that
+    cannot ask (`silica mcp --stdio` without `--shell claude-code`) refuses.
 
 `silica status` lists the repositories. `silica_status` gives only their number, since a network
 service tells its callers no paths.
@@ -79,28 +86,35 @@ The server offers this tool only when the deployment lists repositories.
 - **`target.path`** is a markdown file (`.md`), relative to the repository's root, with no `..`.
   `target.ref` names the branch to read and propose to, in place of the configured `base` (default:
   the repository's default branch).
+- **`store`** names the store, by default the first one.
 - **The edit** is one of two kinds:
   - `append-section` adds a section at the end of the file. `level` defaults to 2 (`##`). A file
     that already has a section of that name at that level is refused: replace it instead.
   - `replace-section` replaces the text under an existing heading, up to its first subsection.
     Subsections are kept. Where the heading appears more than once, give its `level`. If the
-    heading is still not unique, the edit is refused.
+    heading is still not unique, the edit is refused. The last section of a file runs to its end,
+    so a footer after it is part of that section. A section that holds link or footnote
+    definitions (`[label]: …`) is refused, because other sections may use them.
 
 Silica reads the file at that branch, applies the edit, and checks two things. First, the edit
 changes nothing else: every other heading stays as it was, so text that would open a heading or
-an unclosed code block is refused. Second, the same gate that checks a submission must find the
+an unclosed code block is refused. So is text that opens an HTML comment without closing it, or
+that defines a link or footnote, because either could change what other sections show. Appending
+to a file that ends inside an open comment is refused too. The lines the edit keeps keep their own
+line endings, new lines end as the file's first line does, and a leading byte order mark is kept. Second, the same gate that checks a submission must find the
 fact's value in the edited section, either exactly (`derived`) or with every checkable term present
 (`pinned`). If it does not, the answer names the missing terms and nothing is proposed.
 
 The change goes out on Silica's own branch, `silica/upstream-<fact>-<hash>`, never on the default
-branch. The branch is named from the fact, the repository, the file and the edit, so asking again
-gives the same branch, and the open request is returned rather than a second one. The request is
+branch. The branch is named from the fact, the repository, the branch it targets, the file and the
+edit. Asking again gives the same branch, and the open request is returned rather than a second
+one. The same edit proposed into another branch gets a branch of its own. The request is
 titled "Record: <fact>". Its body says:
 
 - that the change records a person's word;
 - who it was, only where the store credits contributors (`write.attribution: credit`);
 - when they said it, until when, where (`ref`) and in what words (`said`, quoted as code);
-- that the caller wrote the text and the person confirmed it;
+- that the text was written by whoever proposed the change, from the fact the person attested;
 - that Silica checked only that the section holds the value;
 - which store fact it is about.
 

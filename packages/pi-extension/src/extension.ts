@@ -119,7 +119,9 @@ export function createSilicaExtension(options: ExtensionOptions = {}) {
             ? {
                 confirm: async (req) =>
                   (await run.ctx?.ui.confirm(
-                    "Silica: write to the store?",
+                    req.repo !== undefined
+                      ? `Silica: propose a change to ${req.repo}?`
+                      : "Silica: write to the store?",
                     describeChange(req),
                   )) === true,
               }

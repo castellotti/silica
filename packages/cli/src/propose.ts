@@ -48,23 +48,29 @@ export async function proposeCommand(args: readonly string[], io: Io): Promise<n
       ? await readTextFile(io, values["text-file"])
       : String(values.text);
   const store = storeOf(values);
-  const result = await withEngine(values, io, (engine) =>
-    engine.propose({
-      fact,
-      target: { repo, path, ...(typeof values.ref === "string" ? { ref: values.ref } : {}) },
-      edit: {
-        kind: typeof append === "string" ? "append-section" : "replace-section",
-        heading: typeof append === "string" ? append : replace,
-        ...(typeof values.level === "string"
-          ? { level: positiveInt(values.level, "--level") }
+  const result = await withEngine(
+    values,
+    io,
+    (engine) =>
+      engine.propose({
+        fact,
+        target: { repo, path, ...(typeof values.ref === "string" ? { ref: values.ref } : {}) },
+        edit: {
+          kind: typeof append === "string" ? "append-section" : "replace-section",
+          heading: typeof append === "string" ? append : replace,
+          ...(typeof values.level === "string"
+            ? { level: positiveInt(values.level, "--level") }
+            : {}),
+          text,
+        },
+        ...(store !== undefined ? { store } : {}),
+        ...(typeof values.deadline === "string"
+          ? { deadlineMs: positiveInt(values.deadline, "--deadline") }
           : {}),
-        text,
-      },
-      ...(store !== undefined ? { store } : {}),
-      ...(typeof values.deadline === "string"
-        ? { deadlineMs: positiveInt(values.deadline, "--deadline") }
-        : {}),
-    }),
+      }),
+    // The command names the fact, the repository, the file and the text in full: running it is
+    // the confirmation a store's `write.confirm: interactive` asks for.
+    { confirm: async () => true },
   );
   print(io, values, result, () => renderPropose(result));
   return result.outcome === "proposed" ? EXIT.ok : EXIT.failed;

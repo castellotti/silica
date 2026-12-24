@@ -38,6 +38,7 @@ import {
   localGitWriter,
   parseGithubRemote,
   parseGitlabRemote,
+  pushUrl,
   remoteUrl,
   tokenSource,
   unavailable,
@@ -261,7 +262,7 @@ export async function proposeUpstream(
 
   const branch = upstreamBranch(
     key,
-    { repo: repo.repo, path: target.path },
+    { repo: repo.repo, path: target.path, ...(base !== undefined ? { base } : {}) },
     edit.value as UpstreamEdit,
   );
   const text = upstreamText({
@@ -290,6 +291,7 @@ export async function proposeUpstream(
     .propose(
       {
         store,
+        repo: repo.repo,
         changes: [],
         edits: [{ path: target.path, previous: fetched.text, next: applied.text }],
         branch,
@@ -424,12 +426,19 @@ export async function upstreamWriter(
   const checkout = repo.checkout;
   if (checkout === undefined)
     return unavailable("The local-git writer needs the repository's checkout.");
-  const [prefix, origin] = await Promise.all([bundlePrefix(checkout), remoteUrl(checkout)]);
+  const [prefix, origin, push] = await Promise.all([
+    bundlePrefix(checkout),
+    remoteUrl(checkout),
+    pushUrl(checkout),
+  ]);
   if (prefix === undefined)
     return unavailable(`The checkout of ${repo.repo} is not a git repository.`);
   if (prefix !== "")
     return unavailable(`The checkout of ${repo.repo} must be the root of its clone.`);
-  if (origin === undefined || (origin !== repo.repo && !sameGitRepo(origin, repo.repo))) {
+  // Where git pushes can differ from where it fetches (`pushurl`, `insteadOf`): both must be it.
+  const isRepo = (url: string | undefined) =>
+    url !== undefined && (url === repo.repo || sameGitRepo(url, repo.repo));
+  if (!isRepo(origin) || !isRepo(push)) {
     return unavailable(`The checkout's origin is not ${repo.repo}.`);
   }
   return localGitWriter({

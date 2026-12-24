@@ -118,6 +118,8 @@ export interface Fetcher {
  */
 export interface WriteRequest {
   store: string;
+  /** The repository the change goes to when it is not the store's: an upstream proposal's. */
+  repo?: string;
   changes: ChangeSet[];
   edits: FileEdit[];
   branch: string;

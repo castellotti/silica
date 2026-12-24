@@ -81,7 +81,7 @@ export function governed(writer: Writer, policy: WritePolicy, confirm?: Confirme
           return {
             status: "disabled",
             branch: req.branch,
-            detail: `The change "${req.title}" was not confirmed, so the store was not updated.`,
+            detail: `The change "${req.title}" was not confirmed, so ${req.repo !== undefined ? "nothing was proposed" : "the store was not updated"}.`,
           };
         }
       }

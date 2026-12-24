@@ -1192,10 +1192,26 @@ export class Engine {
     );
   }
 
-  /** A listed repository's writer under the store's write policy, built when first used. */
+  /**
+   * A listed repository's writer under the store's write policy, built when first used. The
+   * repository's writer stands in for the store's mode, except that a store that does not write
+   * (`write.mode: disabled`, or a read-only Silica) proposes nothing either; whether to ask first
+   * is the store's `write.confirm`.
+   */
   #upstreamWriter(repo: UpstreamRepo, base: string | undefined, store: LookupStore): Writer {
+    const own = this.#policy(store.config.write);
     const mode = repo.writer === "local-git" ? "local" : "bot";
-    const policy = this.#policy({ ...store.config.write, mode });
+    const asked = this.#policy({ ...store.config.write, mode });
+    const policy: WritePolicy =
+      own.mode === "disabled"
+        ? { ...own, reason: "The store does not write, so it proposes nothing upstream either." }
+        : asked.allowed
+          ? asked
+          : {
+              ...asked,
+              reason:
+                "Proposing the change needs your confirmation, and there is no way to ask here.",
+            };
     let made: Promise<Writer> | undefined;
     const lazy: Writer = {
       kind: repo.writer,

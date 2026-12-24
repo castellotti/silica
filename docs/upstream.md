@@ -124,9 +124,43 @@ Silica keeps where it proposed the fact in its state directory (`upstream.json`:
 file, section, branch and link). Losing the state loses only that record. The proposal itself
 is unaffected.
 
+## Promotion
+
+Once the proposal is merged, the file holds the fact's value, and the store's fact can be checked
+against it instead of resting on the person's word:
+
+```sh
+silica promote services/service-b#port
+```
+
+Over MCP the call is `silica_promote { fact, source?, extract?, store? }`. Without a source, Silica
+looks where it proposed the fact: the repository's file at the branch it proposed to (a git source),
+read with the section it proposed (an `md-section` extractor). Give `source` and `extract` to look
+somewhere else, for example a file the fact was documented in without a proposal.
+
+Silica reads the source itself and runs the same gate as a submission on the fact's value. If the
+value is not there yet, for example because the change is not merged, nothing changes and the answer
+says what is missing. If it is there, the store's writer proposes the change, like any submission:
+
+- the fact becomes `derived` or `pinned`, checked against the source from now on (with its pin);
+- its `attest` block is removed;
+- the store's `sources` gains the source, and the fact's section cites it with a footnote;
+- the footnote keeps where the person said it (the attestation's `ref`), so the provenance is not
+  lost.
+
+The source must be on the store's `sources.allow` (and the deployment's `egress.allow`). Upstream
+repositories are not added to it: they are where Silica proposes changes, not what a store trusts.
+A source that is not allowed is refused with `source-not-allowed`, and the answer gives the narrowest
+rule that would allow it (for a git source, that repository's file). A person adds the rule to the
+store's configuration; Silica never changes an allowlist.
+
+`silica promote` runs under the store's write policy like `silica submit`: a store that asks first
+(`write.confirm: interactive`) is not written to from the command line.
+
 ## Limits
 
 - Only markdown sections. Other files, and edits that span sections, are not proposed.
 - The text is the caller's. Silica checks that it holds the fact's value and changes nothing else
   in the file. Whether it is right is the person's word, as the attestation was.
 - A person merges the change. Until then the store's fact stays attested and lapses on its date.
+  Promoting it is a second change, to the store, which a person also reads before it is merged.

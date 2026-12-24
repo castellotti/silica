@@ -478,3 +478,33 @@ describe("propose", () => {
     );
   });
 });
+
+describe("promote", () => {
+  it("needs one fact and at most one source", async () => {
+    for (const args of [
+      ["promote"],
+      ["promote", "a#b", "c#d"],
+      ["promote", "a#b", "--file", "x.md", "--url", "https://docs.example.com/x"],
+      ["promote", "a#b", "--path", "README.md"],
+    ]) {
+      expect((await run(args)).code).toBe(EXIT.error);
+    }
+  });
+
+  it("refuses a fact that does not rest on a person's word, and a source the store does not allow", async () => {
+    const checked = await run(["promote", "services/service-b#rate-limit", "--json"]);
+    expect(checked.code).toBe(EXIT.failed);
+    expect(JSON.parse(checked.out)).toMatchObject({ outcome: "rejected", reason: "not-attested" });
+    const elsewhere = await run([
+      "promote",
+      "services/service-b#retention",
+      "--file",
+      "docs/README.md",
+    ]);
+    expect(elsewhere.code).toBe(EXIT.failed);
+    expect(elsewhere.out).toContain("refused (source-not-allowed)");
+    expect(elsewhere.out).toContain(
+      'To allow it, add to sources.allow: {"kind":"file","path":"docs/README.md"}',
+    );
+  });
+});

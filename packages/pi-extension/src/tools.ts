@@ -10,6 +10,7 @@ import {
   lookupOutput,
   lookupSearch,
   oneLine,
+  PromoteInput,
   ProposeInput,
   proposeTarget,
   StatusInput,
@@ -77,7 +78,8 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promis
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
 
 /**
- * Registers `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose` and `silica_status`.
+ * Registers `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose`, `silica_promote`
+ * and `silica_status`.
  * Pi takes its tools before the deployment is read, so `silica_propose` is always there; where the
  * deployment lists no repositories it says so.
  */
@@ -210,6 +212,29 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
           fact: args.fact,
           target: proposeTarget(args.target),
           edit: args.edit,
+          ...storeOf(settings, args.store),
+          ...deadlineOf(settings),
+        });
+        return answer(result, max, ["missingTerms"]);
+      });
+    },
+  });
+
+  pi.registerTool({
+    name: "silica_promote",
+    label: "Silica promote",
+    description: TOOL_TEXT.silica_promote.description,
+    promptSnippet: "Check a person's attested fact against its source once the source holds it",
+    parameters: parameters(PromoteInput),
+    // It proposes a store change for review: never read-only, never an overwrite.
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    async execute(_id, params, _signal, _update, ctx) {
+      const args = parse(PromoteInput, params);
+      return run(ctx, async (engine, settings, max) => {
+        const result = await engine.promote({
+          fact: args.fact,
+          ...(args.source !== undefined ? { source: args.source } : {}),
+          ...(args.extract !== undefined ? { extract: args.extract } : {}),
           ...storeOf(settings, args.store),
           ...deadlineOf(settings),
         });

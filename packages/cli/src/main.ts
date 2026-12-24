@@ -32,6 +32,7 @@ import {
 import { hookCommand } from "./hook.ts";
 import { initStore } from "./init.ts";
 import { mcpCommand } from "./mcp.ts";
+import { promoteCommand } from "./promote.ts";
 import { proposeCommand } from "./propose.ts";
 import { researchCommand } from "./research.ts";
 import { reviewCommand, verifyPrCommand } from "./review.ts";
@@ -86,6 +87,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         return await teachCommand(rest, io);
       case "propose":
         return await proposeCommand(rest, io);
+      case "promote":
+        return await promoteCommand(rest, io);
       case "hook":
         return await hookCommand(rest, io);
       case "mcp":

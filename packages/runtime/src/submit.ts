@@ -527,7 +527,11 @@ function provenanceOf(
 }
 
 /** The id the source goes under: the one an existing fact already uses for this recipe. */
-function sourceIdFor(recipe: SourceRecipe, existing: Fact | undefined, inConcept: Fact[]): string {
+export function sourceIdFor(
+  recipe: SourceRecipe,
+  existing: Fact | undefined,
+  inConcept: Fact[],
+): string {
   const same = [existing, ...inConcept].find(
     (f) => f?.sourceId !== undefined && sameRecipe(f.source, recipe),
   );

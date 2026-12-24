@@ -51,6 +51,13 @@ export type {
   PinRequest,
 } from "./pin.ts";
 export {
+  allowRuleFor,
+  type PromoteOutcome,
+  type PromoteReason,
+  type PromoteRequest,
+  type PromoteResult,
+} from "./promote.ts";
+export {
   PROJECT_FILE,
   REGISTRY_FILE,
   RegistryError,

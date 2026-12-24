@@ -347,6 +347,8 @@ export interface SubmittedChange {
   source: { resource: string; rev?: string };
   /** `derived`, `pinned` or `attested`, as the fact will be checked. */
   mode: string;
+  /** For a promotion: the person's word the fact rested on until now. */
+  promoted?: Attest;
 }
 
 /** The branch of a submission: the fact key and the value, hashed. */
@@ -378,35 +380,41 @@ export async function proposeSubmission(
   const known = await remembered(deps, sub.key, claim, now);
   if (known) return updateOf({ ...known, detail: REMEMBERED[known.status] });
   const automerge = false; // A submission came from outside: a person reads it.
-  const title = `${sub.change.op === "update-fact" ? "Correct" : "Add"} ${sub.key} from a submission`;
+  const title =
+    sub.promoted !== undefined
+      ? `Check ${sub.key} against its source instead of a person's word`
+      : `${sub.change.op === "update-fact" ? "Correct" : "Add"} ${sub.key} from a submission`;
   const trailer =
     deps.contributor !== undefined && LABEL.test(deps.contributor)
       ? ["", `Contributed-by: ${deps.contributor}`]
       : [];
   const lines = [`- ${sub.key}: ${sub.source.resource}${shortRev(sub.source.rev)}`];
+  const credit = deps.write.attribution === "credit";
   const text =
     given !== undefined
-      ? attestedText(sub, given, title, trailer, deps.write.attribution === "credit")
-      : {
-          title,
-          commitMessage: [
+      ? attestedText(sub, given, title, trailer, credit)
+      : sub.promoted !== undefined
+        ? promotedText(sub, sub.promoted, title, lines, trailer, credit)
+        : {
             title,
-            "",
-            `Checked against the source (${sub.mode}):`,
-            ...lines,
-            ...trailer,
-            "",
-          ].join("\n"),
-          body: [
-            "A client submitted this value with a source. Silica fetched the source itself and checked the",
-            `value against it (${sub.mode}) before proposing the change.`,
-            "",
-            ...lines,
-            "",
-            "The verify-pr check repeats this from the source before a merge. Auto-merge was not requested.",
-            "",
-          ].join("\n"),
-        };
+            commitMessage: [
+              title,
+              "",
+              `Checked against the source (${sub.mode}):`,
+              ...lines,
+              ...trailer,
+              "",
+            ].join("\n"),
+            body: [
+              "A client submitted this value with a source. Silica fetched the source itself and checked the",
+              `value against it (${sub.mode}) before proposing the change.`,
+              "",
+              ...lines,
+              "",
+              "The verify-pr check repeats this from the source before a merge. Auto-merge was not requested.",
+              "",
+            ].join("\n"),
+          };
   const outcome = await propose(
     [sub.change],
     submitBranch(sub.key, sub.value, via),
@@ -461,6 +469,51 @@ function attestedText(
       "",
       "Read the value before merging: verify-pr only confirms that the attestation is well formed and",
       "current. Auto-merge was not requested.",
+      "",
+    ].join("\n"),
+  };
+}
+
+/**
+ * The commit message and pull request of a promotion: the fact rested on a person's word, and
+ * Silica has now checked the same value against a source, so the attestation is removed.
+ */
+function promotedText(
+  sub: SubmittedChange,
+  attest: Attest,
+  title: string,
+  lines: string[],
+  trailer: string[],
+  credit: boolean,
+): { commitMessage: string; title: string; body: string } {
+  const day = (at: string) => at.slice(0, 10);
+  const was = [
+    ...(credit ? [`- Attested by: ${inlineCode(attest.by)}`] : []),
+    `- Attested on ${day(attest.at)}, until ${day(attest.expires)}`,
+    ...(attest.ref !== undefined ? [`- Said at: ${inlineCode(attest.ref)}`] : []),
+  ];
+  return {
+    title,
+    commitMessage: [
+      title,
+      "",
+      `Checked against the source (${sub.mode}); the attestation is removed:`,
+      ...lines,
+      ...trailer,
+      "",
+    ].join("\n"),
+    body: [
+      "This fact rested on a person's word. Silica fetched the source below itself and found the same",
+      `value there (${sub.mode}), so from now on the fact is checked against it and the attestation is`,
+      "removed. The source's footnote keeps where the person said it.",
+      "",
+      ...lines,
+      "",
+      "What it rested on:",
+      "",
+      ...was,
+      "",
+      "The verify-pr check repeats this from the source before a merge. Auto-merge was not requested.",
       "",
     ].join("\n"),
   };

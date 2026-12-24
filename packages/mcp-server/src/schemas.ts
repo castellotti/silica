@@ -226,6 +226,17 @@ export const ProposeInput = z.object({
   store,
 });
 
+export const PromoteInput = z.object({
+  fact: z.string().min(1).max(400).describe("The key (concept#fact) of an attested fact."),
+  source: SourceSchema.optional().describe(
+    "Where the value is now. Default: the file Silica proposed the fact to upstream, at its branch.",
+  ),
+  extract: ExtractSchema.optional().describe(
+    "How to read the value from the source. Default: the section Silica proposed.",
+  ),
+  store,
+});
+
 export const StatusInput = z.object({});
 
 const Verdict = z.looseObject({
@@ -420,6 +431,25 @@ export const ProposeOutput = z.looseObject({
       detail: z.string(),
     })
     .optional(),
+  truncated: Truncated,
+});
+
+export const PromoteOutput = z.looseObject({
+  store: z.string(),
+  outcome: z.enum(["accepted", "rejected", "refused"]),
+  reason: z.string().optional(),
+  detail: z.string(),
+  key: z.string().optional(),
+  mode: z.enum(["derived", "pinned"]).optional(),
+  source: z.looseObject({ kind: z.string() }).optional(),
+  missingTerms: z.array(z.string()).optional(),
+  allow: z
+    .looseObject({
+      list: z.enum(["sources.allow", "egress.allow"]),
+      rule: z.looseObject({ kind: z.string() }),
+    })
+    .optional(),
+  storeUpdate: StoreUpdate.optional(),
   truncated: Truncated,
 });
 

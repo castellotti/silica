@@ -104,10 +104,20 @@ Commands:
                                   and proposes the edit only if the section holds the fact's
                                   value. Running the command is the confirmation a store's
                                   write.confirm asks for. Exit code 1 if it was not proposed.
+  promote <fact-key> [--url <url> | --file <path> | --git <repo> --path <path> [--ref <ref>]]
+          [--extract <json>] [--store <id>] [--deadline <ms>]
+                                  Check a person's attested fact against a source from now on,
+                                  once the source holds its value (typically after a proposal
+                                  made with propose was merged). Without a source: the file and
+                                  section Silica proposed it to. Silica reads the source itself;
+                                  only if it holds the value is the store change proposed. A
+                                  source the store does not allow is refused with the rule that
+                                  would allow it. Exit code 1 if it was not accepted.
   mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
-                                  Serve the tools silica_lookup, silica_verify, silica_submit and
-                                  silica_status (and silica_propose when upstream.repos lists
-                                  repositories) to an MCP client on stdin/stdout. Results longer than
+                                  Serve the tools silica_lookup, silica_verify, silica_submit,
+                                  silica_promote and silica_status (and silica_propose when
+                                  upstream.repos lists repositories) to an MCP client on
+                                  stdin/stdout. Results longer than
                                   the limit (default 32000; or SILICA_MCP_MAX_OUTPUT) are cut, with
                                   a note. Nothing else is printed to stdout. With --shell claude-code
                                   (the plugin does this) the client's own approval of a tool call

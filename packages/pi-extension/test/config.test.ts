@@ -157,6 +157,7 @@ describe("a server in the settings", () => {
       "silica_verify",
       "silica_submit",
       "silica_propose",
+      "silica_promote",
       "silica_status",
     ]);
     expect(calls.commands).toEqual(["silica"]);

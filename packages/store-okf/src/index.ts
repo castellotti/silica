@@ -46,5 +46,5 @@ export {
   type OkfStoreOptions,
   type StoreCheck,
 } from "./store.ts";
-export { applyChangeToConcept, ChangeError, fieldValue } from "./write.ts";
+export { applyChangeToConcept, ChangeError, fieldValue, unsetProblem } from "./write.ts";
 export { parseYaml, type YamlResult } from "./yaml.ts";

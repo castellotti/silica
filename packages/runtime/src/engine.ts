@@ -73,6 +73,7 @@ import type { LoadedConfig, ScopeDefaults } from "./config.ts";
 import { type GenerateReport, type GenerateRequest, generate } from "./generate.ts";
 import { mapLimited } from "./map-limited.ts";
 import { type PinContext, type PinReport, type PinRequest, pinFacts } from "./pin.ts";
+import { type PromoteRequest, type PromoteResult, promote } from "./promote.ts";
 import { inlineResearch, type ResearchReport, researchGaps } from "./research.ts";
 import { chatResearcher } from "./research-chat.ts";
 import { credentialNames, harnessResearcher } from "./research-harness.ts";
@@ -1144,6 +1145,26 @@ export class Engine {
             () => true,
             () => false,
           ),
+      },
+      request,
+    );
+  }
+
+  /**
+   * Promotes a person's attested fact to one checked against a source, once the source holds the
+   * value (see `promote`): by default where Silica proposed the fact upstream. The change goes out
+   * through the store's writer, like a submission.
+   */
+  async promote(request: PromoteRequest): Promise<PromoteResult> {
+    const context = await this.#pinContext(request.store);
+    const runtime = this.#one(request.store);
+    const { writer } = this.#writerFor(runtime, context.store, this.#readOnly);
+    return promote(
+      {
+        ...context,
+        write: context.store.config.write,
+        repair: { writer, ledger: this.state },
+        proposal: (key) => this.state.getUpstream(context.storeId, key),
       },
       request,
     );

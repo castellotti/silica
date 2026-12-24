@@ -1,6 +1,6 @@
 # The MCP server
 
-`silica mcp --stdio` serves four tools (five where the deployment lists repositories for
+`silica mcp --stdio` serves five tools (six where the deployment lists repositories for
 [upstream proposals](upstream.md)) to an agent over the Model Context Protocol, using the same
 engine and the same rules as the command line. A client that starts it (Claude Code, an editor, any
 MCP client) talks to it on stdin and stdout; Silica prints nothing else there.
@@ -27,6 +27,7 @@ alone: the server keeps no session state, so any client can call any tool at any
 | `silica_verify { keys[] }` or `{ fact: { value, source, extract? } }`                                            | To re-check facts now, or to check a value you found elsewhere against the source it names, before relying on it.                    | Per-fact verdicts; or whether the source supports the value, and the terms it lacks. Nothing is stored.                                                                                                                                                                                                                                                                                                                                                   |
 | `silica_submit { value, source, extract?, target?, gapId?, title?, attestExpires?, ref?, said?, tags?, store? }` | When you found a value the store lacks or has wrong, with the source it came from.                                                   | Whether the value was accepted (proposed to the store as a change, per the store's write settings), rejected with what is missing, or refused (for example a source not on the allowlist, which is never fetched).                                                                                                                                                                                                                                        |
 | `silica_propose { fact, target: { repo, path, ref? }, edit, store? }`                                            | After a person's word was recorded, to propose it to the repository the fact is about. Only where the deployment lists repositories. | Whether the edit (a section the caller wrote) was proposed as a pull or merge request, or why not: the missing terms when the section does not hold the fact's value. See [upstream.md](upstream.md).                                                                                                                                                                                                                                                     |
+| `silica_promote { fact, source?, extract?, store? }`                                                             | When a fact rests on a person's word and its source now holds the value (for example once a proposal was merged).                    | Whether the store change that checks the fact against the source was proposed, or why not: the missing terms when the source does not hold the value yet, or the rule that would allow a source the store does not. See [upstream.md](upstream.md#promotion).                                                                                                                                                                                             |
 | `silica_status {}`                                                                                               | To see which stores exist, whether they are healthy, whether Silica may write to them, and how many questions went unanswered.       | Counts and states, and per store how many facts are attested, lapse within 30 days, or have lapsed. No local paths.                                                                                                                                                                                                                                                                                                                                       |
 
 `source` is where the value is, never its text: `{kind: "http", url}`, `{kind: "file", path}`,
@@ -81,9 +82,9 @@ asks the same way.
 ## Annotations
 
 Annotations are set from the configuration, not by hope. With the write mode of every store
-`disabled`, `silica_lookup` and `silica_submit` are marked read-only: nothing a call does can change
-a store. Otherwise they are not, because a lookup may repair a drifted fact and a submission is
-proposed to the store. They are never marked destructive: a change is always a proposal (a branch,
+`disabled`, `silica_lookup`, `silica_submit` and `silica_promote` are marked read-only: nothing a call does can change
+a store. Otherwise they are not, because a lookup may repair a drifted fact, and a submission or a
+promotion is proposed to the store. They are never marked destructive: a change is always a proposal (a branch,
 a pull request, or a recipe), not an overwrite. `silica_propose` is never marked read-only, because
 it writes to another repository, and never destructive, for the same reason. `silica_verify` and `silica_status` never change a
 store and are always read-only. Annotations are computed when the server starts.

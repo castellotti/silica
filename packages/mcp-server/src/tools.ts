@@ -56,6 +56,16 @@ export const TOOL_TEXT = {
       "Silica reads the file, applies the edit and proposes it for review only if the section " +
       "holds the fact's value; otherwise it is refused with what is missing.",
   },
+  silica_promote: {
+    title: "Check a person's attested fact against its source from now on",
+    description:
+      "Call this when a fact rests on a person's word (an attested fact) and its source now " +
+      "holds the same value, typically once a change made with silica_propose has been merged. " +
+      "Silica reads the source itself (by default the file and section it proposed) and, only " +
+      "if the value is there, proposes the store change that checks the fact against it and " +
+      "drops the attestation. A source the store does not allow is refused with the rule that " +
+      "would allow it, for a person to add; Silica never changes an allowlist.",
+  },
   silica_status: {
     title: "Show what this Silica service holds",
     description:

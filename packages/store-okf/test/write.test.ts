@@ -518,3 +518,68 @@ describe("log.md", () => {
     );
   });
 });
+
+describe("promotion", () => {
+  const attested = md(
+    [
+      "---",
+      "title: Service",
+      "sources:",
+      "  - { id: word, resource: a person's word }",
+      "x-silica:",
+      "  v: 1",
+      "  sources:",
+      "    word: { kind: attested }",
+      "  facts:",
+      "    - id: retention",
+      "      at: { section: Retention }",
+      "      source: word",
+      "      mode: attested",
+      '      attest: { by: "human:alex", at: "2026-11-01T10:00:00Z", expires: "2027-11-01T00:00:00Z" }',
+      "---",
+      "",
+      "# Retention",
+      "",
+      "Logs are kept for 30 days.",
+      "",
+    ].join("\n"),
+  );
+  const spec: FactSpec = {
+    id: "retention",
+    at: { section: "Retention" },
+    source: "readme",
+    mode: "derived",
+    extract: { kind: "md-section", heading: "Retention" },
+    pin: PIN,
+  };
+
+  it("drops the attestation and cites the source, keeping the value", () => {
+    const next = apply(
+      change(spec, "Logs are kept for 30 days.", {
+        unset: ["attest"],
+        cite: true,
+        source: SOURCE,
+      }),
+      attested,
+    );
+    expect(next).not.toContain("attest:");
+    expect(next).toContain("mode: derived");
+    expect(next).toContain("Logs are kept for 30 days.[^readme]");
+    expect(next).toContain("[^readme]: The README");
+  });
+
+  it("refuses a change that both sets and removes a key, or removes one from a new fact", () => {
+    expect(() =>
+      apply(change(spec, "Logs are kept for 30 days.", { unset: ["pin"] }), attested),
+    ).toThrow(ChangeError);
+    expect(() =>
+      apply(
+        change({ ...spec, id: "other", at: { section: "Other" } }, "x", {
+          op: "create-fact",
+          unset: ["attest"],
+        }),
+        attested,
+      ),
+    ).toThrow(ChangeError);
+  });
+});

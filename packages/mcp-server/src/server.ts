@@ -10,6 +10,8 @@ import { oneLine } from "./redact.ts";
 import {
   LookupInput,
   LookupOutput,
+  PromoteInput,
+  PromoteOutput,
   ProposeInput,
   ProposeOutput,
   StatusInput,
@@ -402,6 +404,32 @@ export async function createSilicaServer(
         }),
     );
   }
+
+  server.registerTool(
+    "silica_promote",
+    {
+      ...TOOL_TEXT.silica_promote,
+      inputSchema: PromoteInput,
+      outputSchema: PromoteOutput,
+      annotations: {
+        readOnlyHint: !writes,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    (args) =>
+      guarded("silica_promote", options, async () => {
+        const result = await engine.promote({
+          fact: args.fact,
+          ...(args.source !== undefined ? { source: args.source } : {}),
+          ...(args.extract !== undefined ? { extract: args.extract } : {}),
+          ...(args.store !== undefined ? { store: args.store } : {}),
+          ...deadline,
+        });
+        return answer(result, max, ["missingTerms"]);
+      }),
+  );
 
   server.registerTool(
     "silica_status",

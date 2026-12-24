@@ -24,6 +24,8 @@ export interface BodyWrite {
   value: string;
   /** Cited source: gets a footnote reference and definition when the locus can carry one. */
   source?: SourceRef | undefined;
+  /** Write the reference to `source` even when the locus already holds the value. */
+  cite?: boolean;
 }
 
 /** Position of lines in the text: offsets of line starts and the line content. */
@@ -169,7 +171,8 @@ function textEdits(doc: Doc, at: Locus, write: BodyWrite, ref: SourceRef | undef
   }
   const content = doc.contentOf(s, e);
   const old = content === undefined ? "" : doc.lines.slice(content.first, content.last).join("\n");
-  if (content !== undefined && claimedText(old) === claimedText(write.value)) return [];
+  const cited = ref === undefined || !write.cite || refLabels(old).includes(ref.id);
+  if (content !== undefined && claimedText(old) === claimedText(write.value) && cited) return [];
   if (content === undefined && claimedText(write.value) === "") return [];
 
   const labels = [...refLabels(old)];

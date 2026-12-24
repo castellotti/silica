@@ -232,6 +232,7 @@ describe("the bundled server and CLI", () => {
         const { tools } = await client.listTools();
         expect(tools.map((t) => t.name).sort()).toEqual([
           "silica_lookup",
+          "silica_promote",
           "silica_status",
           "silica_submit",
           "silica_verify",

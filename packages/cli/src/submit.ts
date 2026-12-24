@@ -40,7 +40,8 @@ export function submitExit(r: SubmitResult): number {
   return r.outcome === "accepted" || r.outcome === "no-change" ? EXIT.ok : EXIT.failed;
 }
 
-function json(text: string, flag: string): unknown {
+/** The value of a flag that takes JSON. */
+export function json(text: string, flag: string): unknown {
   try {
     return JSON.parse(text);
   } catch {

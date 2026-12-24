@@ -8,6 +8,7 @@ import {
   createSilicaServer,
   fitLookup,
   LookupOutput,
+  PromoteOutput,
   ProposeOutput,
   type SilicaServerOptions,
   StatusOutput,
@@ -117,11 +118,28 @@ describe("the tools", () => {
     expect(ProposeOutput.safeParse(refused.data).success).toBe(true);
   });
 
-  it("lists the four tools with schemas, descriptions and honest annotations", async () => {
+  it("promotes only a fact that rests on a person's word, from a source the store allows", async () => {
+    const { client } = await connect("recipe");
+    const checked = await call(client, "silica_promote", { fact: "services/service-b#rate-limit" });
+    expect(checked.data).toMatchObject({ outcome: "rejected", reason: "not-attested" });
+    const elsewhere = await call(client, "silica_promote", {
+      fact: "services/service-b#retention",
+      source: { kind: "file", path: "docs/README.md" },
+    });
+    expect(elsewhere.data).toMatchObject({
+      outcome: "refused",
+      reason: "source-not-allowed",
+      allow: { list: "sources.allow", rule: { kind: "file", path: "docs/README.md" } },
+    });
+    expect(PromoteOutput.safeParse(elsewhere.data).success).toBe(true);
+  });
+
+  it("lists the five tools with schemas, descriptions and honest annotations", async () => {
     const { client } = await connect("disabled");
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "silica_lookup",
+      "silica_promote",
       "silica_status",
       "silica_submit",
       "silica_verify",
@@ -135,6 +153,7 @@ describe("the tools", () => {
     // With writing disabled, nothing a call does can change the store.
     expect(by.silica_lookup).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(by.silica_submit).toMatchObject({ readOnlyHint: true });
+    expect(by.silica_promote).toMatchObject({ readOnlyHint: true });
     expect(by.silica_verify).toMatchObject({ readOnlyHint: true, openWorldHint: true });
     expect(by.silica_status).toMatchObject({ readOnlyHint: true, openWorldHint: false });
   });

@@ -19,7 +19,7 @@ extension file.
 
 ## What it adds
 
-- `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose`, `silica_status`: the same
+- `silica_lookup`, `silica_verify`, `silica_submit`, `silica_propose`, `silica_promote`, `silica_status`: the same
   tools, wording and results as the MCP server. A result longer than `maxOutput` characters is cut,
   with a note. Pi takes its tools before the deployment is read, so `silica_propose` (for
   [upstream proposals](upstream.md)) is always offered; where the deployment lists no repositories

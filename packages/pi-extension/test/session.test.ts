@@ -15,6 +15,7 @@ describe("the extension in a Pi session", () => {
         "silica_verify",
         "silica_submit",
         "silica_propose",
+        "silica_promote",
         "silica_status",
       ]),
     );

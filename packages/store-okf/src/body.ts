@@ -192,13 +192,14 @@ function textEdits(doc: Doc, at: Locus, write: BodyWrite, ref: SourceRef | undef
   }
   const content = doc.contentOf(s, e);
   const old = content === undefined ? "" : doc.lines.slice(content.first, content.last).join("\n");
+  const oldLabels = refLabels(old);
   const cited =
-    (ref === undefined || !write.cite || refLabels(old).includes(ref.id)) &&
-    (write.uncite === undefined || !refLabels(old).includes(write.uncite));
+    (ref === undefined || !write.cite || oldLabels.includes(ref.id)) &&
+    (write.uncite === undefined || !oldLabels.includes(write.uncite));
   if (content !== undefined && claimedText(old) === claimedText(write.value) && cited) return [];
   if (content === undefined && claimedText(write.value) === "") return [];
 
-  const labels = refLabels(old).filter((l) => l !== write.uncite);
+  const labels = oldLabels.filter((l) => l !== write.uncite);
   if (ref !== undefined && !labels.includes(ref.id)) labels.push(ref.id);
   // The value read from the file may carry the reference being dropped.
   const value =

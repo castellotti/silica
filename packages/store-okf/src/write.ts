@@ -8,6 +8,7 @@ import {
   canonicalValue,
   claimedText,
   conceptIdProblem,
+  type Fact,
   type FactSpec,
   isDatetime,
   isFactId,
@@ -308,6 +309,11 @@ function check(
       fact?.state === "present" && claimedText(fact.value ?? "") === claimedText(wanted),
       `the written file does not read back as the new value of '${change.fact.id}'`,
     );
+  factKeysReadBack(change, fact as Fact);
+}
+
+/** The written fact holds every managed key the change sets, and none it removes. */
+export function factKeysReadBack(change: ChangeSet, fact: Fact): void {
   const written = fact as unknown as Record<string, unknown>;
   for (const key of SPEC_KEYS) {
     const asked = change.fact[key];

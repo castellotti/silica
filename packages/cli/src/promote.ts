@@ -13,7 +13,7 @@ import {
   UsageError,
   withEngine,
 } from "./common.ts";
-import { json } from "./submit.ts";
+import { json, sourceFlags, storeUpdateLines } from "./submit.ts";
 
 const USAGE =
   "Usage: silica promote <fact-key> [--url <url> | --file <path> | --git <repo> --path <path> [--ref <ref>]] [--extract <json>] [--store <id>] [--deadline <ms>].";
@@ -28,12 +28,7 @@ export function renderPromote(r: PromoteResult): string {
     lines.push(`Missing from the source: ${r.missingTerms.join(", ")}.`);
   }
   if (r.allow) lines.push(`To allow it, add to ${r.allow.list}: ${JSON.stringify(r.allow.rule)}`);
-  if (r.storeUpdate) {
-    lines.push(
-      `Store update: ${r.storeUpdate.status}${r.storeUpdate.url ? ` ${r.storeUpdate.url}` : ""}`,
-    );
-    if (r.storeUpdate.detail) lines.push(r.storeUpdate.detail);
-  }
+  if (r.storeUpdate) lines.push(...storeUpdateLines(r.storeUpdate));
   return `${lines.join("\n")}\n`;
 }
 
@@ -50,16 +45,7 @@ export async function promoteCommand(args: readonly string[], io: Io): Promise<n
   if (helped(values, io)) return EXIT.ok;
   const [fact, ...extra] = positionals;
   if (fact === undefined || extra.length > 0) throw new UsageError(USAGE);
-  const sources = [
-    typeof values.url === "string" && { kind: "http", url: values.url },
-    typeof values.file === "string" && { kind: "file", path: values.file },
-    typeof values.git === "string" && {
-      kind: "git",
-      repo: values.git,
-      path: typeof values.path === "string" ? values.path : "",
-      ...(typeof values.ref === "string" ? { ref: values.ref } : {}),
-    },
-  ].filter(Boolean);
+  const sources = sourceFlags(values);
   if (sources.length > 1) throw new UsageError(`Give at most one source. ${USAGE}`);
   if ((values.path !== undefined || values.ref !== undefined) && values.git === undefined) {
     throw new UsageError("--path and --ref go with --git.");

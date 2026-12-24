@@ -543,6 +543,15 @@ export function sourceIdFor(
     : wanted;
 }
 
+/** A fact without how it is checked: what `planFact` decides anew from a source. */
+export type UncheckedFact = Omit<Fact, "mode" | "extract" | "pin" | "unpinned">;
+
+/** The fact without its mode, extractor, pin and unpinned record. */
+export function withoutChecks(fact: Fact): UncheckedFact {
+  const { mode: _m, extract: _e, pin: _p, unpinned: _u, ...rest } = fact;
+  return rest;
+}
+
 /** The fact a submission makes: an existing one corrected, or a new section of the concept. */
 function factSkeleton(
   target: string,
@@ -552,11 +561,16 @@ function factSkeleton(
   existing: Fact | undefined,
   inConcept: Fact[],
   sourceId = "source",
-): { fact: Omit<Fact, "mode" | "extract" | "pin" | "unpinned"> } {
+): { fact: UncheckedFact } {
   if (existing) {
-    const { mode: _m, extract: _e, pin: _p, unpinned: _u, ...rest } = existing;
     return {
-      fact: { ...rest, state: "present", value: request.value, source: recipe, sourceId },
+      fact: {
+        ...withoutChecks(existing),
+        state: "present",
+        value: request.value,
+        source: recipe,
+        sourceId,
+      },
     };
   }
   const title = sectionTitle(request, target);

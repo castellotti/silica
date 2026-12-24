@@ -6,7 +6,6 @@ import {
   type AllowRule,
   type ChangeSet,
   type Extract,
-  type Fact,
   type FactKey,
   isAllowedBy,
   parseHttpsUrl,
@@ -24,7 +23,7 @@ import {
   wholeSeconds,
 } from "@castellotti/core";
 import { fetchSource, type PinContext } from "./pin.ts";
-import { sentence, sourceIdFor } from "./submit.ts";
+import { sentence, sourceIdFor, withoutChecks } from "./submit.ts";
 
 export interface PromoteRequest {
   /** Store id; default: the first store. */
@@ -113,8 +112,8 @@ export async function promote(
 
   // 1. The fact: present, and resting on a person's word.
   const key = request.fact as FactKey;
-  const fact =
-    typeof request.fact === "string" ? (await ctx.okf.snapshot()).getFact(key) : undefined;
+  const snapshot = await ctx.okf.snapshot();
+  const fact = typeof request.fact === "string" ? snapshot.getFact(key) : undefined;
   if (fact === undefined) {
     return no(
       "rejected",
@@ -216,16 +215,11 @@ export async function promote(
   if (!fetched.ok) {
     return no("rejected", "source-unreachable", sentence(fetched.detail), { key, source: recipe });
   }
-  const snapshot = await ctx.okf.snapshot();
   const inConcept = snapshot.listFacts().filter((f) => f.concept === fact.concept);
   const sourceId = sourceIdFor(recipe, fact, inConcept);
-  const { mode: _m, extract: _e, pin: _p, unpinned: _u, ...rest } = fact;
   const now = ctx.clock.now();
   const plan = planFact({
-    fact: { ...rest, source: recipe, sourceId } as Omit<
-      Fact,
-      "mode" | "extract" | "pin" | "unpinned"
-    >,
+    fact: { ...withoutChecks(fact), source: recipe, sourceId },
     ...(extract ? { extract } : {}),
     text: fetched.fetched.text,
     rev: fetched.fetched.rev,
@@ -263,9 +257,7 @@ export async function promote(
       extract: plan.extract,
       ...(plan.pin ? { pin: plan.pin } : {}),
     },
-    unset: plan.pin
-      ? ["attest"]
-      : ["attest", ...(fact.pin !== undefined ? (["pin"] as const) : [])],
+    unset: ["attest", ...(!plan.pin && fact.pin !== undefined ? (["pin"] as const) : [])],
     cite: true,
     ...(fact.sourceId !== undefined && fact.sourceId !== sourceId ? { uncite: fact.sourceId } : {}),
     value: fact.value,

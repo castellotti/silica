@@ -9,6 +9,7 @@ import {
   canonicalValue,
   claimedText,
   conceptIdProblem,
+  type Fact,
   type FactSpec,
   isDatetime,
   isFactId,
@@ -25,6 +26,7 @@ import {
   bodyEdits,
   ChangeError,
   FrontmatterEditor,
+  factKeysReadBack,
   fieldValue,
   IssueList,
   lineStarts,
@@ -247,15 +249,5 @@ function check(
       `the written note does not read back as the new value of '${change.fact.id}'`,
     );
   }
-  const written = fact as unknown as Record<string, unknown>;
-  for (const key of SPEC_KEYS) {
-    const asked = change.fact[key];
-    if (asked === undefined) continue;
-    // A fact holds the id of its source as `sourceId`; `source` is the recipe it names.
-    const got = key === "source" ? written.sourceId : written[key];
-    need(same(got, asked), `the written '${key}' of '${change.fact.id}' does not read back`);
-  }
-  for (const key of change.unset ?? []) {
-    need(written[key] === undefined, `the '${key}' of '${change.fact.id}' was not removed`);
-  }
+  factKeysReadBack(change, fact as Fact);
 }

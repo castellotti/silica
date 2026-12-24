@@ -125,7 +125,8 @@ const refuse = (
   extra: Partial<SubmitResult> = {},
 ): SubmitResult => ({ store, outcome, reason, detail, ...extra });
 
-function sentence(text: string, max = 300): string {
+/** Text as one line of at most `max` characters, cut with an ellipsis. */
+export function sentence(text: string, max = 300): string {
   const one = text.replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max)}…` : one;
 }

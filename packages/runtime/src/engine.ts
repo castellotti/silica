@@ -1202,16 +1202,18 @@ export class Engine {
     const own = this.#policy(store.config.write);
     const mode = repo.writer === "local-git" ? "local" : "bot";
     const asked = this.#policy({ ...store.config.write, mode });
-    const policy: WritePolicy =
-      own.mode === "disabled"
-        ? { ...own, reason: "The store does not write, so it proposes nothing upstream either." }
-        : asked.allowed
-          ? asked
-          : {
-              ...asked,
-              reason:
-                "Proposing the change needs your confirmation, and there is no way to ask here.",
-            };
+    let policy: WritePolicy = asked;
+    if (own.mode === "disabled") {
+      policy = {
+        ...own,
+        reason: "The store does not write, so it proposes nothing upstream either.",
+      };
+    } else if (!asked.allowed) {
+      policy = {
+        ...asked,
+        reason: "Proposing the change needs your confirmation, and there is no way to ask here.",
+      };
+    }
     let made: Promise<Writer> | undefined;
     const lazy: Writer = {
       kind: repo.writer,

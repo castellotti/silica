@@ -104,12 +104,7 @@ async function propose(
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       }
-      const next =
-        current === null || edit.previous === null
-          ? current === edit.previous
-            ? edit.next
-            : undefined
-          : onBase(current, edit.previous, edit.next);
+      const next = onBase(current, edit.previous, edit.next);
       if (next === undefined) {
         return FAILED(
           `${edit.path} differs on ${remote}/${base} from the copy the change was made on`,

@@ -22,6 +22,7 @@ import {
   type UpstreamEdit,
   type UpstreamRecord,
   type UpstreamRepo,
+  type UpstreamTarget,
   upstreamBranch,
   upstreamPathProblem,
   upstreamText,
@@ -44,6 +45,7 @@ import {
   unavailable,
 } from "@castellotti/writers";
 import { githubAuthFromEnv } from "./github-auth.ts";
+import { sentence } from "./submit.ts";
 
 export interface ProposeRequest {
   /** Store id; default: the first store. */
@@ -110,11 +112,6 @@ export interface UpstreamContext {
   writer(repo: UpstreamRepo, base: string | undefined): Writer;
   record(record: UpstreamRecord): Promise<void>;
 }
-
-const sentence = (text: string, max = 300): string => {
-  const one = text.replace(/\s+/g, " ").trim();
-  return one.length > max ? `${one.slice(0, max)}…` : one;
-};
 
 /** Proposes a person's attested fact to the repository and section the caller names. */
 export async function proposeUpstream(
@@ -235,13 +232,12 @@ export async function proposeUpstream(
 
   const applied = applyUpstreamEdit(fetched.text, edit.value as UpstreamEdit);
   if (!applied.ok) return no("rejected", "edit-failed", applied.detail, { key });
-  const where = {
+  const placed: UpstreamTarget = {
     repo: repo.repo,
     path: target.path,
-    heading: applied.heading,
-    level: applied.level,
     ...(base !== undefined ? { base } : {}),
   };
+  const where = { ...placed, heading: applied.heading, level: applied.level };
   const { mode: _m, extract: _e, pin: _p, unpinned: _u, attest: _a, ...rest } = fact;
   const plan = planFact({
     fact: { ...rest, source: recipe },
@@ -260,18 +256,14 @@ export async function proposeUpstream(
     );
   }
 
-  const branch = upstreamBranch(
-    key,
-    { repo: repo.repo, path: target.path, ...(base !== undefined ? { base } : {}) },
-    edit.value as UpstreamEdit,
-  );
+  const branch = upstreamBranch(key, placed, edit.value as UpstreamEdit);
   const text = upstreamText({
     store,
     fact,
     attest: fact.attest,
     edit: applied,
     mode: plan.mode,
-    target: { repo: repo.repo, path: target.path, ...(base !== undefined ? { base } : {}) },
+    target: placed,
     credit: ctx.write.attribution === "credit",
   });
   if (
@@ -334,10 +326,9 @@ export async function proposeUpstream(
   return {
     store,
     outcome: "proposed",
-    detail:
-      outcome.status === "pr-opened"
-        ? `Proposed to ${repo.repo} (${target.path}, section "${applied.heading}"): ${outcome.url ?? outcome.detail}`
-        : `Proposed to ${repo.repo} (${target.path}, section "${applied.heading}"): ${sentence(outcome.detail)}`,
+    detail: `Proposed to ${repo.repo} (${target.path}, section "${applied.heading}"): ${
+      outcome.status === "pr-opened" ? (outcome.url ?? outcome.detail) : sentence(outcome.detail)
+    }`,
     key,
     mode: plan.mode,
     target: where,

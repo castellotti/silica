@@ -10,6 +10,7 @@ import { sha256Hex } from "./hash.ts";
 import {
   findSection,
   type MdBlocks,
+  type MdCodeBlock,
   type MdHeading,
   scanMarkdown,
   splitLines,
@@ -168,14 +169,18 @@ function linesOf(text: string): Line[] {
 /** A link reference or footnote definition (`[label]: …`), which any section of a file may use. */
 const DEFINITION = /^ {0,3}\[[^\]]+\]:/;
 
-/** The lines of a range that are definitions, outside code blocks. */
-function definitionsIn(blocks: MdBlocks, start: number, end: number): number {
-  let n = 0;
+/** Whether a line of the range, outside code blocks, is a definition. */
+function hasDefinition(blocks: MdBlocks, start: number, end: number): boolean {
+  // Code blocks come in order and do not overlap, so one pass over them skips each in turn.
+  const code = blocks.codeBlocks;
+  let next = 0;
   for (let i = start; i < end; i++) {
-    const inCode = blocks.codeBlocks.some((c) => i >= c.line && i < c.end);
-    if (!inCode && DEFINITION.test(blocks.lines[i] ?? "")) n++;
+    while (next < code.length && (code[next] as MdCodeBlock).end <= i) next++;
+    const block = code[next];
+    if (block !== undefined && i >= block.line) i = block.end - 1;
+    else if (DEFINITION.test(blocks.lines[i] ?? "")) return true;
   }
-  return n;
+  return false;
 }
 
 /** Whether `<!--` opens a comment that the text never closes, hiding what follows it. */
@@ -195,7 +200,7 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
   const blocks = scanMarkdown(original);
   const body = trimBlank(splitLines(edit.text));
   const bodyBlocks = scanMarkdown(body.join("\n"));
-  if (openComment(edit.text) || definitionsIn(bodyBlocks, 0, bodyBlocks.lines.length) > 0) {
+  if (openComment(edit.text) || hasDefinition(bodyBlocks, 0, bodyBlocks.lines.length)) {
     return {
       ok: false,
       detail:
@@ -203,9 +208,6 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
     };
   }
   const fresh = (text: string): Line => ({ text, eol: "" });
-  const matching = blocks.headings.filter(
-    (h) => h.text === edit.heading && (edit.level === undefined || h.level === edit.level),
-  );
   let next: Line[];
   let level: number;
   let expected: string[];
@@ -236,6 +238,9 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
     ];
     expected = [...shape(blocks), `${level} ${edit.heading}`];
   } else {
+    const matching = blocks.headings.filter(
+      (h) => h.text === edit.heading && (edit.level === undefined || h.level === edit.level),
+    );
     if (matching.length === 0) {
       return {
         ok: false,
@@ -253,7 +258,7 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
     const own = ownBody(blocks, found);
     // The last section runs to the end of the file, where the definitions other sections use
     // usually are; replacing them would break those sections.
-    if (definitionsIn(blocks, own.start, own.end) > 0) {
+    if (hasDefinition(blocks, own.start, own.end)) {
       return {
         ok: false,
         detail: `The section "${edit.heading}" holds link or footnote definitions, which other sections may use, so it cannot be replaced; append a section instead, or edit the file by hand.`,
@@ -276,11 +281,10 @@ export function applyUpstreamEdit(original: string, edit: UpstreamEdit): EditedF
   const edited = scanMarkdown(text);
   const placed = edited.headings.find((h) => h.text === edit.heading && h.level === level);
   const sameHeadings = shape(edited).join("\n") === expected.join("\n");
+  const placedBody = placed === undefined ? undefined : ownBody(edited, placed);
   const holds =
-    placed !== undefined &&
-    trimBlank(edited.lines.slice(ownBody(edited, placed).start, ownBody(edited, placed).end)).join(
-      "\n",
-    ) === body.join("\n");
+    placedBody !== undefined &&
+    trimBlank(edited.lines.slice(placedBody.start, placedBody.end)).join("\n") === body.join("\n");
   if (!sameHeadings || !holds) {
     return {
       ok: false,

@@ -11,6 +11,7 @@ import {
   lookupSearch,
   oneLine,
   ProposeInput,
+  proposeTarget,
   StatusInput,
   SubmitInput,
   statusReport,
@@ -207,11 +208,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
       return run(ctx, async (engine, settings, max) => {
         const result = await engine.propose({
           fact: args.fact,
-          target: {
-            repo: args.target.repo,
-            path: args.target.path,
-            ...(args.target.ref !== undefined ? { ref: args.target.ref } : {}),
-          },
+          target: proposeTarget(args.target),
           edit: args.edit,
           ...storeOf(settings, args.store),
           ...deadlineOf(settings),

@@ -198,7 +198,7 @@ async function propose(
         const text = Buffer.from(String(field(current.data, "content") ?? ""), "base64").toString(
           "utf8",
         );
-        const written = edit.previous === null ? undefined : onBase(text, edit.previous, edit.next);
+        const written = onBase(text, edit.previous, edit.next);
         if (written === undefined) {
           throw new GitlabError(
             `${edit.path} differs on ${base} from the copy the change was made on`,

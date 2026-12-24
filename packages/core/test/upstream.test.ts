@@ -169,6 +169,14 @@ describe("applyUpstreamEdit", () => {
     expect(
       applyUpstreamEdit(code, { kind: "replace-section", heading: "Port", text: "9090" }).ok,
     ).toBe(true);
+    // One after a code block still does.
+    expect(
+      applyUpstreamEdit(`${code}\n[e]: y\n`, {
+        kind: "replace-section",
+        heading: "Port",
+        text: "9090",
+      }).ok,
+    ).toBe(false);
   });
 
   it("refuses text that could hide or redefine other parts of the file", () => {

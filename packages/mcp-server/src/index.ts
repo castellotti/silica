@@ -44,6 +44,7 @@ export {
   fitLookup,
   lookupOutput,
   lookupSearch,
+  proposeTarget,
   SERVER_VERSION,
   type SilicaServerOptions,
   verifyKeys,

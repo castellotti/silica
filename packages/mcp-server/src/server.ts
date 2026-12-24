@@ -2,7 +2,7 @@
 // call may do to a store is decided by the store's own settings and the engine, never by the tool.
 
 import type { CrossLookupResult, LookupResult } from "@castellotti/core";
-import type { Engine, VerifyReport } from "@castellotti/runtime";
+import type { Engine, ProposeRequest, VerifyReport } from "@castellotti/runtime";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { DEFAULT_MAX_OUTPUT, fit, MIN_MAX_OUTPUT, serialise } from "./limit.ts";
 import type { Logger } from "./log.ts";
@@ -135,6 +135,19 @@ export function fitLookup(
     })),
   };
   return { output: cut, text: serialise(cut) };
+}
+
+/** The target of a checked `silica_propose` input, as a propose request takes it. */
+export function proposeTarget(target: {
+  repo: string;
+  path: string;
+  ref?: string | undefined;
+}): ProposeRequest["target"] {
+  return {
+    repo: target.repo,
+    path: target.path,
+    ...(target.ref !== undefined ? { ref: target.ref } : {}),
+  };
 }
 
 /** The searches of a checked `silica_lookup` input, as a lookup request takes them. */
@@ -380,11 +393,7 @@ export async function createSilicaServer(
         guarded("silica_propose", options, async () => {
           const result = await engine.propose({
             fact: args.fact,
-            target: {
-              repo: args.target.repo,
-              path: args.target.path,
-              ...(args.target.ref !== undefined ? { ref: args.target.ref } : {}),
-            },
+            target: proposeTarget(args.target),
             edit: args.edit,
             ...(args.store !== undefined ? { store: args.store } : {}),
             ...deadline,

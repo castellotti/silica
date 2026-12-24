@@ -179,7 +179,6 @@ export interface OAuthConfig {
   labelClaim: string;
 }
 
-/** `silica.config.yaml` for a deployment. */
 /** The writers an upstream repository can be proposed to with. */
 export const UPSTREAM_WRITERS = ["local-git", "github", "gitlab"] as const;
 export type UpstreamWriter = (typeof UPSTREAM_WRITERS)[number];
@@ -198,6 +197,7 @@ export interface UpstreamRepo {
   base?: string;
 }
 
+/** `silica.config.yaml` for a deployment. */
 export interface DeploymentConfig {
   stores: StoreEntry[];
   directories: DirectoryEntry[];

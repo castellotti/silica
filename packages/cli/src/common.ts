@@ -113,7 +113,7 @@ Commands:
                                   only if it holds the value is the store change proposed. A
                                   source the store does not allow is refused with the rule that
                                   would allow it. Exit code 1 if it was not accepted.
-  mcp --stdio [--max-output <chars>] [--shell cli|claude-code]
+  mcp --stdio [--max-output <chars>] [--shell cli|claude-code] [--as <label>]
                                   Serve the tools silica_lookup, silica_verify, silica_submit,
                                   silica_promote and silica_status (and silica_propose when
                                   upstream.repos lists repositories) to an MCP client on
@@ -122,6 +122,10 @@ Commands:
                                   a note. Nothing else is printed to stdout. With --shell claude-code
                                   (the plugin does this) the client's own approval of a tool call
                                   counts as the confirmation a store's write.confirm asks for.
+                                  --as (or SILICA_AS) names the person at this machine, so what
+                                  they teach is recorded as theirs (human:<label>) where the store
+                                  credits contributors; without it nobody is credited and an
+                                  attested submission is refused.
   mcp --http [--bind <addr>] [--port <n>] [--max-output <chars>] [--deadline <ms>]
              [--max-body <bytes>] [--max-concurrent <n>] [--allow-origins <host,host>]
                                   The same tools as a network service (Streamable HTTP at /mcp,

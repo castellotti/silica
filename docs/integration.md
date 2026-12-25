@@ -159,9 +159,10 @@ like any change. If the person names a source that says the same, submit it with
 instead: it is then checked, and does not lapse.
 
 A store takes it only when it allows it (`sources.allowAttestedSubmissions`) and credits
-contributors (`write.attribution: credit`), and only from a caller the transport labels (a static
-token's label or the OAuth subject on the network service): the attestation is recorded under that
-label, as `human:<label>`. To credit each person, have each call with their own token or identity;
+contributors (`write.attribution: credit`), and only from a labelled caller: a static token's label
+or the OAuth subject on the network service, or, for a local harness, the label the person set for
+themselves (`silica mcp --stdio --as`, the Claude Code plugin's `person` setting, Pi's `as`). The
+attestation is recorded under that label, as `human:<label>`. To credit each person, have each call with their own token or identity;
 with one shared token, every attestation is credited to that token. Once the change is in the store
 (merged, or applied by the client under `recipe`), a lookup shows the fact as `attested` until the
 date passes, and as unverified (`expired`) after it. Never present an attested fact as checked: say

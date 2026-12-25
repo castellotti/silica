@@ -4,6 +4,7 @@
 
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { CONTRIBUTOR_LABEL } from "@castellotti/core";
 import * as z from "zod/v4";
 
 /** The name of the file, in the agent directory and (under `.pi`) in a project. */
@@ -32,6 +33,11 @@ const Settings = z.strictObject({
   /** Let research use the model Pi is running (the store must allow inline research). Default: off. */
   research: z.literal("host-model").optional(),
   server: Server.optional(),
+  /**
+   * Who is at this machine: what they teach is recorded as theirs (`human:<label>`) in a store
+   * that credits contributors. Only in the agent directory's file.
+   */
+  as: z.string().regex(CONTRIBUTOR_LABEL).optional(),
 });
 
 export type Settings = z.infer<typeof Settings>;
@@ -47,7 +53,7 @@ export interface Loaded {
 
 async function read(
   file: string,
-  allowServer: boolean,
+  agentFile: boolean,
 ): Promise<{ settings?: Settings; problem?: string }> {
   let text: string;
   try {
@@ -69,9 +75,13 @@ async function read(
     return { problem: `${file}: ${issue?.message ?? "invalid"}${where}.` };
   }
   const settings = parsed.data;
+  // Who the person is is theirs to say, not a project's.
+  if (settings.as !== undefined && !agentFile) {
+    return { problem: `${file}: "as" can only be set in the agent directory's file.` };
+  }
   if (settings.server !== undefined) {
     // Where a question is sent is the user's decision, not a project's.
-    if (!allowServer) {
+    if (!agentFile) {
       return { problem: `${file}: "server" can only be set in the agent directory's file.` };
     }
     const { protocol, hostname, username, password } = new URL(settings.server.url);
@@ -106,12 +116,12 @@ export async function loadSettings(options: LoadOptions): Promise<Loaded> {
   const problems: string[] = [];
   let settings: Settings = {};
   const sources = [
-    { file: join(options.agentDir, CONFIG_FILE), allowServer: true, use: true },
-    { file: join(options.cwd, ".pi", CONFIG_FILE), allowServer: false, use: options.trusted },
+    { file: join(options.agentDir, CONFIG_FILE), agentFile: true, use: true },
+    { file: join(options.cwd, ".pi", CONFIG_FILE), agentFile: false, use: options.trusted },
   ];
   for (const source of sources) {
     if (!source.use) continue;
-    const got = await read(source.file, source.allowServer);
+    const got = await read(source.file, source.agentFile);
     if (got.problem !== undefined) problems.push(got.problem);
     if (got.settings !== undefined) {
       files.push(source.file);

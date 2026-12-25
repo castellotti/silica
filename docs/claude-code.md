@@ -26,12 +26,20 @@ asking). All are optional:
 | -------------- | -------------------------------------------------------------------------------------------------- |
 | `store_path`   | A knowledge store on this machine (a directory with `.silica/config.yaml`).                        |
 | `store_remote` | An https git URL of a store; Silica keeps a clone of it in the plugin's data directory.            |
+| `person`       | Your label, such as `alex`: what you teach is recorded as yours (`human:<label>`). Empty: none.    |
 | `server_url`   | The `/mcp` URL of a Silica network server (see `docs/mcp.md`). Used by the `silica-remote` server. |
 | `server_token` | Its bearer token. Stored in the system's secure storage, never in a settings file.                 |
 
 With neither `store_path` nor `store_remote`, the local server uses the store around the project
 (the nearest directory with `.silica/config.yaml`) or your Silica registry, like the command line
 does. If there is none, the `silica` server reports why when it starts.
+
+`person` is how a person's word gets into the store from a conversation: the local server passes it
+to `silica mcp --stdio` as `SILICA_AS`, and an attested `silica_submit` is recorded as that person's
+([integration.md](integration.md), Teaching). Without it, teaching is refused. Claude Code shows
+each `silica_submit` call before it runs, so the person sees what will be recorded as theirs and
+approves it. The store must still take a person's word (`sources.allowAttestedSubmissions`) and
+credit contributors (`write.attribution: credit`).
 
 ## What it starts
 

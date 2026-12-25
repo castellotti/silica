@@ -432,6 +432,57 @@ describe("the bundled CLI", () => {
     expect(await writeOf(["--shell", "claude-code"])).toBe(true);
   }, 30_000);
 
+  it("credits what is taught over stdio to the person --as or SILICA_AS names", async () => {
+    expect((await silica(["mcp", "--stdio", "--as", "not a label"])).code).toBe(2);
+    expect((await silica(["mcp", "--http", "--as", "alex"])).code).toBe(2);
+    const config = join(store, ".silica/config.yaml");
+    await replace(config, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+    await replace(config, "attribution: none", "attribution: credit");
+    await replace(config, "mode: disabled", "mode: recipe");
+    const teach = async (extra: string[], env: Record<string, string> = {}) => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [bin, "mcp", "--stdio", ...extra],
+        cwd: store,
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: root,
+          SILICA_STATE_DIR: join(root, "state"),
+          ...env,
+        },
+        stderr: "pipe",
+      });
+      const client = new Client({ name: "e2e", version: "0.0.0" });
+      await client.connect(transport);
+      try {
+        const r = await client.callTool({
+          name: "silica_submit",
+          arguments: {
+            target: "services/service-a#port",
+            value: "service-a listens on port 9090.",
+            source: { kind: "attested" },
+            ref: "chat://team-notes/7",
+            attestExpires: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+          },
+        });
+        return r.structuredContent as { outcome: string; reason?: string; storeUpdate?: unknown };
+      } finally {
+        await client.close();
+      }
+    };
+    // An empty setting (a plugin field left blank) names nobody.
+    expect(await teach([], { SILICA_AS: "" })).toMatchObject({
+      outcome: "refused",
+      reason: "attested-not-permitted",
+    });
+    const named = await teach([], { SILICA_AS: "alex" });
+    expect(named).toMatchObject({ outcome: "accepted" });
+    expect(JSON.stringify(named.storeUpdate)).toContain("human:alex");
+    // The flag wins over the environment.
+    const flag = await teach(["--as", "sam"], { SILICA_AS: "alex" });
+    expect(JSON.stringify(flag.storeUpdate)).toContain("human:sam");
+  }, 30_000);
+
   it("serves the tools over HTTP with a bearer token, and stops on SIGTERM", async () => {
     const port = await new Promise<number>((resolve) => {
       const probe = createServer();

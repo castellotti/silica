@@ -72,6 +72,17 @@ describe("loadSettings", () => {
     expect(loaded.problems[0]).toMatch(/"server" can only be set in the agent directory/);
   });
 
+  it("takes who the person is from the agent directory only, as a plain label", async () => {
+    await agentFile({ as: "alex" });
+    expect((await loadSettings({ agentDir, cwd, trusted: true })).settings.as).toBe("alex");
+    await projectFile({ as: "sam" });
+    const project = await loadSettings({ agentDir, cwd, trusted: true });
+    expect(project.settings.as).toBe("alex");
+    expect(project.problems[0]).toMatch(/"as" can only be set in the agent directory/);
+    await agentFile({ as: "alex@example.com" });
+    expect((await loadSettings({ agentDir, cwd, trusted: false })).problems).toHaveLength(1);
+  });
+
   it("reports a file it cannot use, and goes on without it", async () => {
     await agentFile("{ not json");
     await projectFile({ maxOutput: 10 });

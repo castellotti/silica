@@ -109,8 +109,8 @@ then counts as the confirmation (see `docs/claude-code.md`).
 Contributors are credited only where the store says so (`write.attribution: credit`), and the label
 comes from the transport (a token label on the network service), never from a tool's arguments. A
 local stdio server has one person at the other end: it credits them under the label given with
-`silica mcp --stdio --as <label>` (or `SILICA_AS`), and no one without it. An attested submission
-needs that label.
+`silica mcp --stdio --as <label>` (or `SILICA_AS`) for what they submit, and no one without it (nor
+on repairs a lookup proposes). An attested submission needs that label.
 
 ## As a network service
 

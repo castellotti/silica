@@ -110,8 +110,9 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
             signal,
             ...maxOutput,
             ...(deadline !== undefined ? { deadlineMs: deadline } : {}),
-            // One person is at the other end of stdio: the one who set the label.
-            ...(person !== undefined ? { contributor: () => person } : {}),
+            // One person is at the other end of stdio: the one who set the label. It is credited
+            // for what they submit, not for repairs a lookup proposes.
+            ...(person !== undefined ? { person } : {}),
             onError,
           }),
         // The client shows the user each call that may write and runs it only once they approve it,

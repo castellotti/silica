@@ -32,6 +32,11 @@ export interface SilicaServerOptions {
    * only where the store allows it. A local stdio server has none.
    */
   contributor?: (ctx: ServerContext) => string | undefined;
+  /**
+   * The person at a local server, as they named themselves: credited only for what they submit
+   * (their word), not for repairs a lookup proposes. A transport's label takes its place.
+   */
+  person?: string;
   /** Name and version the server reports. */
   info?: { name: string; version: string };
   /**
@@ -356,7 +361,7 @@ export async function createSilicaServer(
     },
     (args, ctx) =>
       guarded("silica_submit", options, async () => {
-        const who = contributor(ctx);
+        const who = contributor(ctx) ?? options.person;
         const result = await engine.submit({
           value: args.value,
           source: args.source,

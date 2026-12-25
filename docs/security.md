@@ -47,18 +47,19 @@ commit messages carry one. With `credit`, the caller's label (a static token's l
 identity provider's `sub`, reduced to letters, digits, `.`, `_` and `-`) is credited. Logs never
 carry a contributor.
 
-An attested fact records its person as `human:<label>`, where the label is the caller's label
-(from the transport, or `--as` on the command line, which only an attested submission takes), never an address. A local stdio server or Pi credits the label the person at
-that machine configured for themselves (`--as` or `SILICA_AS`, Pi's `as`, which a project's
-settings cannot set); whoever can change that configuration can teach in that name, as they could
-with `silica teach --as`. An attestation is only
-accepted under `credit`. Its optional `ref` (where it was said) and `said` (the person's words) are
-written into the concept **as given**, and the pull request quotes them (as code, so nothing in
-them is read as markup or as a mention): whatever a person said is stored verbatim and becomes part
-of the store's history. The pull request names the person (`human:<label>`) only under `credit`. Silica refuses an attested
-value, `ref` or `said` that holds an e-mail or IP address, or a label such as `email:`, as it does
-for its own pull request text, but it cannot tell what else is private: a client should show the
-person exactly what will be recorded before it submits.
+An attested fact records its person as `human:<label>`, where the label is the caller's label (from
+the transport, or `--as` on the command line, which only an attested submission takes), never an
+address. A local stdio server or Pi credits the label the person at that machine configured for
+themselves (`--as` or `SILICA_AS`, Pi's `as`, which a project's settings cannot set); whoever can
+change that configuration can teach in that name, as they could with `silica teach --as`, and an
+agent whose tool calls run without a prompt can record a person's word in that name. An attestation
+is only accepted under `credit`. Its optional `ref` (where it was said) and `said` (the person's
+words) are written into the concept **as given**, and the pull request quotes them (as code, so
+nothing in them is read as markup or as a mention): whatever a person said is stored verbatim and
+becomes part of the store's history. The pull request names the person (`human:<label>`) only under
+`credit`. Silica refuses an attested value, `ref` or `said` that holds an e-mail or IP address, or a
+label such as `email:`, as it does for its own pull request text, but it cannot tell what else is
+private: a client should show the person exactly what will be recorded before it submits.
 
 ## Upstream proposals
 

@@ -35,11 +35,16 @@ afterEach(async () => {
 });
 
 /** Runs the bundle with a clean environment: only PATH, HOME and the state directory. */
-function silica(args: string[], cwd = store): Promise<{ code: number; out: string; err: string }> {
+function silica(
+  args: string[],
+  cwd = store,
+  more: Record<string, string> = {},
+): Promise<{ code: number; out: string; err: string }> {
   const env = {
     PATH: process.env.PATH ?? "",
     HOME: root,
     SILICA_STATE_DIR: join(root, "state"),
+    ...more,
   };
   return new Promise((done) => {
     execFile(process.execPath, [bin, ...args], { cwd, env }, (error, out, err) => {
@@ -435,6 +440,12 @@ describe("the bundled CLI", () => {
   it("credits what is taught over stdio to the person --as or SILICA_AS names", async () => {
     expect((await silica(["mcp", "--stdio", "--as", "not a label"])).code).toBe(2);
     expect((await silica(["mcp", "--http", "--as", "alex"])).code).toBe(2);
+    const badEnv = await silica(["mcp", "--stdio"], store, { SILICA_AS: "alex@example.com" });
+    expect(badEnv.code).toBe(2);
+    expect(badEnv.err).toContain("SILICA_AS must be a plain label");
+    // Over HTTP the variable is not read: the failure here is the port, not the label.
+    const http = await silica(["mcp", "--http", "--port", "0x"], store, { SILICA_AS: "a b" });
+    expect(http.err).not.toContain("SILICA_AS");
     const config = join(store, ".silica/config.yaml");
     await replace(config, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
     await replace(config, "attribution: none", "attribution: credit");

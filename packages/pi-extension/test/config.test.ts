@@ -79,6 +79,9 @@ describe("loadSettings", () => {
     const project = await loadSettings({ agentDir, cwd, trusted: true });
     expect(project.settings.as).toBe("alex");
     expect(project.problems[0]).toMatch(/"as" can only be set in the agent directory/);
+    const untrusted = await loadSettings({ agentDir, cwd, trusted: false });
+    expect(untrusted.settings.as).toBe("alex");
+    expect(untrusted.problems).toEqual([]);
     await agentFile({ as: "alex@example.com" });
     expect((await loadSettings({ agentDir, cwd, trusted: false })).problems).toHaveLength(1);
   });

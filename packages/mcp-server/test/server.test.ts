@@ -446,6 +446,43 @@ describe("the tools", () => {
     expect(labels.length).toBeGreaterThan(0);
   });
 
+  it("credits the local person on what they submit, never on a lookup, and a transport label first", async () => {
+    const { client, engine } = await connect("recipe", { person: "alex" });
+    const submitted: Array<string | undefined> = [];
+    const looked: Array<string | undefined> = [];
+    const submit = engine.submit.bind(engine);
+    engine.submit = async (request) => {
+      submitted.push(request.contributor);
+      return submit(request);
+    };
+    const lookupAny = engine.lookupAny.bind(engine);
+    engine.lookupAny = async (request) => {
+      looked.push(request.contributor);
+      return lookupAny(request);
+    };
+    await call(client, "silica_lookup", { query: "service-a port" });
+    await call(client, "silica_submit", {
+      target: A,
+      value: "npm run build",
+      source: { kind: "file", path: "snapshots/service-a/README.markdown" },
+    });
+    expect(looked).toEqual([undefined]);
+    expect(submitted).toEqual(["alex"]);
+    const both = await connect("recipe", { person: "alex", contributor: () => "team-a" });
+    const seen: Array<string | undefined> = [];
+    const inner = both.engine.submit.bind(both.engine);
+    both.engine.submit = async (request) => {
+      seen.push(request.contributor);
+      return inner(request);
+    };
+    await call(both.client, "silica_submit", {
+      target: A,
+      value: "npm run build",
+      source: { kind: "file", path: "snapshots/service-a/README.markdown" },
+    });
+    expect(seen).toEqual(["team-a"]);
+  });
+
   it("silica_submit passes an attestation's ref and said to the gate", async () => {
     const { client, engine } = await connect("recipe", { contributor: () => "alex" });
     const seen: unknown[] = [];

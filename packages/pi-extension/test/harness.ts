@@ -76,6 +76,8 @@ export async function start(
     env?: boolean;
     /** More of the deployment file, after the stores. */
     deployment?: string;
+    /** The store takes a person's word and credits contributors. */
+    teach?: boolean;
   } = {},
 ): Promise<Harness> {
   const fixture = await fixtureCopy("silica-pi-");
@@ -90,6 +92,14 @@ export async function start(
       `mode: ${options.mode ?? "disabled"}`,
     ),
   );
+  if (options.teach) {
+    await writeFile(
+      config,
+      (await readFile(config, "utf8"))
+        .replace("allowAttestedSubmissions: false", "allowAttestedSubmissions: true")
+        .replace("attribution: none", "attribution: credit"),
+    );
+  }
   let pushed = () => "";
   if (options.git) {
     await writeFile(

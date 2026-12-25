@@ -8,6 +8,7 @@ import {
   assertRecordPrivate,
   attestWithoutTime,
   type ChangeSet,
+  CONTRIBUTOR_LABEL,
   canonicalValue,
   checkTextPrivacy,
   claimedText,
@@ -79,7 +80,6 @@ export type SubmitReason =
   | "not-in-source"
   | "cannot-write";
 
-const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DAY_MS = 86_400_000;
 /** The UTC date (YYYY-MM-DD) of a time in milliseconds. */
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -184,10 +184,10 @@ export async function submit(ctx: SubmitContext, request: SubmitRequest): Promis
         storeId,
         "refused",
         "attested-not-permitted",
-        "An attestation names who made it, so it needs a store that credits contributors and a labelled caller.",
+        "An attestation names who made it, so it needs a store that credits contributors and a labelled caller: a token's label, or the label the person set for themselves on a local server (silica mcp --stdio --as, or SILICA_AS) or in an extension's settings.",
       );
     }
-    if (!LABEL.test(request.contributor)) {
+    if (!CONTRIBUTOR_LABEL.test(request.contributor)) {
       return invalid("The contributor label is not one an attestation can carry.");
     }
   }

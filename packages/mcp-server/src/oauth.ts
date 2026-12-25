@@ -4,7 +4,7 @@
 // issuer's JWKS. A token's audience must be this server (RFC 8707); nothing else is accepted.
 
 import { createHash } from "node:crypto";
-import type { OAuthConfig } from "@castellotti/core";
+import { CONTRIBUTOR_LABEL, type OAuthConfig } from "@castellotti/core";
 import {
   createRemoteJWKSet,
   customFetch,
@@ -72,7 +72,7 @@ const WELL_KNOWN = "/.well-known/oauth-protected-resource";
  */
 export function labelFrom(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  if (value.length <= MAX_LABEL && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) return value;
+  if (CONTRIBUTOR_LABEL.test(value)) return value;
   const clean = value
     .replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/^[^A-Za-z0-9]+/, "")

@@ -1,6 +1,7 @@
 // The `mcp` command: the tools over the Model Context Protocol. On stdio the protocol owns stdout,
 // so this command never prints there; anything it has to say goes to stderr.
 
+import { CONTRIBUTOR_LABEL } from "@castellotti/core";
 import {
   EXIT,
   helped,
@@ -36,6 +37,27 @@ function outputLimit(values: Values, io: Io): number | undefined {
     : undefined;
 }
 
+/**
+ * The person at this machine, from --as or SILICA_AS (empty: none). Only for --stdio: over HTTP a
+ * caller's label comes from its token.
+ */
+function personOf(values: Values, io: Io): string | undefined {
+  if (values.http === true) {
+    if (values.as !== undefined) {
+      throw new UsageError("--as is for --stdio: over HTTP a caller's label comes from its token.");
+    }
+    return undefined;
+  }
+  const given = typeof values.as === "string" ? values.as : io.env.SILICA_AS;
+  if (given === undefined || given === "") return undefined;
+  if (!CONTRIBUTOR_LABEL.test(given)) {
+    throw new UsageError(
+      `${values.as !== undefined ? "--as" : "SILICA_AS"} must be a plain label: letters, digits, '.', '_' or '-', at most 64 characters.`,
+    );
+  }
+  return given;
+}
+
 export async function mcpCommand(args: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args, {
     stdio: { type: "boolean" },
@@ -48,6 +70,7 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
     "max-body": { type: "string" },
     "max-concurrent": { type: "string" },
     "allow-origins": { type: "string" },
+    as: { type: "string" },
   });
   if (helped(values, io)) return EXIT.ok;
   if (positionals.length > 0) throw new UsageError("mcp takes no arguments.");
@@ -72,6 +95,7 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
     throw new UsageError("--shell must be cli or claude-code.");
   }
   if (shell !== undefined && values.http === true) throw new UsageError("--shell is for --stdio.");
+  const person = personOf(values, io);
 
   if (values.stdio === true) {
     for (const flag of ["bind", "port", "max-body", "max-concurrent", "allow-origins"] as const) {
@@ -86,6 +110,9 @@ export async function mcpCommand(args: readonly string[], io: Io): Promise<numbe
             signal,
             ...maxOutput,
             ...(deadline !== undefined ? { deadlineMs: deadline } : {}),
+            // One person is at the other end of stdio: the one who set the label. It is credited
+            // for what they submit, not for repairs a lookup proposes.
+            ...(person !== undefined ? { person } : {}),
             onError,
           }),
         // The client shows the user each call that may write and runs it only once they approve it,

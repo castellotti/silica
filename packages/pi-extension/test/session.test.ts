@@ -138,6 +138,34 @@ describe("the extension in a Pi session", () => {
     expect(bad).toMatchObject({ outcome: "rejected", reason: "not-in-source" });
   });
 
+  it("silica_submit records a person's word as theirs only when the settings name them", async () => {
+    const taught: Parameters<typeof start>[0][number] = [
+      "silica_submit",
+      {
+        target: `${A}#port`,
+        value: "service-a listens on port 9090.",
+        source: { kind: "attested" },
+        attestExpires: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+      },
+    ];
+    const nobody = await start([taught], { mode: "recipe", teach: true });
+    await nobody.session.prompt("Remember this.");
+    expect(JSON.parse(nobody.results()[0]?.text ?? "{}")).toMatchObject({
+      outcome: "refused",
+      reason: "attested-not-permitted",
+    });
+    for (const close of closers.splice(0).reverse()) await close();
+    const named = await start([taught], {
+      mode: "recipe",
+      teach: true,
+      settings: { config: "<deployment>", as: "alex" },
+    });
+    await named.session.prompt("Remember this.");
+    const r = JSON.parse(named.results()[0]?.text ?? "{}");
+    expect(r).toMatchObject({ outcome: "accepted", mode: "attested" });
+    expect(JSON.stringify(r.storeUpdate)).toContain("human:alex");
+  });
+
   it("answers silica_status", async () => {
     const h = await start([["silica_status", {}]]);
     await h.session.prompt("Status?");

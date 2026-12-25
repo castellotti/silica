@@ -190,6 +190,7 @@ export function registerTools(pi: ExtensionAPI, host: ToolHost): void {
           ...(args.ref !== undefined ? { ref: args.ref } : {}),
           ...(args.said !== undefined ? { said: args.said } : {}),
           ...(args.tags !== undefined ? { tags: args.tags } : {}),
+          ...(settings.as !== undefined ? { contributor: settings.as } : {}),
           ...deadlineOf(settings),
         });
         return answer(result, max, ["missingTerms"]);

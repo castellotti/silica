@@ -34,19 +34,46 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** Runs the bundle with a clean environment: only PATH, HOME and the state directory. */
-function silica(args: string[], cwd = store): Promise<{ code: number; out: string; err: string }> {
-  const env = {
+/** A clean environment: only PATH, HOME and the state directory, and any more given. */
+function cleanEnv(more: Record<string, string> = {}): Record<string, string> {
+  return {
     PATH: process.env.PATH ?? "",
     HOME: root,
     SILICA_STATE_DIR: join(root, "state"),
+    ...more,
   };
+}
+
+/** Runs the bundle with a clean environment. */
+function silica(
+  args: string[],
+  cwd = store,
+  more: Record<string, string> = {},
+): Promise<{ code: number; out: string; err: string }> {
+  const env = cleanEnv(more);
   return new Promise((done) => {
     execFile(process.execPath, [bin, ...args], { cwd, env }, (error, out, err) => {
       const code = error ? (typeof error.code === "number" ? error.code : -1) : 0;
       done({ code, out, err });
     });
   });
+}
+
+/** An MCP client of `silica mcp --stdio` (with any more arguments) in a clean environment. */
+async function stdioClient(
+  extra: string[] = [],
+  more: Record<string, string> = {},
+): Promise<Client> {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [bin, "mcp", "--stdio", ...extra],
+    cwd: store,
+    env: cleanEnv(more),
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "e2e", version: "0.0.0" });
+  await client.connect(transport);
+  return client;
 }
 
 describe("the bundled CLI", () => {
@@ -362,15 +389,7 @@ describe("the bundled CLI", () => {
 
   it("serves the tools over stdio to an MCP client, and exits when the client leaves", async () => {
     expect((await silica(["mcp"])).code).toBe(2);
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [bin, "mcp", "--stdio"],
-      cwd: store,
-      env: { PATH: process.env.PATH ?? "", HOME: root, SILICA_STATE_DIR: join(root, "state") },
-      stderr: "pipe",
-    });
-    const client = new Client({ name: "e2e", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await stdioClient();
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
@@ -409,15 +428,7 @@ describe("the bundled CLI", () => {
       ),
     );
     const writeOf = async (extra: string[]) => {
-      const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: [bin, "mcp", "--stdio", ...extra],
-        cwd: store,
-        env: { PATH: process.env.PATH ?? "", HOME: root, SILICA_STATE_DIR: join(root, "state") },
-        stderr: "pipe",
-      });
-      const client = new Client({ name: "e2e", version: "0.0.0" });
-      await client.connect(transport);
+      const client = await stdioClient(extra);
       try {
         const status = await client.callTool({ name: "silica_status", arguments: {} });
         const { stores } = status.structuredContent as {
@@ -430,6 +441,50 @@ describe("the bundled CLI", () => {
     };
     expect(await writeOf([])).toBe(false);
     expect(await writeOf(["--shell", "claude-code"])).toBe(true);
+  }, 30_000);
+
+  it("credits what is taught over stdio to the person --as or SILICA_AS names", async () => {
+    expect((await silica(["mcp", "--stdio", "--as", "not a label"])).code).toBe(2);
+    expect((await silica(["mcp", "--http", "--as", "alex"])).code).toBe(2);
+    const badEnv = await silica(["mcp", "--stdio"], store, { SILICA_AS: "alex@example.com" });
+    expect(badEnv.code).toBe(2);
+    expect(badEnv.err).toContain("SILICA_AS must be a plain label");
+    // Over HTTP the variable is not read: the failure here is the port, not the label.
+    const http = await silica(["mcp", "--http", "--port", "0x"], store, { SILICA_AS: "a b" });
+    expect(http.err).not.toContain("SILICA_AS");
+    const config = join(store, ".silica/config.yaml");
+    await replace(config, "allowAttestedSubmissions: false", "allowAttestedSubmissions: true");
+    await replace(config, "attribution: none", "attribution: credit");
+    await replace(config, "mode: disabled", "mode: recipe");
+    const teach = async (extra: string[], env: Record<string, string> = {}) => {
+      const client = await stdioClient(extra, env);
+      try {
+        const r = await client.callTool({
+          name: "silica_submit",
+          arguments: {
+            target: "services/service-a#port",
+            value: "service-a listens on port 9090.",
+            source: { kind: "attested" },
+            ref: "chat://team-notes/7",
+            attestExpires: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+          },
+        });
+        return r.structuredContent as { outcome: string; reason?: string; storeUpdate?: unknown };
+      } finally {
+        await client.close();
+      }
+    };
+    // An empty setting (a plugin field left blank) names nobody.
+    expect(await teach([], { SILICA_AS: "" })).toMatchObject({
+      outcome: "refused",
+      reason: "attested-not-permitted",
+    });
+    const named = await teach([], { SILICA_AS: "alex" });
+    expect(named).toMatchObject({ outcome: "accepted" });
+    expect(JSON.stringify(named.storeUpdate)).toContain("human:alex");
+    // The flag wins over the environment.
+    const flag = await teach(["--as", "sam"], { SILICA_AS: "alex" });
+    expect(JSON.stringify(flag.storeUpdate)).toContain("human:sam");
   }, 30_000);
 
   it("serves the tools over HTTP with a bearer token, and stops on SIGTERM", async () => {

@@ -118,8 +118,11 @@ function shortRev(rev: string | undefined): string {
   return rev === undefined ? "" : ` at ${rev.length > 12 ? rev.slice(0, 12) : rev}`;
 }
 
-/** Labels come from a token or a login, never from free text: a short plain word or none. */
-const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/**
+ * A contributor label: a short plain word (letters, digits, `.`, `_`, `-`; at most 64). Labels come
+ * from a token, a login or the person's own configuration, never from a tool's arguments.
+ */
+export const CONTRIBUTOR_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** The self-check block: what the proposer itself established, for the reviewer to repeat. */
 export function selfCheckReport(drifts: readonly Drift[], automerge: boolean): string {
@@ -151,7 +154,7 @@ export function repairText(
       : `Update ${drifts.length} facts from ${only?.source.resource ?? "their source"}`;
   const lines = drifts.map((d) => `- ${d.fact.key}: ${d.source.resource}${shortRev(d.source.rev)}`);
   const trailer =
-    options.contributor !== undefined && LABEL.test(options.contributor)
+    options.contributor !== undefined && CONTRIBUTOR_LABEL.test(options.contributor)
       ? ["", `Contributed-by: ${options.contributor}`]
       : [];
   const commitMessage = [title, "", "Re-derived from the source:", ...lines, ...trailer, ""].join(
@@ -385,7 +388,7 @@ export async function proposeSubmission(
       ? `Check ${sub.key} against its source instead of a person's word`
       : `${sub.change.op === "update-fact" ? "Correct" : "Add"} ${sub.key} from a submission`;
   const trailer =
-    deps.contributor !== undefined && LABEL.test(deps.contributor)
+    deps.contributor !== undefined && CONTRIBUTOR_LABEL.test(deps.contributor)
       ? ["", `Contributed-by: ${deps.contributor}`]
       : [];
   const lines = [`- ${sub.key}: ${sub.source.resource}${shortRev(sub.source.rev)}`];

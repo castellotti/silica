@@ -19,6 +19,11 @@
       "title": "Store remote",
       "description": "An https git URL of a knowledge store to keep a clone of. Leave empty if you use a directory above."
     },
+    "person": {
+      "type": "string",
+      "title": "Your label",
+      "description": "A short label for you (letters, digits, '.', '_', '-'), such as alex. What you teach Silica is recorded as yours (human:<label>) in a store that credits contributors. Leave empty to record no one's word."
+    },
     "server_url": {
       "type": "string",
       "title": "Silica server URL",

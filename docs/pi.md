@@ -77,6 +77,9 @@ the reason, rather than being skipped: answers must not come from a store other 
 | `hooks`      | `false` turns off the facts before the answer and the end-of-turn gate. Default on.                 |
 | `research`   | `"host-model"`: research with the model Pi is running (see above). Default off.                     |
 | `server`     | `{ "url": "https://…/mcp", "tokenEnv": "NAME" }`: use a remote Silica server. Agent directory only. |
+| `as`         | Your label, such as `"alex"`, for what you teach (`human:<label>`). Agent directory only.           |
+
+With `server`, `as` is not used: the server credits its token's label.
 
 Without `config`, the deployment is found the way the command line finds it (`SILICA_CONFIG`,
 `silica.config.yaml` in the working directory, the `SILICA_STORE_*` variables, your registry).

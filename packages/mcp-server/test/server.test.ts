@@ -35,6 +35,17 @@ interface Connected {
   store: string;
 }
 
+/** What each call to the engine's submit is given, as `pick` takes it; the call goes on. */
+function submits<T>(engine: Engine, pick: (request: Parameters<Engine["submit"]>[0]) => T): T[] {
+  const seen: T[] = [];
+  const submit = engine.submit.bind(engine);
+  engine.submit = async (request) => {
+    seen.push(pick(request));
+    return submit(request);
+  };
+  return seen;
+}
+
 /** The fixture store (write mode as given) behind an engine, a server and an in-process client. */
 async function connect(
   mode = "disabled",
@@ -430,12 +441,7 @@ describe("the tools", () => {
         return "alice";
       },
     });
-    const seen: Array<string | undefined> = [];
-    const submit = engine.submit.bind(engine);
-    engine.submit = async (request) => {
-      seen.push(request.contributor);
-      return submit(request);
-    };
+    const seen = submits(engine, (request) => request.contributor);
     await call(client, "silica_submit", {
       target: A,
       title: "Build command copy",
@@ -448,13 +454,8 @@ describe("the tools", () => {
 
   it("credits the local person on what they submit, never on a lookup, and a transport label first", async () => {
     const { client, engine } = await connect("recipe", { person: "alex" });
-    const submitted: Array<string | undefined> = [];
+    const submitted = submits(engine, (request) => request.contributor);
     const looked: Array<string | undefined> = [];
-    const submit = engine.submit.bind(engine);
-    engine.submit = async (request) => {
-      submitted.push(request.contributor);
-      return submit(request);
-    };
     const lookupAny = engine.lookupAny.bind(engine);
     engine.lookupAny = async (request) => {
       looked.push(request.contributor);
@@ -469,12 +470,7 @@ describe("the tools", () => {
     expect(looked).toEqual([undefined]);
     expect(submitted).toEqual(["alex"]);
     const both = await connect("recipe", { person: "alex", contributor: () => "team-a" });
-    const seen: Array<string | undefined> = [];
-    const inner = both.engine.submit.bind(both.engine);
-    both.engine.submit = async (request) => {
-      seen.push(request.contributor);
-      return inner(request);
-    };
+    const seen = submits(both.engine, (request) => request.contributor);
     await call(both.client, "silica_submit", {
       target: A,
       value: "npm run build",
@@ -485,12 +481,7 @@ describe("the tools", () => {
 
   it("silica_submit passes an attestation's ref and said to the gate", async () => {
     const { client, engine } = await connect("recipe", { contributor: () => "alex" });
-    const seen: unknown[] = [];
-    const submit = engine.submit.bind(engine);
-    engine.submit = async (request) => {
-      seen.push({ ref: request.ref, said: request.said });
-      return submit(request);
-    };
+    const seen = submits(engine, (request) => ({ ref: request.ref, said: request.said }));
     const tools = await client.listTools();
     const schema = tools.tools.find((t) => t.name === "silica_submit")?.inputSchema;
     expect(Object.keys(schema?.properties ?? {})).toEqual(expect.arrayContaining(["ref", "said"]));

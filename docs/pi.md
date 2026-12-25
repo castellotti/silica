@@ -68,16 +68,18 @@ and from `.pi/silica.json` in the project when Pi trusts the project. The projec
 the agent directory's. A file that cannot be read or does not fit makes every Silica call fail with
 the reason, rather than being skipped: answers must not come from a store other than the one you set up.
 
-| Key          | Meaning                                                                                                                                                   |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`     | A deployment file, as `silica --config`. Relative paths are relative to the settings file.                                                                |
-| `store`      | The store a call without a `store` uses.                                                                                                                  |
-| `maxOutput`  | Most characters of one tool result (default 32000).                                                                                                       |
-| `deadlineMs` | The time one call may take, in milliseconds.                                                                                                              |
-| `hooks`      | `false` turns off the facts before the answer and the end-of-turn gate. Default on.                                                                       |
-| `research`   | `"host-model"`: research with the model Pi is running (see above). Default off.                                                                           |
-| `server`     | `{ "url": "https://…/mcp", "tokenEnv": "NAME" }`: use a remote Silica server. Agent directory only.                                                       |
-| `as`         | Your label, such as `"alex"`: what you teach is recorded as yours (`human:<label>`). Agent directory only; not used with `server` (its token's label is). |
+| Key          | Meaning                                                                                             |
+| ------------ | --------------------------------------------------------------------------------------------------- |
+| `config`     | A deployment file, as `silica --config`. Relative paths are relative to the settings file.          |
+| `store`      | The store a call without a `store` uses.                                                            |
+| `maxOutput`  | Most characters of one tool result (default 32000).                                                 |
+| `deadlineMs` | The time one call may take, in milliseconds.                                                        |
+| `hooks`      | `false` turns off the facts before the answer and the end-of-turn gate. Default on.                 |
+| `research`   | `"host-model"`: research with the model Pi is running (see above). Default off.                     |
+| `server`     | `{ "url": "https://…/mcp", "tokenEnv": "NAME" }`: use a remote Silica server. Agent directory only. |
+| `as`         | Your label, such as `"alex"`, for what you teach (`human:<label>`). Agent directory only.           |
+
+With `server`, `as` is not used: the server credits its token's label.
 
 Without `config`, the deployment is found the way the command line finds it (`SILICA_CONFIG`,
 `silica.config.yaml` in the working directory, the `SILICA_STORE_*` variables, your registry).

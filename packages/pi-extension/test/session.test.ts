@@ -139,7 +139,7 @@ describe("the extension in a Pi session", () => {
   });
 
   it("silica_submit records a person's word as theirs only when the settings name them", async () => {
-    const taught = [
+    const taught: Parameters<typeof start>[0][number] = [
       "silica_submit",
       {
         target: `${A}#port`,
@@ -147,9 +147,6 @@ describe("the extension in a Pi session", () => {
         source: { kind: "attested" },
         attestExpires: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
       },
-    ] as [
-      string,
-      { target: string; value: string; source: { kind: string }; attestExpires: string },
     ];
     const nobody = await start([taught], { mode: "recipe", teach: true });
     await nobody.session.prompt("Remember this.");

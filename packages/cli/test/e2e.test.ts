@@ -34,24 +34,46 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** Runs the bundle with a clean environment: only PATH, HOME and the state directory. */
-function silica(
-  args: string[],
-  cwd = store,
-  more: Record<string, string> = {},
-): Promise<{ code: number; out: string; err: string }> {
-  const env = {
+/** A clean environment: only PATH, HOME and the state directory, and any more given. */
+function cleanEnv(more: Record<string, string> = {}): Record<string, string> {
+  return {
     PATH: process.env.PATH ?? "",
     HOME: root,
     SILICA_STATE_DIR: join(root, "state"),
     ...more,
   };
+}
+
+/** Runs the bundle with a clean environment. */
+function silica(
+  args: string[],
+  cwd = store,
+  more: Record<string, string> = {},
+): Promise<{ code: number; out: string; err: string }> {
+  const env = cleanEnv(more);
   return new Promise((done) => {
     execFile(process.execPath, [bin, ...args], { cwd, env }, (error, out, err) => {
       const code = error ? (typeof error.code === "number" ? error.code : -1) : 0;
       done({ code, out, err });
     });
   });
+}
+
+/** An MCP client of `silica mcp --stdio` (with any more arguments) in a clean environment. */
+async function stdioClient(
+  extra: string[] = [],
+  more: Record<string, string> = {},
+): Promise<Client> {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [bin, "mcp", "--stdio", ...extra],
+    cwd: store,
+    env: cleanEnv(more),
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "e2e", version: "0.0.0" });
+  await client.connect(transport);
+  return client;
 }
 
 describe("the bundled CLI", () => {
@@ -367,15 +389,7 @@ describe("the bundled CLI", () => {
 
   it("serves the tools over stdio to an MCP client, and exits when the client leaves", async () => {
     expect((await silica(["mcp"])).code).toBe(2);
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [bin, "mcp", "--stdio"],
-      cwd: store,
-      env: { PATH: process.env.PATH ?? "", HOME: root, SILICA_STATE_DIR: join(root, "state") },
-      stderr: "pipe",
-    });
-    const client = new Client({ name: "e2e", version: "0.0.0" });
-    await client.connect(transport);
+    const client = await stdioClient();
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
@@ -414,15 +428,7 @@ describe("the bundled CLI", () => {
       ),
     );
     const writeOf = async (extra: string[]) => {
-      const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: [bin, "mcp", "--stdio", ...extra],
-        cwd: store,
-        env: { PATH: process.env.PATH ?? "", HOME: root, SILICA_STATE_DIR: join(root, "state") },
-        stderr: "pipe",
-      });
-      const client = new Client({ name: "e2e", version: "0.0.0" });
-      await client.connect(transport);
+      const client = await stdioClient(extra);
       try {
         const status = await client.callTool({ name: "silica_status", arguments: {} });
         const { stores } = status.structuredContent as {
@@ -451,20 +457,7 @@ describe("the bundled CLI", () => {
     await replace(config, "attribution: none", "attribution: credit");
     await replace(config, "mode: disabled", "mode: recipe");
     const teach = async (extra: string[], env: Record<string, string> = {}) => {
-      const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: [bin, "mcp", "--stdio", ...extra],
-        cwd: store,
-        env: {
-          PATH: process.env.PATH ?? "",
-          HOME: root,
-          SILICA_STATE_DIR: join(root, "state"),
-          ...env,
-        },
-        stderr: "pipe",
-      });
-      const client = new Client({ name: "e2e", version: "0.0.0" });
-      await client.connect(transport);
+      const client = await stdioClient(extra, env);
       try {
         const r = await client.callTool({
           name: "silica_submit",

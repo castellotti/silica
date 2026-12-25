@@ -36,12 +36,12 @@ does. If there is none, the `silica` server reports why when it starts.
 
 `person` is how a person's word gets into the store from a conversation: the local server passes it
 to `silica mcp --stdio` as `SILICA_AS`, and an attested `silica_submit` is recorded as that person's
-([integration.md](integration.md), Teaching). Without it, a person's word (an attested submission)
-is refused; other submissions work as before. The label is credited only for what is submitted, not
-for repairs a lookup proposes. Claude Code shows each `silica_submit` call before it runs, so you
-see what will be recorded as yours, unless you have allowed the tool without asking: then the agent
-can record a person's word in your name without a prompt. The store must still take a person's word
-(`sources.allowAttestedSubmissions`) and credit contributors (`write.attribution: credit`).
+where the store takes a person's word and credits contributors ([integration.md](integration.md),
+Teaching). Without it, a person's word (an attested submission) is refused; other submissions work
+as before. The label is credited only for what is submitted, not for repairs a lookup proposes.
+Claude Code shows each `silica_submit` call before it runs, so you see what will be recorded as
+yours, unless you have allowed the tool without asking: then the agent can record a person's word in
+your name without a prompt.
 
 ## What it starts
 

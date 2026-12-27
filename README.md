@@ -8,21 +8,33 @@ and says how far that check got. When a fact is missing, has drifted from its so
 checked, Silica records the gap and starts research. The corrected fact goes back into the
 store together with its source, as a reviewable change.
 
+Silica is a personal open source project, built on my own time and equipment. It is not made on behalf of, or endorsed by, my employer.
+
 ## Status
 
-**Version 0.1.0: pre-release, not yet published and still under test.** The core library (fact model, extractors, verifier, lookup
+**Version 0.1.0: pre-release and still under test.** The core library (fact model, extractors, verifier, lookup
 pipeline), readers for OKF stores and Obsidian vaults, fetchers for local files, git over https and
 web pages, writers for GitHub and GitLab, the `silica` command, an MCP server (stdio and HTTP, with
 optional OAuth 2.1 sign-in), a Claude Code plugin and a Pi extension are built and pass their
-automated tests. Beyond those tests and a test store, it has not been run in real use: not against
+automated tests. It is in active use, but there has been no major release. It has not been checked against
 real identity providers or a live GitLab, and the benchmark of what its checks catch
 is small and synthetic: read [docs/limitations.md](docs/limitations.md) before relying on it.
 Interfaces and file formats may still change before 1.0.
 
 ## Install
 
-Until the project is public, the packages are private to people with access to this repository, and
-are served by GitHub Packages. Create a _classic_ personal access token with only the `read:packages`
+The repository is public, but the packages are not published yet. For now, run Silica from a clone:
+
+```sh
+git clone https://github.com/castellotti/silica.git && cd silica
+npm ci
+npm run bundle -w @castellotti/cli
+alias silica="node $PWD/packages/cli/dist/silica.mjs"
+silica --version
+```
+
+Once published, the packages will be served by GitHub Packages, which asks for a token to install npm
+packages even when they are public. Create a _classic_ personal access token with only the `read:packages`
 scope (GitHub Packages does not accept fine-grained tokens for npm), sign in once, then install:
 
 ```sh

@@ -5,6 +5,19 @@ and `git`.
 
 ## 1. Install
 
+The packages are not published yet, so run Silica from a clone of the repository:
+
+```sh
+git clone https://github.com/castellotti/silica.git && cd silica
+npm ci
+npm run bundle -w @castellotti/cli
+alias silica="node $PWD/packages/cli/dist/silica.mjs"
+silica --version
+cd ..   # so that your store is not made inside the clone
+```
+
+Once they are published, you can install the command globally instead:
+
 ```sh
 npm login --scope=@castellotti --auth-type=legacy --registry=https://npm.pkg.github.com
 # username: your GitHub user name; password: a classic token with the read:packages scope
@@ -12,18 +25,9 @@ npm install --global @castellotti/cli
 silica --version
 ```
 
-The packages are served by GitHub Packages and are private to people with access to the repository.
-GitHub Packages does not accept fine-grained tokens for npm, so make a classic one with only
+The packages will be served by GitHub Packages, which asks for a token to install npm packages even
+when they are public. It does not accept fine-grained tokens for npm, so make a classic one with only
 `read:packages`.
-
-Or run it from a clone of the repository, with no global install:
-
-```sh
-git clone https://github.com/castellotti/silica.git && cd silica
-npm ci
-npm run bundle -w @castellotti/cli
-alias silica="node $PWD/packages/cli/dist/silica.mjs"
-```
 
 ## 2. Make a store
 

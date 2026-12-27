@@ -12,18 +12,21 @@ Silica is a personal open source project, built on my own time and equipment. It
 
 ## Status
 
-**Version 0.1.0: pre-release and still under test.** The core library (fact model, extractors, verifier, lookup
+**Version 0.1.0: pre-release.** The core library (fact model, extractors, verifier, lookup
 pipeline), readers for OKF stores and Obsidian vaults, fetchers for local files, git over https and
-web pages, writers for GitHub and GitLab, the `silica` command, an MCP server (stdio and HTTP, with
+web pages, a writer for GitHub, preliminary support for GitLab, the `silica` command, an MCP server (stdio and HTTP, with
 optional OAuth 2.1 sign-in), a Claude Code plugin and a Pi extension are built and pass their
-automated tests. It is in active use, but there has been no major release. It has not been checked against
-real identity providers or a live GitLab, and the benchmark of what its checks catch
-is small and synthetic: read [docs/limitations.md](docs/limitations.md) before relying on it.
-Interfaces and file formats may still change before 1.0.
+automated tests. Silica is usable today and in active use. [docs/limitations.md](docs/limitations.md)
+explains what each check establishes. Interfaces and file formats may still change before 1.0.
+
+Silica is also integrated into [Layman](https://github.com/castellotti/layman) as an optional extension,
+with full support there: Layman keeps a knowledge store of your AI sessions' prompts and answers, and
+Silica checks it fact by fact. See
+[Layman's Silica guide](https://github.com/castellotti/layman/blob/main/docs/extensions/silica.md).
 
 ## Install
 
-The repository is public, but the packages are not published yet. For now, run Silica from a clone:
+Run Silica from a clone of the repository (the npm packages are not published yet):
 
 ```sh
 git clone https://github.com/castellotti/silica.git && cd silica

@@ -38,7 +38,7 @@ tarballs with the workflow's `GITHUB_TOKEN`. `npm run pack:test` does the pack a
 test locally and publishes nothing. Publishing is switched off until the repository variable
 `SILICA_RELEASE_ENABLED` is set to `true`, and the `release` environment does not exist until
 release day. GitHub creates a missing environment with no reviewers, so create it and add required
-reviewers _before_ setting the variable. The repository is public. Publishing the same tarballs to npmjs.com instead
+reviewers _before_ setting the variable. Publishing the same tarballs to npmjs.com instead
 (an `NPM_TOKEN`, `--access public`, `--provenance`) is possible later; it is not done.
 
 ## Scripts

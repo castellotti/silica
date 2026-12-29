@@ -27,10 +27,10 @@ Dependencies between packages point one way: integrations depend on adapters, ad
 `@castellotti/core`, and `@castellotti/core` depends on nothing and performs no I/O of its own. Its build configuration has no
 Node.js types, so an accidental `node:*` import or Node global in core fails `npm run typecheck`.
 
-Eleven packages are published under `@castellotti/` (all but the Claude Code plugin and the Pi
-extension, which are `private`) to GitHub Packages, `npm.pkg.github.com`. Packages published from a
-private repository are private: only people with access to the repository (or granted access to the
-package) can install them, signing in with a classic token that has `read:packages`. They share one version.
+Eleven packages are set up to be published under `@castellotti/` (all but the Claude Code plugin and the Pi
+extension, which are `private`) to GitHub Packages, `npm.pkg.github.com`. None is
+published yet. Visibility is set per package, so check it after the first release; installing needs a
+classic token that has `read:packages`, even for a public package. They share one version.
 A release is made by the `release` workflow, started by hand: it runs the checks, packs every
 package, installs the tarballs into an empty project with an empty npm cache and runs the quick
 start, and only then, after approval of the `release` environment, publishes the tested
@@ -38,8 +38,8 @@ tarballs with the workflow's `GITHUB_TOKEN`. `npm run pack:test` does the pack a
 test locally and publishes nothing. Publishing is switched off until the repository variable
 `SILICA_RELEASE_ENABLED` is set to `true`, and the `release` environment does not exist until
 release day. GitHub creates a missing environment with no reviewers, so create it and add required
-reviewers _before_ setting the variable. Going public later means publishing the same tarballs to npmjs.com instead (an
-`NPM_TOKEN`, `--access public`, `--provenance`) and making the repository public; neither is done.
+reviewers _before_ setting the variable. Publishing the same tarballs to npmjs.com instead
+(an `NPM_TOKEN`, `--access public`, `--provenance`) is possible later; it is not done.
 
 ## Scripts
 

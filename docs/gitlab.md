@@ -48,5 +48,4 @@ report as an artifact. Include or copy it; nothing depends on it.
 | `reviewer` | API token (a different one from the proposing bot) |
 | `ci`       | `ci/gitlab-ci.yml`, CI minutes                     |
 
-Not yet checked against a live GitLab: the writer and forge follow the documented v4 API and are
-tested against a mock.
+GitLab support is preliminary. The writer and forge follow the documented v4 API.
